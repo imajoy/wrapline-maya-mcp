@@ -1,14 +1,14 @@
 {
   "name": "wrapline-maya-mcp",
   "displayName": "Maya MCP by Wrapline",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "description": "Unofficial Maya MCP for Claude by Wrapline. Supports Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
     "email": "support@wrapline.in",
     "url": "https://wrapline.in"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "mcpServers": {
     "maya": {
       "command": "node",

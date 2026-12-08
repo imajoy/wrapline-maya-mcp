@@ -1,3 +1,4 @@
+// (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 // MCP server (stdio) that forwards each tool call to the Claude bridge plug-in inside Maya.
 const fs = require("fs");
 const net = require("net");
@@ -154,7 +155,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.7.0" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.7.1" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {

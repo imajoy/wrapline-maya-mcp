@@ -1,3 +1,4 @@
+# (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 """Claude bridge for Maya. Listens on 127.0.0.1 only; needs the token in your user folder."""
 import contextlib
 import io
@@ -592,7 +593,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -628,6 +629,11 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
+    cmds.menuItem(label="About and license", command=lambda *_: cmds.confirmDialog(
+        title="Maya MCP by Wrapline", button=["Close"],
+        message="Version %s\n\n(c) 2026 Ajoy Pal (Wrapline). All rights reserved.\n"
+                "Wrapline(TM) and this logo are trademarks of Wrapline.\n"
+                "Do not modify, resell or redistribute without permission.\n\nsupport@wrapline.in" % VERSION))
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
 
 

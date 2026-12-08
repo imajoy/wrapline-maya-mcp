@@ -58,6 +58,12 @@ in a file on your computer, so work can continue in a later chat.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
 
+## Ownership and license
+
+© 2026 Ajoy Pal (Wrapline). All rights reserved. The Wrapline™ name and this logo are trademarks of
+Wrapline. The tool is free to use, but you may not modify, resell or redistribute the tool or the logo
+without written permission. See the LICENSE file. Permission: support@wrapline.in
+
 ## Setup
 
 You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your
