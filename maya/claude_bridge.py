@@ -6,6 +6,7 @@ import glob
 import io
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -389,9 +390,56 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-RECOVERY_KEEP = 5
 CHANGING = ("python", "set_keyframes", "undo")
 _recovered = {}  # scene -> (time, file)
+
+
+def _copies(folder, stem, kinds):
+    """Only the files this tool named itself; your own files never match."""
+    pattern = re.compile(r"^%s_(%s)_\d{8}_\d{6}(_\d+)?\.m[ab]$" % (re.escape(stem), kinds))
+    if not os.path.isdir(folder):
+        return []
+    return [os.path.join(folder, name) for name in os.listdir(folder) if pattern.match(name)]
+
+
+def _delete(paths):
+    for path in paths:
+        try:
+            os.remove(path)
+            os.rmdir(os.path.dirname(path))  # only succeeds when the folder is empty
+        except OSError:
+            pass
+
+
+def _clean_copies():
+    """The main file now holds the work, so drop the automatic copies of it."""
+    scene = cmds.file(query=True, sceneName=True)
+    if not scene or not os.path.isfile(scene) or not os.path.getsize(scene):
+        return
+    stem = os.path.splitext(os.path.basename(scene))[0]
+    old = _copies(os.path.join(os.path.dirname(scene), "claude_backups"), stem, "recovery|auto")
+    untitled = _recovered.pop("", None)
+    _delete(old + ([untitled[1]] if untitled else []))
+    _recovered.pop(scene, None)
+    _backed_up.discard(scene)
+
+
+def _watch_saves():
+    """Clean up when the scene is saved, by you or by Claude."""
+    if getattr(builtins, "_claude_maya_saves", None) is not None:
+        return
+    try:
+        builtins._claude_maya_saves = om.MSceneMessage.addCallback(
+            om.MSceneMessage.kAfterSave, lambda *_: _clean_copies())
+    except Exception:  # clean-up must never stop the work itself
+        traceback.print_exc()
+
+
+def _unwatch_saves():
+    callback = getattr(builtins, "_claude_maya_saves", None)
+    if callback is not None:
+        om.MMessage.removeCallback(callback)
+        builtins._claude_maya_saves = None
 
 
 def _recovery():
@@ -412,9 +460,9 @@ def _recovery():
                                                             ".mb" if binary else ".ma"))
         cmds.file(target, exportAll=True, preserveReferences=True, force=True,
                   type="mayaBinary" if binary else "mayaAscii")
-        old = sorted(glob.glob(os.path.join(glob.escape(folder), glob.escape(stem) + "_recovery_*")))
-        for extra in old[:-RECOVERY_KEEP]:  # only copies this function made
-            os.remove(extra)
+        # the new copy is written, so the older one is no longer needed
+        _delete([old for old in _copies(folder, stem, "recovery")
+                 if os.path.basename(old) != os.path.basename(target)])
     except Exception:
         traceback.print_exc()
         return None
@@ -428,6 +476,7 @@ def _journal(action):
     if action not in CHANGING:
         yield
         return
+    _watch_saves()
     note = {"action": action, "scene": cmds.file(query=True, sceneName=True), "recovery": _recovery()}
     with open(WORK_FILE, "w", encoding="utf-8") as handle:
         json.dump(note, handle)
@@ -446,7 +495,9 @@ def _tell_about_crash():
         os.remove(WORK_FILE)
     except (OSError, ValueError):
         return
-    path = note.get("recovery") or note.get("scene")
+    path = note.get("recovery")
+    if not path or not os.path.isfile(path):
+        path = note.get("scene")
     if not path:
         return
     _dialog("Recover your work",
@@ -680,6 +731,9 @@ def _show_dot(running):
 
 
 def stop_bridge():
+    scene = cmds.file(query=True, sceneName=True)
+    if (scene in _backed_up or scene in _recovered) and not cmds.file(query=True, modified=True):
+        _clean_copies()  # work is finished and the main file is up to date
     builtins._claude_maya_asleep = None
     _show_dot(False)
     server = getattr(builtins, "_claude_maya_server", None)
@@ -714,7 +768,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.11.0"
+VERSION = "1.11.1"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -1089,6 +1143,7 @@ def initializePlugin(plugin):
 
 def uninitializePlugin(plugin):
     stop_bridge()
+    _unwatch_saves()
     _hide_dot()
     _close_dialog()
     if not cmds.about(batch=True):

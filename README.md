@@ -28,7 +28,8 @@ Contact: support@wrapline.in
 - Take screenshots, including several frames to check motion
 - Run any Python inside Maya, and save or back up the scene
 - Crash protection: before a change, saves a recovery copy that includes unsaved work (at most every
-  5 minutes, the newest 5 are kept) in claude_backups. After a crash, Start bridge shows where it is.
+  5 minutes, only the newest is kept) in claude_backups. After a crash, Start bridge shows where it is.
+- Saves space: when the scene is saved, the automatic copies are deleted. Backups you ask for stay.
 - Back up your last saved scene file automatically before its first change in a Maya session
 
 Claude can run **any** Python in Maya, including code that changes or deletes files. Save your work first.
