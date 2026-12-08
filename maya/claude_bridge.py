@@ -522,7 +522,7 @@ def _hide_dot():
 def _menu_bar(window, QtWidgets):
     """Maya's menu bar that holds the Claude menu, or None while the menu is not there yet."""
     for bar in window.findChildren(QtWidgets.QMenuBar):
-        if any(action.text() == "Claude" for action in bar.actions()):
+        if any(action.text().strip() == "Claude" for action in bar.actions()):
             return bar
     return None
 
@@ -559,12 +559,12 @@ def _show_dot(running):
                 bar = found[0] or _menu_bar(window, QtWidgets)  # searched once, then remembered
                 found[0] = bar
                 for action in bar.actions() if bar else []:  # follow the menu across menu sets
-                    if action.text() == "Claude":
+                    if action.text().strip() == "Claude":
                         area = bar.actionGeometry(action)
                         if area.width():
                             if dot.parentWidget() != bar:
                                 dot.setParent(bar)
-                            dot.move(area.right() + 4, area.center().y() - 3)
+                            dot.move(area.right() - 11, area.center().y() - 3)
                             dot.show()
                             return
                 found[0] = None
@@ -612,7 +612,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.3"
+VERSION = "1.10.4"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -686,7 +686,7 @@ def _style_menu():
         QtCore, QtGui, QtWidgets, window = _qt()
         bar = _menu_bar(window, QtWidgets)
         for action in bar.actions() if bar else []:
-            menu = action.menu() if action.text() == "Claude" else None
+            menu = action.menu() if action.text().strip() == "Claude" else None
             if menu:
                 menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.FramelessWindowHint
                                     | QtCore.Qt.NoDropShadowWindowHint)
@@ -957,7 +957,8 @@ def _remove_menu():
 def _add_menu():
     _remove_menu()
     window = maya.mel.eval("$claudeTmp = $gMainWindow")
-    cmds.menu(MENU, label="Claude", parent=window, tearOff=False)
+    # the spaces leave room for the status dot inside the menu title, clear of the next menu
+    cmds.menu(MENU, label="Claude    ", parent=window, tearOff=False)
     cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
     cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
     cmds.menuItem(divider=True)
