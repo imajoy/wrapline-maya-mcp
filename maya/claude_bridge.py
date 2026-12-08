@@ -593,7 +593,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.0"
+VERSION = "1.10.1"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -763,7 +763,7 @@ def _card(subtitle, message, buttons):
             self.setAttribute(Qt.WA_TranslucentBackground)
             self.grab_at, self.leaving = None, False
             outer = QtWidgets.QVBoxLayout(self)
-            outer.setContentsMargins(14, 14, 14, 14)
+            outer.setContentsMargins(0, 0, 0, 0)
             frame = QtWidgets.QFrame()
             frame.setObjectName("wraplineCard")
             frame.setStyleSheet("#wraplineCard { background: #1F2022; border: 1px solid #34363A;"
@@ -836,17 +836,8 @@ def _card(subtitle, message, buttons):
         def keyPressEvent(self, event):
             pass  # Esc and Enter must not close it
 
-        def paintEvent(self, event):
-            painter = QtGui.QPainter(self)
-            painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QtGui.QColor(0, 0, 0, 7))
-            for spread in range(14):  # soft shadow
-                painter.drawRoundedRect(self.rect().adjusted(spread, spread + 2, -spread, -spread), 24, 24)
-            painter.end()
-
         def mousePressEvent(self, event):
-            if event.button() == Qt.LeftButton and event.pos().y() < 76:
+            if event.button() == Qt.LeftButton and event.pos().y() < 62:
                 self.grab_at = _screen_pos(event) - self.pos()
 
         def mouseMoveEvent(self, event):
