@@ -86,4 +86,5 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 ## Turn off or remove
 
 - Maya: Claude menu, then Stop bridge.
-- To remove: in Maya's Plug-in Manager untick `claude_bridge`, then remove the plugin in Claude.
+- To remove from Maya: **Claude menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
+- To remove from Claude: uninstall the extension or plugin in the Claude desktop app.

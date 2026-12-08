@@ -1,6 +1,7 @@
 # (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 """Claude bridge for Maya. Listens on 127.0.0.1 only; needs the token in your user folder."""
 import contextlib
+import glob
 import io
 import json
 import os
@@ -592,7 +593,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -895,6 +896,49 @@ def _about():
             [("Close", True, None)])
 
 
+def _uninstall():
+    """Ask first, then take the bridge out of this Maya."""
+    _dialog("Remove from Maya",
+            "This removes the Claude menu and the bridge from Maya %s.\n"
+            "Your scenes and backups stay." % cmds.about(version=True),
+            [("Cancel", False, None), ("Remove", True, lambda: maya.utils.executeDeferred(_start_removal))])
+
+
+def _start_removal():
+    """Run the removal from a fresh copy of this code, so it survives unloading the plug-in."""
+    path = cmds.pluginInfo("claude_bridge.py", query=True, path=True)
+    with open(path, encoding="utf-8") as handle:
+        source = handle.read()
+    fresh = {"__name__": "wrapline_remove"}
+    exec(compile(source, "wrapline_remove", "exec"), fresh)
+    fresh["_remove_files"](path)
+
+
+def _remove_files(path):
+    try:
+        cmds.pluginInfo(path, edit=True, autoload=False)
+        cmds.unloadPlugin("claude_bridge.py", force=True)
+        cmds.pluginInfo(savePluginPrefs=True)
+        os.remove(path)
+        cache = os.path.join(os.path.dirname(path), "__pycache__")
+        for compiled in glob.glob(os.path.join(cache, "claude_bridge.*.pyc")):
+            os.remove(compiled)
+        if cmds.optionVar(exists=LOCK_VAR):
+            cmds.optionVar(remove=LOCK_VAR)
+        others = os.path.join(cmds.internalVar(userAppDir=True), "*", "plug-ins", "claude_bridge.py")
+        if not glob.glob(others):  # no other Maya version still uses these
+            for leftover in (TOKEN_FILE, PLAN_FILE):
+                if os.path.exists(leftover):
+                    os.remove(leftover)
+    except Exception as exc:
+        traceback.print_exc()
+        _dialog("Remove from Maya", "Could not remove it:\n%s" % exc, [("Close", True, None)])
+        return
+    _dialog("Removed from Maya",
+            "To finish, uninstall Maya MCP in the Claude desktop app:\nSettings > Extensions.",
+            [("Done", True, None)])
+
+
 def _remove_menu():
     if cmds.menu(MENU, exists=True):
         cmds.deleteUI(MENU)
@@ -911,6 +955,8 @@ def _add_menu():
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
     cmds.menuItem(label="About and license", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
+    cmds.menuItem(divider=True)
+    cmds.menuItem(label="Remove from Maya...", command=lambda *_: _uninstall())
     _style_menu()
 
 
