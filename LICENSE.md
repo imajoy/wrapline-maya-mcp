@@ -1,8 +1,8 @@
 <p align="center">
-  <img src=".claude-plugin/icon.png" alt="Maya MCP by Wrapline" width="120">
+  <img src=".claude-plugin/icon.png" alt="Wrapline MCP for Maya" width="120">
 </p>
 
-<h1 align="center">Maya MCP by Wrapline: License</h1>
+<h1 align="center">Wrapline MCP for Maya: License</h1>
 
 <p align="center">
   © 2026 Ajoy Pal (Wrapline). All rights reserved.<br>

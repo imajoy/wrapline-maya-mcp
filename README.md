@@ -1,4 +1,4 @@
-# Maya MCP by Wrapline
+# Wrapline MCP for Maya
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
@@ -8,7 +8,7 @@ Supports Maya 2022 or newer (Python 3).
 
 ## Not an Autodesk product
 
-This is an independent tool by Wrapline. It is not an official Autodesk Maya MCP and is not made,
+This is an independent tool by Wrapline. It is not an official Autodesk product and is not made,
 endorsed or supported by Autodesk. Autodesk and Maya are trademarks of Autodesk, Inc.
 
 ## Privacy Policy

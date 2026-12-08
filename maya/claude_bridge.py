@@ -726,8 +726,8 @@ def _show_dot(running):
         dot.hide()
         found = [None]
         dot.setFixedSize(8, 8)
-        dot.setToolTip("Maya MCP by Wrapline is running" if running
-                       else "Maya MCP by Wrapline is off. Use Claude > Start bridge.")
+        dot.setToolTip("Wrapline MCP for Maya is running" if running
+                       else "Wrapline MCP for Maya is off. Use Claude > Start bridge.")
         timer = QtCore.QTimer(dot)
         bright = [False]
 
@@ -993,7 +993,7 @@ def _card(subtitle, message, buttons):
             head.addWidget(icon)
             titles = QtWidgets.QVBoxLayout()
             titles.setSpacing(0)
-            titles.addWidget(label("Maya MCP by Wrapline", "#F4F6FA", 13, 700))
+            titles.addWidget(label("Wrapline MCP for Maya", "#F4F6FA", 13, 700))
             titles.addWidget(label(subtitle, "#9AA0AA", 11))
             head.addLayout(titles)
             head.addStretch(1)
@@ -1075,7 +1075,7 @@ def _dialog(subtitle, message, buttons):
     except Exception:  # fall back to Maya's own pop-up
         traceback.print_exc()
         names = [b[0] for b in buttons]
-        choice = cmds.confirmDialog(title="Maya MCP by Wrapline", message=message, button=names,
+        choice = cmds.confirmDialog(title="Wrapline MCP for Maya", message=message, button=names,
                                     dismissString=names[0])
         for name, _, action in buttons:
             if name == choice and action:
@@ -1135,7 +1135,7 @@ def _remove_files(path):
         _dialog("Remove from Maya", "Could not remove it:\n%s" % exc, [("Close", True, None)])
         return
     _dialog("Removed from Maya",
-            "To finish, uninstall Maya MCP in the Claude desktop app:\nSettings > Extensions.",
+            "To finish, uninstall Wrapline MCP in the Claude desktop app:\nSettings > Extensions.",
             [("Done", True, None)])
 
 

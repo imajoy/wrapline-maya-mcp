@@ -130,7 +130,7 @@ async function callTool(name, args) {
   const tool = TOOLS.find((t) => t.name === name);
   const text = (value, isError) => ({ content: [{ type: "text", text: value }], isError });
   if (!tool) return text(`Unknown tool: ${name}`, true);
-  if (!fromClaudeDesktop()) return text(`Maya MCP by Wrapline works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
+  if (!fromClaudeDesktop()) return text(`Wrapline MCP for Maya works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
   const request = { ...args, action: tool.action };
   if (tool.action === "find_nodes" && request.limit === undefined) request.limit = 50;
   if (tool.action === "preview_frames") request.frames = (request.frames || []).slice(0, 4);
