@@ -1,6 +1,7 @@
 # (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 """Claude bridge for Maya. Listens on 127.0.0.1 only; needs the token in your user folder."""
 import contextlib
+import ctypes
 import glob
 import io
 import json
@@ -479,6 +480,23 @@ def _run_guarded(request):
     return job["reply"]
 
 
+def _asleep_total():
+    """Seconds this computer has spent asleep or hibernating since it was switched on."""
+    if os.name == "nt":
+        kernel = ctypes.windll.kernel32
+        kernel.GetTickCount64.restype = ctypes.c_ulonglong  # counts sleep
+        awake = ctypes.c_ulonglong()
+        kernel.QueryUnbiasedInterruptTime(ctypes.byref(awake))  # does not count sleep
+        return kernel.GetTickCount64() / 1000.0 - awake.value / 1e7
+    return time.time() - time.monotonic()
+
+
+def _slept():
+    """True if the computer slept or hibernated while the bridge was running."""
+    start = getattr(builtins, "_claude_maya_asleep", None)
+    return start is not None and _asleep_total() - start > 15
+
+
 def _client(conn, token):
     with conn:
         try:
@@ -487,6 +505,10 @@ def _client(conn, token):
             request = json.loads(line.decode("utf-8"))
             if not secrets.compare_digest(str(request.get("token", "")), token):
                 reply = {"ok": False, "error": "Wrong token."}
+            elif _slept():
+                maya.utils.executeDeferred(stop_bridge)
+                reply = {"ok": False, "error": "The computer slept, so the bridge stopped. "
+                                               "Ask the person to choose Claude > Start bridge."}
             elif request.get("action") == "status":
                 reply = {"ok": True, "data": _status()}
             else:
@@ -552,6 +574,9 @@ def _show_dot(running):
         bright = [False]
 
         def blink():
+            if running and _slept():
+                stop_bridge()  # turns the dot red
+                return
             bright[0] = not bright[0]
             colour = ("#35d065" if bright[0] else "#1e6b39") if running else "#e5484d"
             dot.setStyleSheet("border-radius: 4px; background: %s;" % colour)
@@ -581,6 +606,7 @@ def _show_dot(running):
 
 
 def stop_bridge():
+    builtins._claude_maya_asleep = None
     _show_dot(False)
     server = getattr(builtins, "_claude_maya_server", None)
     if server:
@@ -606,13 +632,14 @@ def start_bridge():
         cmds.warning("Claude bridge not started: port %d is busy (another Maya open?). %s" % (PORT, exc))
         return
     builtins._claude_maya_server = server
+    builtins._claude_maya_asleep = _asleep_total()
     threading.Thread(target=_serve, args=(server, _token()), daemon=True).start()
     _show_dot(True)
     print("Claude bridge listening on %s:%d" % (HOST, PORT))
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.6"
+VERSION = "1.10.7"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
