@@ -1,5 +1,7 @@
 # Wrapline MCP for Maya
 
+**Download and setup guide: [wrapline.in/maya-mcp](https://wrapline.in/maya-mcp)**
+
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
 ## Maya versions
