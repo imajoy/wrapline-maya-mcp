@@ -612,7 +612,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.5"
+VERSION = "1.10.6"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -981,7 +981,7 @@ def initializePlugin(plugin):
     om.MFnPlugin(plugin, "Wrapline", VERSION)
     if cmds.about(batch=True):
         return
-    start_bridge()
+    _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
 
 

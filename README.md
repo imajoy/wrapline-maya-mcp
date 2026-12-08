@@ -74,7 +74,8 @@ not in ordinary chat.
 
 1. Install this plugin in Claude.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
-3. A "Claude" menu appears in Maya. Ask Claude to "check Maya".
+3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens:
+   choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
 
 ## Report a problem
 
