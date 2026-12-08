@@ -7,6 +7,17 @@ import maya.cmds as cmds
 
 NAME = "claude_bridge.py"
 
+
+def popup(source, message, button):
+    """Use the plug-in's own Wrapline pop-up, or Maya's if that is not possible."""
+    try:
+        with open(source, encoding="utf-8") as handle:
+            ui = {"__name__": "wrapline_ui"}
+            exec(compile(handle.read(), source, "exec"), ui)
+        ui["_dialog"]("Setup", message, [(button, True, None)])
+    except Exception:
+        cmds.confirmDialog(title="Wrapline MCP for Maya", message=message)
+
 def onMayaDroppedPythonFile(*_):
     sys.modules.pop(__name__, None)  # so Maya reads this file again next time
     folder = os.path.join(cmds.internalVar(userAppDir=True),
@@ -22,7 +33,6 @@ def onMayaDroppedPythonFile(*_):
         cmds.pluginInfo(path, edit=True, autoload=True)
         cmds.pluginInfo(savePluginPrefs=True)
     except Exception as exc:
-        cmds.confirmDialog(title="Claude bridge", message="Install failed:\n%s" % exc)
+        popup(source, "Install failed:\n%s" % exc, "Close")
         raise
-    cmds.confirmDialog(title="Claude bridge",
-                       message="Installed. It now starts with Maya.\n\n" + path)
+    popup(source, "Installed. To use it: Claude menu > Start bridge.", "Done")
