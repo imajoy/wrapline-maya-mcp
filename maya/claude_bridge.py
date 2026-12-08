@@ -3,6 +3,7 @@
 import contextlib
 import ctypes
 import glob
+import html
 import io
 import json
 import os
@@ -534,7 +535,7 @@ def _tell_about_crash():
     if not path:
         return
     _dialog("Recover your work",
-            "Maya closed while Claude was working.\nOpen this file to get your work back:\n\n%s"
+            "Maya closed while Claude was working. Open this file to get your work back:\n\n%s"
             % os.path.basename(path),
             [("Close", False, None),
              ("Open folder", True, lambda: webbrowser.open(os.path.dirname(path)))])
@@ -905,6 +906,15 @@ def _close_dialog():
             pass
 
 
+def _font(QtGui, size, weight=400):
+    """Segoe UI, smoothed and unhinted, so letters keep their shape and spacing."""
+    font = QtGui.QFont("Segoe UI Semibold" if weight >= 600 else "Segoe UI")
+    font.setPixelSize(size)
+    font.setStyleStrategy(QtGui.QFont.PreferAntialias)
+    font.setHintingPreference(QtGui.QFont.PreferNoHinting)
+    return font
+
+
 def _card(subtitle, message, buttons):
     """Wrapline pop-up: a dark frameless card. It never blocks Maya or the bridge."""
     QtCore, QtGui, QtWidgets, window = _qt()
@@ -916,14 +926,11 @@ def _card(subtitle, message, buttons):
             self.setText(text)
             self.kind, self.glow = kind, 0.0
             self.setCursor(Qt.PointingHandCursor)
-            font = self.font()
-            font.setPixelSize(12)
-            font.setBold(True)
-            self.setFont(font)
+            self.setFont(_font(QtGui, 13, 600))
             if kind == "close":
                 self.setFixedSize(24, 24)
             else:
-                self.setFixedSize(max(88, self.fontMetrics().boundingRect(text).width() + 36), 32)
+                self.setFixedSize(max(96, self.fontMetrics().boundingRect(text).width() + 44), 36)
             self.fade = QtCore.QVariantAnimation(self)
             self.fade.setDuration(150)
             self.fade.setEasingCurve(QtCore.QEasingCurve.OutCubic)
@@ -965,8 +972,9 @@ def _card(subtitle, message, buttons):
 
     def label(text, colour, size, weight=400):
         widget = QtWidgets.QLabel(text)
-        widget.setStyleSheet("color: %s; font-size: %dpx; font-weight: %d; background: transparent;"
-                             % (colour, size, weight))
+        widget.setFont(_font(QtGui, size, weight))
+        widget.setStyleSheet("color: %s; background: transparent; font-family: '%s'; font-size: %dpx;"
+                             % (colour, widget.font().family(), size))
         return widget
 
     class Card(QtWidgets.QDialog):
@@ -982,31 +990,38 @@ def _card(subtitle, message, buttons):
                                 " border-radius: 16px; }")
             outer.addWidget(frame)
             body = QtWidgets.QVBoxLayout(frame)
-            body.setContentsMargins(18, 16, 16, 16)
-            body.setSpacing(14)
+            body.setContentsMargins(24, 22, 22, 22)
+            body.setSpacing(0)
             head = QtWidgets.QHBoxLayout()
-            head.setSpacing(10)
+            head.setSpacing(14)
             logo = QtGui.QPixmap()
             logo.loadFromData(base64.b64decode(LOGO))
             icon = QtWidgets.QLabel()
-            icon.setPixmap(logo.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            icon.setPixmap(logo.scaled(40, 40, Qt.KeepAspectRatio, Qt.SmoothTransformation))
             head.addWidget(icon)
             titles = QtWidgets.QVBoxLayout()
-            titles.setSpacing(0)
-            titles.addWidget(label("Wrapline MCP for Maya", "#F4F6FA", 13, 700))
-            titles.addWidget(label(subtitle, "#9AA0AA", 11))
+            titles.setSpacing(2)
+            titles.addWidget(label("Wrapline MCP for Maya", "#F4F6FA", 15, 600))
+            titles.addWidget(label(subtitle, "#8F96A3", 12))
             head.addLayout(titles)
             head.addStretch(1)
             close = Button(u"✕", "close")
             close.clicked.connect(lambda *_: self.leave())
             head.addWidget(close, 0, Qt.AlignTop)
             body.addLayout(head)
-            text = label(message, "#E3E7EE", 12)
+            parts = "".join('<p style="line-height: 145%%; margin: 0 0 %dpx 0;">%s</p>'
+                            % (10, html.escape(part).replace("\n", "<br>"))
+                            for part in message.split("\n\n"))
+            text = label(parts, "#C3C9D4", 13)
+            text.setTextFormat(Qt.RichText)
             text.setWordWrap(True)
-            text.setFixedWidth(300)
+            text.setFixedWidth(320)
+            text.setFixedHeight(text.heightForWidth(320))
+            body.addSpacing(20)
             body.addWidget(text)
+            body.addSpacing(12)
             row = QtWidgets.QHBoxLayout()
-            row.setSpacing(8)
+            row.setSpacing(10)
             row.addStretch(1)
             for name, primary, action in buttons:
                 button = Button(name, "primary" if primary else "plain")
@@ -1048,7 +1063,7 @@ def _card(subtitle, message, buttons):
             pass  # Esc and Enter must not close it
 
         def mousePressEvent(self, event):
-            if event.button() == Qt.LeftButton and event.pos().y() < 62:
+            if event.button() == Qt.LeftButton and event.pos().y() < 70:
                 self.grab_at = _screen_pos(event) - self.pos()
 
         def mouseMoveEvent(self, event):
@@ -1085,21 +1100,21 @@ def _dialog(subtitle, message, buttons):
 def _report_problem():
     """Open the contact page or GitHub. Nothing is sent until the person sends it."""
     _dialog("Report a problem",
-            "Tell us what you did and what happened.\nMaya %s, bridge %s" % (cmds.about(version=True), VERSION),
+            "Tell us what you did and what happened.\n\nMaya %s, version %s" % (cmds.about(version=True), VERSION),
             [("Close", False, None), ("GitHub", False, lambda: webbrowser.open(ISSUES_URL)),
              ("Contact", True, lambda: webbrowser.open(CONTACT_URL))])
 
 
 def _about():
     _dialog("Version %s" % VERSION,
-            "Connects Maya to the Claude desktop app.\nFor Maya 2022 or newer. Not made by Autodesk.",
+            "Connects Maya to the Claude desktop app.\n\nFor Maya 2022 or newer. Not made by Autodesk.",
             [("Close", True, None)])
 
 
 def _uninstall():
     """Ask first, then take the bridge out of this Maya."""
     _dialog("Remove from Maya",
-            "This removes the Claude menu and the bridge from Maya %s.\n"
+            "Remove the Claude menu and bridge from Maya %s?\n\n"
             "Your scenes and backups stay." % cmds.about(version=True),
             [("Cancel", False, None), ("Remove", True, lambda: maya.utils.executeDeferred(_start_removal))])
 
@@ -1135,7 +1150,7 @@ def _remove_files(path):
         _dialog("Remove from Maya", "Could not remove it:\n%s" % exc, [("Close", True, None)])
         return
     _dialog("Removed from Maya",
-            "To finish, uninstall Wrapline MCP in the Claude desktop app:\nSettings > Extensions.",
+            "To finish, uninstall it in the Claude desktop app.\n\nSettings > Extensions",
             [("Done", True, None)])
 
 
