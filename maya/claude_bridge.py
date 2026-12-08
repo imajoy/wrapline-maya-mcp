@@ -387,7 +387,81 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
     return reply
 
 
+WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
+RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
+RECOVERY_KEEP = 5
+CHANGING = ("python", "set_keyframes", "undo")
+_recovered = {}  # scene -> (time, file)
+
+
+def _recovery():
+    """Export the scene as it is now, unsaved changes included, without touching the open file."""
+    if not cmds.file(query=True, modified=True):
+        return None  # the saved file is already up to date
+    scene = cmds.file(query=True, sceneName=True)
+    when, last = _recovered.get(scene, (0, None))
+    if time.time() - when < RECOVERY_EVERY and last and os.path.isfile(last):
+        return last
+    try:
+        folder = (os.path.join(os.path.dirname(scene), "claude_backups") if scene
+                  else os.path.join(os.path.dirname(TOKEN_FILE), "claude_maya_recovery"))
+        os.makedirs(folder, exist_ok=True)
+        stem = os.path.splitext(os.path.basename(scene))[0] if scene else "untitled"
+        binary = scene.lower().endswith(".mb")
+        target = os.path.join(folder, "%s_recovery_%s%s" % (stem, time.strftime("%Y%m%d_%H%M%S"),
+                                                            ".mb" if binary else ".ma"))
+        cmds.file(target, exportAll=True, preserveReferences=True, force=True,
+                  type="mayaBinary" if binary else "mayaAscii")
+        old = sorted(glob.glob(os.path.join(glob.escape(folder), glob.escape(stem) + "_recovery_*")))
+        for extra in old[:-RECOVERY_KEEP]:  # only copies this function made
+            os.remove(extra)
+    except Exception:
+        traceback.print_exc()
+        return None
+    _recovered[scene] = (time.time(), target)
+    return target
+
+
+@contextlib.contextmanager
+def _journal(action):
+    """Leave a note while a change runs. If Maya crashes, the note is still there next time."""
+    if action not in CHANGING:
+        yield
+        return
+    note = {"action": action, "scene": cmds.file(query=True, sceneName=True), "recovery": _recovery()}
+    with open(WORK_FILE, "w", encoding="utf-8") as handle:
+        json.dump(note, handle)
+    try:
+        yield
+    finally:
+        if os.path.exists(WORK_FILE):
+            os.remove(WORK_FILE)
+
+
+def _tell_about_crash():
+    """After a crash during Claude's work, show where the copy of that work is."""
+    try:
+        with open(WORK_FILE, encoding="utf-8") as handle:
+            note = json.load(handle)
+        os.remove(WORK_FILE)
+    except (OSError, ValueError):
+        return
+    path = note.get("recovery") or note.get("scene")
+    if not path:
+        return
+    _dialog("Recover your work",
+            "Maya closed while Claude was working.\nOpen this file to get your work back:\n\n%s"
+            % os.path.basename(path),
+            [("Close", False, None),
+             ("Open folder", True, lambda: webbrowser.open(os.path.dirname(path)))])
+
+
 def _handle(request):
+    with _journal(request.get("action")):
+        return _perform(request)
+
+
+def _perform(request):
     args = {k: v for k, v in request.items() if k not in ("action", "token")}
     action = request.get("action")
     if action == "python":
@@ -635,11 +709,12 @@ def start_bridge():
     builtins._claude_maya_asleep = _asleep_total()
     threading.Thread(target=_serve, args=(server, _token()), daemon=True).start()
     _show_dot(True)
+    _tell_about_crash()
     print("Claude bridge listening on %s:%d" % (HOST, PORT))
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.7"
+VERSION = "1.11.0"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
