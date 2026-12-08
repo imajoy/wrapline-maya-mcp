@@ -612,7 +612,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.4"
+VERSION = "1.10.5"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -902,7 +902,9 @@ def _about():
     _dialog("Version %s" % VERSION,
             u"© 2026 Wrapline. All rights reserved.\n"
             u"Wrapline™ and this logo are trademarks of Wrapline.\n"
-            u"Do not modify, resell or redistribute without permission.",
+            u"Do not modify, resell or redistribute without permission.\n\n"
+            u"This interface design is copyrighted. Do not copy it or make\n"
+            u"a similar one. Violations may lead to legal action.",
             [("Close", True, None)])
 
 
