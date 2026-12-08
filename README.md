@@ -4,7 +4,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## Maya versions
 
-Supports Maya 2022 or newer (Python 3).
+Supports Windows and macOS, with Maya 2022 or newer (Python 3).
 
 ## Not an Autodesk product
 

@@ -11,6 +11,8 @@ import re
 import secrets
 import shutil
 import socket
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -207,7 +209,7 @@ def _tidy(folder):
     if os.path.basename(folder) not in ("claude_backups", "claude_maya_recovery"):
         return
     try:
-        if all(name in (".mayaSwatches", "Thumbs.db", "desktop.ini") for name in os.listdir(folder)):
+        if all(name in (".mayaSwatches", "Thumbs.db", "desktop.ini", ".DS_Store") for name in os.listdir(folder)):
             shutil.rmtree(folder)
     except OSError:
         pass
@@ -521,6 +523,13 @@ def _journal(action):
             os.remove(WORK_FILE)
 
 
+def _open_folder(folder):
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", folder])  # Finder
+    else:
+        webbrowser.open(folder)
+
+
 def _tell_about_crash():
     """After a crash during Claude's work, show where the copy of that work is."""
     try:
@@ -538,7 +547,7 @@ def _tell_about_crash():
             "Maya closed while Claude was working. Open this file to get your work back:\n\n%s"
             % os.path.basename(path),
             [("Close", False, None),
-             ("Open folder", True, lambda: webbrowser.open(os.path.dirname(path)))])
+             ("Open folder", True, lambda: _open_folder(os.path.dirname(path)))])
 
 
 def _handle(request):
@@ -703,7 +712,7 @@ def _hide_dot():
 def _menu_bar(window, QtWidgets):
     """Maya's menu bar that holds the Claude menu, or None while the menu is not there yet."""
     for bar in window.findChildren(QtWidgets.QMenuBar):
-        if any(action.text().strip() == "Claude" for action in bar.actions()):
+        if any(action.text().split()[:1] == ["Claude"] for action in bar.actions()):
             return bar
     return None
 
@@ -731,6 +740,7 @@ def _show_dot(running):
                        else "Wrapline MCP for Maya is off. Use Claude > Start bridge.")
         timer = QtCore.QTimer(dot)
         bright = [False]
+        title = [None]
 
         def blink():
             if running and _slept():
@@ -743,7 +753,14 @@ def _show_dot(running):
                 bar = found[0] or _menu_bar(window, QtWidgets)  # searched once, then remembered
                 found[0] = bar
                 for action in bar.actions() if bar else []:  # follow the menu across menu sets
-                    if action.text().strip() == "Claude":
+                    if action.text().split()[:1] == ["Claude"]:
+                        if bar.isNativeMenuBar() is True:  # macOS top bar: mark goes in the title
+                            mark = (u"\U0001F7E2" if bright[0] else u"\u26AA") if running else u"\U0001F534"
+                            if title[0] != mark:
+                                cmds.menu(MENU, edit=True, label=u"Claude " + mark)
+                                title[0] = mark
+                            dot.hide()
+                            return
                         area = bar.actionGeometry(action)
                         if area.width():
                             if dot.parentWidget() != bar:
@@ -880,14 +897,15 @@ def _style_menu():
         QtCore, QtGui, QtWidgets, window = _qt()
         bar = _menu_bar(window, QtWidgets)
         for action in bar.actions() if bar else []:
-            menu = action.menu() if action.text().strip() == "Claude" else None
+            menu = action.menu() if action.text().split()[:1] == ["Claude"] else None
             if menu:
                 menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.FramelessWindowHint
                                     | QtCore.Qt.NoDropShadowWindowHint)
                 menu.setAttribute(QtCore.Qt.WA_TranslucentBackground)
                 menu.setCursor(QtCore.Qt.PointingHandCursor)
                 menu.setFont(_font(QtGui, 13))
-                menu.setStyleSheet(MENU_STYLE)
+                menu.setStyleSheet(MENU_STYLE.replace('font-family: "Segoe UI"; ', "") if sys.platform == "darwin"
+                                   else MENU_STYLE)
                 fade = QtCore.QPropertyAnimation(menu, b"windowOpacity", menu)
                 fade.setDuration(120)
                 fade.setStartValue(0.0)
@@ -909,11 +927,16 @@ def _close_dialog():
 
 
 def _font(QtGui, size, weight=400):
-    """Segoe UI, smoothed and unhinted, so letters keep their shape and spacing."""
-    font = QtGui.QFont("Segoe UI Semibold" if weight >= 600 else "Segoe UI")
+    """Segoe UI on Windows, the system font on macOS; smoothed so letters keep their shape."""
+    if sys.platform == "darwin":
+        font = QtGui.QFont()  # the application's own font
+        if weight >= 600:
+            font.setWeight(QtGui.QFont.DemiBold)
+    else:
+        font = QtGui.QFont("Segoe UI Semibold" if weight >= 600 else "Segoe UI")
+        font.setHintingPreference(QtGui.QFont.PreferNoHinting)
     font.setPixelSize(size)
     font.setStyleStrategy(QtGui.QFont.PreferAntialias)
-    font.setHintingPreference(QtGui.QFont.PreferNoHinting)
     return font
 
 

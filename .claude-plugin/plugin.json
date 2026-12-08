@@ -2,7 +2,7 @@
   "name": "wrapline-mcp-for-maya",
   "displayName": "Wrapline MCP for Maya",
   "version": "1.0.0",
-  "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
+  "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
     "email": "support@wrapline.in",
