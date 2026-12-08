@@ -1092,11 +1092,7 @@ def _report_problem():
 
 def _about():
     _dialog("Version %s" % VERSION,
-            u"© 2026 Wrapline. All rights reserved.\n"
-            u"Wrapline™ and this logo are trademarks of Wrapline.\n"
-            u"Do not modify, resell or redistribute without permission.\n\n"
-            u"This interface design is copyrighted. Do not copy it or make\n"
-            u"a similar one. Violations may lead to legal action.",
+            "Connects Maya to the Claude desktop app.\nFor Maya 2022 or newer. Not made by Autodesk.",
             [("Close", True, None)])
 
 
@@ -1158,7 +1154,7 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
-    cmds.menuItem(label="About and license", command=lambda *_: _about())
+    cmds.menuItem(label="About", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Remove from Maya...", command=lambda *_: _uninstall())
