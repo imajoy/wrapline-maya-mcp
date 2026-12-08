@@ -593,7 +593,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.1"
+VERSION = "1.10.2"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -770,7 +770,7 @@ def _card(subtitle, message, buttons):
                                 " border-radius: 16px; }")
             outer.addWidget(frame)
             body = QtWidgets.QVBoxLayout(frame)
-            body.setContentsMargins(18, 16, 16, 12)
+            body.setContentsMargins(18, 16, 16, 16)
             body.setSpacing(14)
             head = QtWidgets.QHBoxLayout()
             head.setSpacing(10)
@@ -801,7 +801,6 @@ def _card(subtitle, message, buttons):
                 button.clicked.connect(lambda *_, run=action: self.leave(run))
                 row.addWidget(button)
             body.addLayout(row)
-            body.addWidget(label(u"© AJOY", "#5F9E8F", 10, 600), 0, Qt.AlignRight)
 
         def move_and_fade(self, start, end, rise, drop, time, curve):
             self.motion = QtCore.QParallelAnimationGroup(self)
@@ -881,7 +880,7 @@ def _report_problem():
 
 def _about():
     _dialog("Version %s" % VERSION,
-            u"© 2026 Ajoy Pal (Wrapline). All rights reserved.\n"
+            u"© 2026 Wrapline. All rights reserved.\n"
             u"Wrapline™ and this logo are trademarks of Wrapline.\n"
             u"Do not modify, resell or redistribute without permission.",
             [("Close", True, None)])
