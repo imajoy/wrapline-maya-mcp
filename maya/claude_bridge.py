@@ -1,0 +1,381 @@
+"""Claude bridge for Maya. Listens on 127.0.0.1 only; needs the token in your user folder."""
+import contextlib
+import io
+import json
+import os
+import secrets
+import shutil
+import socket
+import tempfile
+import threading
+import time
+import urllib.parse
+import webbrowser
+import traceback
+import base64
+import builtins
+
+import maya.cmds as cmds
+import maya.utils
+import maya.mel
+import maya.api.OpenMaya as om
+
+HOST, PORT = "127.0.0.1", 7007
+TOKEN_FILE = os.path.join(os.environ.get("USERPROFILE") or os.path.expanduser("~"),
+                          ".claude_maya_token")
+
+
+def _token():
+    if not os.path.exists(TOKEN_FILE):
+        with open(TOKEN_FILE, "w") as handle:
+            handle.write(secrets.token_hex(24))
+    with open(TOKEN_FILE) as handle:
+        return handle.read().strip()
+
+
+def _run_python(code):
+    scope = {"cmds": cmds, "__name__": "__claude__"}
+    out = io.StringIO()
+    error = None
+    cmds.undoInfo(openChunk=True, chunkName="Claude")
+    try:
+        with contextlib.redirect_stdout(out):
+            exec(code, scope)
+    except BaseException:
+        error = traceback.format_exc()
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
+
+
+def _scene_info():
+    return {
+        "maya_version": cmds.about(version=True),
+        "scene": cmds.file(query=True, sceneName=True),
+        "unsaved_changes": cmds.file(query=True, modified=True),
+        "time_unit": cmds.currentUnit(query=True, time=True),
+        "frame_range": [cmds.playbackOptions(query=True, minTime=True),
+                        cmds.playbackOptions(query=True, maxTime=True)],
+        "current_frame": cmds.currentTime(query=True),
+        "top_nodes": cmds.ls(assemblies=True),
+        "selection": cmds.ls(selection=True),
+    }
+
+
+def _screenshot(size="small"):
+    wh = [1280, 720] if size == "large" else [640, 360]
+    path = os.path.join(tempfile.gettempdir(), "claude_maya_view.png")
+    frame = cmds.currentTime(query=True)
+    cmds.playblast(frame=[frame], format="image", compression="png",
+                   completeFilename=path, viewer=False, offScreen=True,
+                   percent=100, widthHeight=wh, showOrnaments=True)
+    with open(path, "rb") as handle:
+        data = base64.b64encode(handle.read()).decode("ascii")
+    os.remove(path)
+    return {"png_base64": data}
+
+
+def _save():
+    if not cmds.file(query=True, sceneName=True):
+        raise RuntimeError("The scene has no file name yet. Save it once by hand first.")
+    return {"saved": cmds.file(save=True)}
+
+
+_backed_up = set()
+
+
+def _backup(label="manual"):
+    """Copy the last saved scene file into a claude_backups folder beside it."""
+    scene = cmds.file(query=True, sceneName=True)
+    if not scene or not os.path.isfile(scene):
+        return {"backup": None, "note": "Scene has never been saved, so there is no file to copy."}
+    folder = os.path.join(os.path.dirname(scene), "claude_backups")
+    os.makedirs(folder, exist_ok=True)
+    stem, ext = os.path.splitext(os.path.basename(scene))
+    base = "%s_%s_%s" % (stem, label, time.strftime("%Y%m%d_%H%M%S"))
+    target, number = os.path.join(folder, base + ext), 1
+    while os.path.exists(target):
+        number += 1
+        target = os.path.join(folder, "%s_%d%s" % (base, number, ext))
+    shutil.copy2(scene, target)
+    return {"backup": target, "note": "Copy of the last saved file. Unsaved changes are not in it."}
+
+
+def _auto_backup():
+    """Once per scene per Maya session, before the first change."""
+    scene = cmds.file(query=True, sceneName=True)
+    if not scene or scene in _backed_up:
+        return None
+    try:
+        info = _backup("auto")
+    except Exception as exc:
+        return {"backup": None, "note": "Automatic backup failed: %s" % exc}
+    if info["backup"]:
+        _backed_up.add(scene)
+    return info
+
+
+def _find_nodes(pattern="*", node_type="", limit=200):
+    kwargs = {"long": False}
+    if node_type:
+        kwargs["type"] = node_type
+    nodes = cmds.ls(pattern or "*", **kwargs) or []
+    limit = max(1, min(int(limit), 1000))
+    return {"total": len(nodes),
+            "nodes": [{"name": n, "type": cmds.nodeType(n)} for n in nodes[:limit]]}
+
+
+def _get_attributes(nodes, attributes=None):
+    data = {}
+    for node in nodes[:100]:
+        if not cmds.objExists(node):
+            data[node] = "not found"
+            continue
+        names = attributes or cmds.listAttr(node, keyable=True) or []
+        values = {}
+        for name in names:
+            try:
+                values[name] = cmds.getAttr("%s.%s" % (node, name))
+            except Exception as exc:
+                values[name] = "unreadable: %s" % exc
+        data[node] = values
+    return data
+
+
+def _get_animation(nodes):
+    data = {}
+    for node in nodes[:100]:
+        if not cmds.objExists(node):
+            data[node] = "not found"
+            continue
+        curves = {}
+        for name in cmds.listAttr(node, keyable=True) or []:
+            plug = "%s.%s" % (node, name)
+            try:
+                times = cmds.keyframe(plug, query=True, timeChange=True)
+                if times:
+                    values = cmds.keyframe(plug, query=True, valueChange=True)
+                    curves[name] = list(zip(times, values))
+            except Exception:
+                continue
+        data[node] = curves
+    return data
+
+
+def _set_keyframes(keys):
+    problems = []
+    for key in keys:
+        plug = "%s.%s" % (key["node"], key["attribute"])
+        if not cmds.objExists(plug):
+            problems.append("%s does not exist" % plug)
+        elif cmds.getAttr(plug, lock=True):
+            problems.append("%s is locked" % plug)
+    if problems:
+        raise RuntimeError("No keys were set. " + "; ".join(problems[:20]))
+    backup = _auto_backup()
+    done = 0
+    cmds.undoInfo(openChunk=True, chunkName="Claude")
+    try:
+        for key in keys:
+            done += cmds.setKeyframe(key["node"], attribute=key["attribute"],
+                                     time=key["frame"], value=key["value"]) or 0
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return {"requested": len(keys), "keys_set": done, "auto_backup": backup}
+
+
+def _preview_frames(frames):
+    original = cmds.currentTime(query=True)
+    cmds.undoInfo(stateWithoutFlush=False)  # viewing frames should not fill the undo list
+    try:
+        images = []
+        for frame in frames[:8]:
+            cmds.currentTime(frame)
+            images.append({"frame": frame, "png_base64": _screenshot("small")["png_base64"]})
+    finally:
+        cmds.currentTime(original)
+        cmds.undoInfo(stateWithoutFlush=True)
+    return {"images": images}
+
+
+def _check_scene():
+    meshes = cmds.ls(type="mesh", noIntermediate=True) or []
+    references = cmds.file(query=True, reference=True) or []
+    missing = [path for path in references
+               if not os.path.exists(cmds.referenceQuery(path, filename=True, withoutCopyNumber=True))]
+    textures = []
+    for node in cmds.ls(type="file") or []:
+        path = cmds.getAttr(node + ".fileTextureName") or ""
+        if path and "<" not in path and not os.path.exists(cmds.workspace(expandName=path)):
+            textures.append({"node": node, "path": path})
+    return {
+        "scene": cmds.file(query=True, sceneName=True),
+        "unsaved_changes": cmds.file(query=True, modified=True),
+        "time_unit": cmds.currentUnit(query=True, time=True),
+        "linear_unit": cmds.currentUnit(query=True, linear=True),
+        "up_axis": cmds.upAxis(query=True, axis=True),
+        "mesh_count": len(meshes),
+        "reference_count": len(references),
+        "missing_references": missing,
+        "missing_textures": textures[:100],
+        "unknown_nodes": (cmds.ls(type="unknown") or [])[:100],
+    }
+
+
+def _undo(steps=1, include_user_actions=False):
+    undone = []
+    for _ in range(max(1, min(int(steps), 20))):
+        name = cmds.undoInfo(query=True, undoName=True) or ""
+        if not name:
+            break
+        if not include_user_actions and not name.startswith("Claude"):
+            return {"undone": undone, "stopped": "The next undo is your own action: %s" % name}
+        cmds.undo()
+        undone.append(name)
+    return {"undone": undone}
+
+
+def _handle(request):
+    args = {k: v for k, v in request.items() if k not in ("action", "token")}
+    action = request.get("action")
+    if action == "python":
+        backup = _auto_backup()
+        reply = _run_python(args.get("code", ""))
+        reply["auto_backup"] = backup
+        return reply
+    actions = {
+        "scene_info": _scene_info,
+        "screenshot": _screenshot,
+        "save": _save,
+        "find_nodes": _find_nodes,
+        "get_attributes": _get_attributes,
+        "get_animation": _get_animation,
+        "set_keyframes": _set_keyframes,
+        "preview_frames": _preview_frames,
+        "check_scene": _check_scene,
+        "backup": _backup,
+        "undo": _undo,
+    }
+    if action not in actions:
+        raise ValueError("Unknown action: %s" % action)
+    return actions[action](**args)
+
+
+def _safe_handle(request):
+    try:
+        return {"ok": True, "data": _handle(request)}
+    except BaseException:
+        return {"ok": False, "error": traceback.format_exc()}
+
+
+def _client(conn, token):
+    with conn:
+        try:
+            conn.settimeout(30)
+            line = conn.makefile("rb").readline()
+            request = json.loads(line.decode("utf-8"))
+            if not secrets.compare_digest(str(request.get("token", "")), token):
+                reply = {"ok": False, "error": "Wrong token."}
+            else:
+                # Maya commands must run on the main thread.
+                reply = maya.utils.executeInMainThreadWithResult(_safe_handle, request)
+        except Exception:
+            reply = {"ok": False, "error": traceback.format_exc()}
+        try:
+            conn.sendall((json.dumps(reply, default=str) + "\n").encode("utf-8"))
+        except OSError:
+            pass
+
+
+def _serve(server, token):
+    while True:
+        try:
+            conn, _ = server.accept()
+        except OSError:
+            return  # socket closed by stop_bridge()
+        threading.Thread(target=_client, args=(conn, token), daemon=True).start()
+
+
+def stop_bridge():
+    server = getattr(builtins, "_claude_maya_server", None)
+    if server:
+        try:
+            server.shutdown(socket.SHUT_RDWR)  # wakes accept() so the port is freed
+        except OSError:
+            pass
+        server.close()
+        builtins._claude_maya_server = None
+        print("Claude bridge stopped.")
+
+
+def start_bridge():
+    stop_bridge()
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if os.name != "nt":  # allow quick restart; on Windows this would let two Mayas share the port
+            server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind((HOST, PORT))
+        server.listen(4)
+    except OSError as exc:
+        server.close()
+        cmds.warning("Claude bridge not started: port %d is busy (another Maya open?). %s" % (PORT, exc))
+        return
+    builtins._claude_maya_server = server
+    threading.Thread(target=_serve, args=(server, _token()), daemon=True).start()
+    print("Claude bridge listening on %s:%d" % (HOST, PORT))
+
+
+MENU = "claudeBridgeMenu"
+VERSION = "1.2.0"
+SUPPORT_EMAIL = "support@wrapline.in"
+ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
+
+
+def _report_problem():
+    """Open a pre-filled report. Nothing is sent until the person sends it."""
+    choice = cmds.confirmDialog(
+        title="Report a problem",
+        message="Found a bug? Tell us what you did and what happened.\n\n" + SUPPORT_EMAIL,
+        button=["Email", "GitHub", "Close"], cancelButton="Close", dismissString="Close")
+    if choice == "Email":
+        body = ("What I did:\n\nWhat happened:\n\n"
+                "Maya version: %s\nBridge version: %s\nSystem: %s\n"
+                % (cmds.about(version=True), VERSION, cmds.about(operatingSystem=True)))
+        query = urllib.parse.urlencode({"subject": "Maya MCP bug report", "body": body},
+                                       quote_via=urllib.parse.quote)
+        webbrowser.open("mailto:%s?%s" % (SUPPORT_EMAIL, query))
+    elif choice == "GitHub":
+        webbrowser.open(ISSUES_URL)
+
+
+def _remove_menu():
+    if cmds.menu(MENU, exists=True):
+        cmds.deleteUI(MENU)
+
+
+def _add_menu():
+    _remove_menu()
+    window = maya.mel.eval("$claudeTmp = $gMainWindow")
+    cmds.menu(MENU, label="Claude", parent=window, tearOff=False)
+    cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
+    cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
+    cmds.menuItem(divider=True)
+    cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
+
+
+def maya_useNewAPI():
+    pass
+
+
+def initializePlugin(plugin):
+    om.MFnPlugin(plugin, "Wrapline", VERSION)
+    if cmds.about(batch=True):
+        return
+    start_bridge()
+    maya.utils.executeDeferred(_add_menu)
+
+
+def uninitializePlugin(plugin):
+    stop_bridge()
+    if not cmds.about(batch=True):
+        _remove_menu()

@@ -1,0 +1,56 @@
+# Maya MCP by Wrapline
+
+Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
+
+## Maya versions
+
+Supports Maya 2022 or newer (Python 3).
+
+## Not an Autodesk product
+
+This is an independent tool by Wrapline. It is not an official Autodesk Maya MCP and is not made,
+endorsed or supported by Autodesk. Autodesk and Maya are trademarks of Autodesk, Inc.
+
+## Privacy Policy
+
+Wrapline does not collect, store, sell or share any information or data. There is no tracking,
+no account and no Wrapline server. The bridge listens only on your own computer
+(127.0.0.1, port 7007) and uses a secret token kept in your user folder.
+When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
+go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
+on your computer, in a claude_backups folder beside your scene.
+Contact: support@wrapline.in
+
+## What it can do
+
+- Read scene info, run a scene health check, find nodes, read attributes and animation keys
+- Set many keyframes in one step, and undo its own changes
+- Take screenshots, including several frames to check motion
+- Run any Python inside Maya, and save or back up the scene
+- Back up your last saved scene file automatically before its first change in a Maya session
+
+Claude can run **any** Python in Maya, including code that changes or deletes files. Save your work first.
+The backup is a copy of the last saved file, so it does not include unsaved changes.
+
+## Setup
+
+You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your
+computer. This plugin does not work in ordinary chat.
+
+1. Install this plugin in Claude.
+2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
+3. A "Claude" menu appears in Maya. Ask Claude to "check Maya".
+
+## Report a problem
+
+- In Maya: Claude menu, then Report a problem
+- Email: support@wrapline.in
+- GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues
+
+Say what you did, what happened, and your Maya version. Leave out private project files and names.
+We receive only what you choose to send, and use it to answer you and fix the problem.
+
+## Turn off or remove
+
+- Maya: Claude menu, then Stop bridge.
+- To remove: in Maya's Plug-in Manager untick `claude_bridge`, then remove the plugin in Claude.

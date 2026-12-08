@@ -1,0 +1,133 @@
+// MCP server (stdio) that forwards each tool call to the Claude bridge plug-in inside Maya.
+const fs = require("fs");
+const net = require("net");
+const os = require("os");
+const path = require("path");
+const readline = require("readline");
+
+const HOST = "127.0.0.1";
+const PORT = 7007;
+const TOKEN_FILE = path.join(os.homedir(), ".claude_maya_token");
+
+const NOARGS = { type: "object", properties: {} };
+const obj = (properties, required = []) => ({ type: "object", properties, required });
+const NAMES = { type: "array", items: { type: "string" }, minItems: 1 };
+const tool = (name, action, title, readOnly, description, inputSchema = NOARGS) => ({
+  name, action, title, description, inputSchema,
+  annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly },
+});
+const TOOLS = [
+  tool("maya_scene_info", "scene_info", "Read scene info", true,
+    "Scene path, unsaved state, frame range, top nodes and selection in Maya."),
+  tool("maya_check_scene", "check_scene", "Check scene health", true,
+    "Report units, frame rate, missing references and textures, and unknown nodes."),
+  tool("maya_find_nodes", "find_nodes", "Find nodes", true,
+    "Find nodes by name pattern (wildcards allowed) and/or node type.",
+    obj({ pattern: { type: "string" }, node_type: { type: "string" }, limit: { type: "integer" } })),
+  tool("maya_get_attributes", "get_attributes", "Read attributes", true,
+    "Read attribute values of nodes. Without attribute names, returns the keyable ones.",
+    obj({ nodes: NAMES, attributes: { type: "array", items: { type: "string" } } }, ["nodes"])),
+  tool("maya_get_animation", "get_animation", "Read animation keys", true,
+    "Keyframes (frame, value) on the keyable attributes of nodes.", obj({ nodes: NAMES }, ["nodes"])),
+  tool("maya_set_keyframes", "set_keyframes", "Set keyframes", false,
+    "Set many keyframes at once as one undo step. Sets nothing if any attribute is missing or locked.",
+    obj({ keys: { type: "array", minItems: 1, items: obj({ node: { type: "string" }, attribute: { type: "string" }, frame: { type: "number" }, value: { type: "number" } }, ["node", "attribute", "frame", "value"]) } }, ["keys"])),
+  tool("maya_screenshot", "screenshot", "Take viewport screenshot", true,
+    "Image of the active Maya viewport at the current frame. Images cost tokens: use size large only when detail matters.",
+    obj({ size: { type: "string", enum: ["small", "large"] } })),
+  tool("maya_preview_frames", "preview_frames", "Preview several frames", true,
+    "Small viewport images of up to 8 frames, to check motion. The current frame is restored.",
+    obj({ frames: { type: "array", items: { type: "number" }, minItems: 1, maxItems: 8 } }, ["frames"])),
+  tool("maya_execute_python", "python", "Run Python in Maya", false,
+    "Run Python inside Maya (maya.cmds is available as cmds). Set a variable named result to return data. Scene edits in one call are one undo step; file operations cannot be undone.",
+    obj({ code: { type: "string" } }, ["code"])),
+  tool("maya_backup_scene", "backup", "Back up scene file", false,
+    "Copy the last saved scene file into a claude_backups folder beside it."),
+  tool("maya_undo", "undo", "Undo Claude's changes", false,
+    "Undo recent changes made through this bridge. Stops at the person's own actions unless include_user_actions is true; set that only if they ask.",
+    obj({ steps: { type: "integer" }, include_user_actions: { type: "boolean" } })),
+  tool("maya_save_scene", "save", "Save scene", false,
+    "Save the current Maya scene to its existing file."),
+];
+
+const fail = (error) => ({ ok: false, error });
+
+function askMaya(request) {
+  return new Promise((resolve) => {
+    const unreachable = (why) => fail(`Cannot reach Maya (${why}). Open Maya and check that Claude > Start bridge has run.`);
+    let token;
+    try {
+      token = fs.readFileSync(TOKEN_FILE, "utf8").trim();
+    } catch (err) {
+      return resolve(unreachable(err.code || err.message));
+    }
+    const chunks = [];
+    let connected = false;
+    let done = false;
+    const socket = net.createConnection({ host: HOST, port: PORT });
+    const finish = (reply) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      socket.destroy();
+      resolve(reply);
+    };
+    let timer = setTimeout(() => finish(unreachable("connect timeout")), 5000);
+    socket.on("connect", () => {
+      connected = true;
+      clearTimeout(timer);
+      timer = setTimeout(() => finish(fail("Maya did not answer in time. The command may still be running; check Maya before trying again.")), 180000);
+      socket.write(JSON.stringify({ ...request, token }) + "\n");
+    });
+    socket.on("data", (chunk) => chunks.push(chunk));
+    socket.on("end", () => {
+      try {
+        finish(JSON.parse(Buffer.concat(chunks).toString("utf8")));
+      } catch {
+        finish(fail("Maya closed the connection without a valid answer."));
+      }
+    });
+    socket.on("error", (err) => finish(connected ? fail(`Connection to Maya broke: ${err.message}`) : unreachable(err.code || err.message)));
+  });
+}
+
+async function callTool(name, args) {
+  const tool = TOOLS.find((t) => t.name === name);
+  const text = (value, isError) => ({ content: [{ type: "text", text: value }], isError });
+  if (!tool) return text(`Unknown tool: ${name}`, true);
+  const request = { ...args, action: tool.action };
+  const reply = await askMaya(request);
+  if (!reply.ok) return text(reply.error || "Unknown error", true);
+  const image = (data) => ({ type: "image", data, mimeType: "image/png" });
+  if (tool.action === "screenshot") return { content: [image(reply.data.png_base64)] };
+  if (tool.action === "preview_frames") {
+    return { content: reply.data.images.flatMap((i) => [{ type: "text", text: `Frame ${i.frame}` }, image(i.png_base64)]) };
+  }
+  return text(JSON.stringify(reply.data, null, 2), Boolean(reply.data && reply.data.error));
+}
+
+const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
+
+readline.createInterface({ input: process.stdin }).on("line", async (line) => {
+  let message;
+  try {
+    message = JSON.parse(line);
+  } catch {
+    return;
+  }
+  if (message.id === undefined || !message.method) return; // notifications need no reply
+  const params = message.params || {};
+  const reply = { jsonrpc: "2.0", id: message.id };
+  if (message.method === "initialize") {
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.0" } };
+  } else if (message.method === "tools/list") {
+    reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
+  } else if (message.method === "tools/call") {
+    reply.result = await callTool(params.name, params.arguments || {});
+  } else if (message.method === "ping") {
+    reply.result = {};
+  } else {
+    reply.error = { code: -32601, message: `Method not found: ${message.method}` };
+  }
+  send(reply);
+});
