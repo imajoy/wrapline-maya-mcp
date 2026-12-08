@@ -36,6 +36,11 @@ The backup is a copy of the last saved file, so it does not include unsaved chan
 
 Screenshots are taken only when needed, and long results are shortened.
 
+## When Maya is busy
+
+If Maya does not respond within 10 seconds, nothing is run. If a command takes over a minute,
+Claude is told it is still working and stops to tell you. The bridge does nothing while you are not using it.
+
 ## Setup
 
 You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your

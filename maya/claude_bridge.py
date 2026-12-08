@@ -273,6 +273,63 @@ def _safe_handle(request):
         return {"ok": False, "error": traceback.format_exc()}
 
 
+START_WAIT = 10  # seconds for Maya to pick a command up
+RUN_WAIT = 60    # seconds before reporting that it is still working
+_guard = threading.Lock()
+_state = {"running": None, "since": 0.0, "last": None}
+
+
+def _status():
+    """Answered without Maya's main thread, so it works while Maya is busy."""
+    with _guard:
+        running, since, last = _state["running"], _state["since"], _state["last"]
+    return {"bridge_version": VERSION, "running": running,
+            "running_seconds": int(time.time() - since) if running else 0,
+            "last_finished": last}
+
+
+def _run_guarded(request):
+    """Run on Maya's main thread, but never leave Claude waiting on a stuck Maya."""
+    action = request.get("action")
+    started, done = threading.Event(), threading.Event()
+    job = {"cancelled": False, "reply": None}
+    with _guard:
+        if _state["running"]:
+            return {"ok": False, "error": "Maya is still running the previous command (%s, %ds). Nothing new was run."
+                    % (_state["running"], time.time() - _state["since"])}
+
+    def on_main_thread():
+        with _guard:
+            if job["cancelled"]:
+                return
+            _state["running"], _state["since"] = action, time.time()
+            started.set()
+        try:
+            job["reply"] = _safe_handle(request)
+        finally:
+            reply = job["reply"] or {"ok": False, "error": "The command was interrupted."}
+            summary = {"action": action, "ok": reply["ok"],
+                       "detail": json.dumps(reply.get("data", reply.get("error")), default=str)[:2000]}
+            with _guard:
+                _state["running"], _state["last"] = None, summary
+            done.set()
+
+    # Maya commands must run on the main thread.
+    threading.Thread(target=maya.utils.executeInMainThreadWithResult, args=(on_main_thread,),
+                     daemon=True).start()
+    if not started.wait(START_WAIT):
+        with _guard:
+            if not started.is_set():
+                job["cancelled"] = True
+        if job["cancelled"]:
+            return {"ok": False, "error": "Maya did not respond in %ds, so nothing was run. It may be busy, "
+                    "playing back, or waiting on a pop-up window." % START_WAIT}
+    if not done.wait(RUN_WAIT):
+        return {"ok": False, "error": "Maya is still working on this after %ds. Do not send it again. "
+                "Esc in Maya may stop it." % RUN_WAIT}
+    return job["reply"]
+
+
 def _client(conn, token):
     with conn:
         try:
@@ -281,9 +338,10 @@ def _client(conn, token):
             request = json.loads(line.decode("utf-8"))
             if not secrets.compare_digest(str(request.get("token", "")), token):
                 reply = {"ok": False, "error": "Wrong token."}
+            elif request.get("action") == "status":
+                reply = {"ok": True, "data": _status()}
             else:
-                # Maya commands must run on the main thread.
-                reply = maya.utils.executeInMainThreadWithResult(_safe_handle, request)
+                reply = _run_guarded(request)
         except Exception:
             reply = {"ok": False, "error": traceback.format_exc()}
         try:
@@ -331,7 +389,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.2.1"
+VERSION = "1.4.0"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

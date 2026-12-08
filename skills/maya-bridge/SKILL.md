@@ -10,3 +10,4 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 - Ask before deleting nodes, overwriting files or saving.
 - If a change went wrong, use `maya_undo`. Tell the person where any backup was written.
 - Keep usage low: take a screenshot or preview only when the person asks to see it or values cannot answer the question. Read only the nodes you need.
+- If Maya is busy, not responding or still working, stop and tell the person. Do not retry or poll. Use `maya_status` once when they ask you to continue.

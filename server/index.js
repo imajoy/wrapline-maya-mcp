@@ -17,6 +17,8 @@ const tool = (name, action, title, readOnly, description, inputSchema = NOARGS) 
   annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly },
 });
 const TOOLS = [
+  tool("maya_status", "status", "Check if Maya is busy", true,
+    "Whether Maya is still running a command, and the last finished result. Works while Maya is busy. Call once when needed; never poll in a loop."),
   tool("maya_scene_info", "scene_info", "Read scene info", true,
     "Scene path, unsaved state, frame range, top nodes and selection in Maya."),
   tool("maya_check_scene", "check_scene", "Check scene health", true,
@@ -52,7 +54,7 @@ const TOOLS = [
 ];
 
 const MAX_TEXT = 12000;
-const INSTRUCTIONS = "Keep usage low. Do not take screenshots or preview frames unless the person asks to see the viewport, or the question is about how something looks and values cannot answer it. Verify changes by reading values. Ask for only the nodes and attributes you need.";
+const INSTRUCTIONS = "Keep usage low. Do not take screenshots or preview frames unless the person asks to see the viewport, or the question is about how something looks and values cannot answer it. Verify changes by reading values. Ask for only the nodes and attributes you need. If a tool says Maya is busy, not responding or still working, stop: do not retry or poll. Tell the person what happened and wait for them.";
 // Compact JSON with short decimals, cut off when very long.
 const compact = (data) => {
   const out = JSON.stringify(data, (key, v) => (v === null && key === "auto_backup" ? undefined : typeof v === "number" && !Number.isInteger(v) ? Number(v.toFixed(5)) : v)) || "";
@@ -92,7 +94,7 @@ function askMaya(request) {
     socket.on("connect", () => {
       connected = true;
       clearTimeout(timer);
-      timer = setTimeout(() => finish(fail("Maya did not answer in time. The command may still be running; check Maya before trying again.")), 180000);
+      timer = setTimeout(() => finish(fail("Maya is not answering and may be frozen. Stop and ask the person to check Maya. Do not send the command again.")), 90000);
       socket.write(JSON.stringify({ ...request, token }) + "\n");
     });
     socket.on("data", (chunk) => chunks.push(chunk));
@@ -141,7 +143,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.3.1" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.4.0" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
