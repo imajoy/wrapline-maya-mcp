@@ -66,9 +66,14 @@ def _screenshot(size="small"):
     wh = [1280, 720] if size == "large" else [640, 360]
     path = os.path.join(tempfile.gettempdir(), "claude_maya_view.png")
     frame = cmds.currentTime(query=True)
-    cmds.playblast(frame=[frame], format="image", compression="png",
-                   completeFilename=path, viewer=False, offScreen=True,
-                   percent=100, widthHeight=wh, showOrnaments=True)
+    recording = cmds.undoInfo(query=True, stateWithoutFlush=True)
+    cmds.undoInfo(stateWithoutFlush=False)  # a screenshot must not add an undo entry
+    try:
+        cmds.playblast(frame=[frame], format="image", compression="png",
+                       completeFilename=path, viewer=False, offScreen=True,
+                       percent=100, widthHeight=wh, showOrnaments=True)
+    finally:
+        cmds.undoInfo(stateWithoutFlush=recording)
     with open(path, "rb") as handle:
         data = base64.b64encode(handle.read()).decode("ascii")
     os.remove(path)
@@ -227,7 +232,7 @@ def _undo(steps=1, include_user_actions=False):
     for _ in range(max(1, min(int(steps), 20))):
         name = cmds.undoInfo(query=True, undoName=True) or ""
         if not name:
-            break
+            return {"undone": undone, "stopped": "Maya has no named step to undo."}
         if not include_user_actions and not name.startswith("Claude"):
             return {"undone": undone, "stopped": "The next undo is your own action: %s" % name}
         cmds.undo()
@@ -326,7 +331,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
