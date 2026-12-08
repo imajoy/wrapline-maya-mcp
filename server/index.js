@@ -28,7 +28,8 @@ const TOOLS = [
     "Read attribute values of nodes. Without attribute names, returns the keyable ones.",
     obj({ nodes: NAMES, attributes: { type: "array", items: { type: "string" } } }, ["nodes"])),
   tool("maya_get_animation", "get_animation", "Read animation keys", true,
-    "Keyframes (frame, value) on the keyable attributes of nodes.", obj({ nodes: NAMES }, ["nodes"])),
+    "Keyframes (frame, value) on the keyable attributes of nodes. For long animation, narrow with attributes (long names such as translateX), start_frame and end_frame, and read in pieces.",
+    obj({ nodes: NAMES, attributes: { type: "array", items: { type: "string" } }, start_frame: { type: "number" }, end_frame: { type: "number" } }, ["nodes"])),
   tool("maya_set_keyframes", "set_keyframes", "Set keyframes", false,
     "Set many keyframes at once as one undo step. Sets nothing if any attribute is missing or locked.",
     obj({ keys: { type: "array", minItems: 1, items: obj({ node: { type: "string" }, attribute: { type: "string" }, frame: { type: "number" }, value: { type: "number" } }, ["node", "attribute", "frame", "value"]) } }, ["keys"])),
@@ -55,8 +56,15 @@ const INSTRUCTIONS = "Keep usage low. Do not take screenshots or preview frames 
 // Compact JSON with short decimals, cut off when very long.
 const compact = (data) => {
   const out = JSON.stringify(data, (key, v) => (v === null && key === "auto_backup" ? undefined : typeof v === "number" && !Number.isInteger(v) ? Number(v.toFixed(5)) : v)) || "";
-  return out.length <= MAX_TEXT ? out : `${out.slice(0, MAX_TEXT)} ...[cut: ${out.length - MAX_TEXT} more characters. Ask for less.]`;
+  return out.length <= MAX_TEXT ? out : `${out.slice(0, MAX_TEXT)} ...[INCOMPLETE: ${out.length - MAX_TEXT} more characters not shown. Read the rest in smaller pieces: fewer nodes or attributes, or a frame range.]`;
 };
+
+// Narrow animation data here, so the Maya side does not need to change.
+const narrow = (data, { attributes, start_frame = -Infinity, end_frame = Infinity }) =>
+  Object.fromEntries(Object.entries(data).map(([node, curves]) => [node, typeof curves !== "object" ? curves :
+    Object.fromEntries(Object.entries(curves)
+      .filter(([name]) => !attributes || !attributes.length || attributes.includes(name))
+      .map(([name, keys]) => [name, keys.filter(([frame]) => frame >= start_frame && frame <= end_frame)]))]));
 
 const fail = (error) => ({ ok: false, error });
 
@@ -106,7 +114,11 @@ async function callTool(name, args) {
   const request = { ...args, action: tool.action };
   if (tool.action === "find_nodes" && request.limit === undefined) request.limit = 50;
   if (tool.action === "preview_frames") request.frames = (request.frames || []).slice(0, 4);
+  if (tool.action === "get_animation") {
+    delete request.attributes; delete request.start_frame; delete request.end_frame;
+  }
   const reply = await askMaya(request);
+  if (reply.ok && tool.action === "get_animation") reply.data = narrow(reply.data, args);
   if (!reply.ok) return text(reply.error || "Unknown error", true);
   const image = (data) => ({ type: "image", data, mimeType: "image/png" });
   if (tool.action === "screenshot") return { content: [image(reply.data.png_base64)] };
@@ -129,7 +141,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.3.0" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.3.1" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
