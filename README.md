@@ -51,6 +51,13 @@ shows when it is off. The green dot stops blinking while Maya is busy. It runs i
 Claude splits long jobs into small steps, checks each one, and saves the progress for each scene
 in a file on your computer, so work can continue in a later chat.
 
+## Rig safety and checks
+
+- **Safety lock** (on by default): blocks Claude from changing joints and skin weights. Switch it in
+  the Claude menu. It covers normal Maya commands; keep your backups.
+- Finds the rig's animation controls.
+- Flags likely pops, sudden jumps and rotation flips.
+
 ## Setup
 
 You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your

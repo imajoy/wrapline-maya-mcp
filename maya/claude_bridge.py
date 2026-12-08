@@ -33,18 +33,121 @@ def _token():
         return handle.read().strip()
 
 
+LOCK_VAR = "claudeSafetyLock"
+LOCKED = "The safety lock protects joints and skin weights. Only you can turn it off: Claude menu > Safety lock."
+
+
+def _lock_on():
+    return not cmds.optionVar(exists=LOCK_VAR) or bool(cmds.optionVar(query=LOCK_VAR))
+
+
+def _protected():
+    """Skin clusters, and joints that are not used as animation controls."""
+    joints = [j for j in cmds.ls(type="joint", long=True) or []
+              if not cmds.listRelatives(j, shapes=True, type="nurbsCurve")]
+    return joints + (cmds.ls(type="skinCluster") or [])
+
+
+@contextlib.contextmanager
+def _watch_rig():
+    """Collect the protected nodes that get edited, connected or deleted."""
+    touched, callbacks = set(), []
+    names = _protected() if _lock_on() else []
+    kinds = om.MNodeMessage
+    incoming = kinds.kConnectionMade | kinds.kConnectionBroken
+
+    def changed(message, plug, other, name):
+        if message & kinds.kAttributeSet or (message & incoming and message & kinds.kIncomingDirection):
+            touched.add(name)
+
+    try:
+        for name in names:
+            node = om.MSelectionList().add(name).getDependNode(0)
+            callbacks.append(kinds.addAttributeChangedCallback(node, changed, name))
+            callbacks.append(kinds.addNodePreRemovalCallback(node, lambda n, name: touched.add(name), name))
+        yield touched
+    finally:
+        for callback in callbacks:
+            om.MMessage.removeCallback(callback)
+
+
+def _rig_controls(contains="", limit=150):
+    """Animation controls: anything shaped as a curve or surface that can be keyed."""
+    shapes = cmds.ls(type=["nurbsCurve", "nurbsSurface"], noIntermediate=True, long=True) or []
+    parents = cmds.listRelatives(shapes, parent=True, fullPath=True) if shapes else []
+    found = [n.split("|")[-1] for n in sorted(set(parents or []))
+             if contains.lower() in n.split("|")[-1].lower()
+             and cmds.listAttr(n, keyable=True, unlocked=True)]
+    limit = max(1, min(int(limit), 500))
+    return {"total": len(found), "controls": found[:limit]}
+
+
+def _curve_issues(attribute, times, values):
+    """Likely mistakes in one channel's keys. Heuristics, so the person decides."""
+    rotate = attribute.startswith("rotate")
+    gaps = [t2 - t1 for t1, t2 in zip(times, times[1:])]
+    speeds = [(v2 - v1) / g for v1, v2, g in zip(values, values[1:], gaps)]
+    moving = sorted(abs(s) for s in speeds if abs(s) > 1e-4)
+    usual = moving[len(moving) // 2] if moving else 0
+    found = []
+    for i, speed in enumerate(speeds):
+        change = values[i + 1] - values[i]
+        if rotate and abs(change) > 180:
+            found.append((times[i + 1], "possible rotation flip", change))
+        elif (abs(speed) > 45) if rotate else (len(moving) > 3 and abs(speed) > 8 * usual):
+            found.append((times[i + 1], "sudden jump", change))
+    for i in range(1, len(speeds)):
+        before, after = speeds[i - 1], speeds[i]
+        floor = 10 if rotate else 3 * usual
+        if (before * after < 0 and gaps[i - 1] <= 2 and gaps[i] <= 2
+                and min(abs(before), abs(after)) > max(floor, 1e-3)):
+            found.append((times[i], "pop: out and straight back", values[i] - values[i - 1]))
+    return found
+
+
+def _check_animation(nodes=None, start=None, end=None):
+    nodes = nodes or cmds.ls(selection=True) or []
+    if not nodes:
+        raise ValueError("Name the controls to check, or select them in Maya.")
+    issues, channels = [], 0
+    for node in nodes:
+        for attribute in [a + x for a in ("translate", "rotate") for x in "XYZ"]:
+            plug = "%s.%s" % (node, attribute)
+            if not cmds.objExists(plug):
+                continue
+            times = cmds.keyframe(plug, query=True, timeChange=True) or []
+            values = cmds.keyframe(plug, query=True, valueChange=True) or []
+            if len(times) < 2:
+                continue
+            channels += 1
+            for frame, issue, change in _curve_issues(attribute, times, values):
+                if (start is None or frame >= start) and (end is None or frame <= end):
+                    issues.append({"node": node, "attribute": attribute, "frame": frame,
+                                   "issue": issue, "change": round(change, 3)})
+    return {"channels_checked": channels, "total": len(issues), "issues": issues[:40]}
+
+
 def _run_python(code):
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
     error = None
-    cmds.undoInfo(openChunk=True, chunkName="Claude")
+    chunk = "Claude %d" % time.time_ns()  # unique, so the lock only ever undoes this run
+    touched = set()
+    cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
-        with contextlib.redirect_stdout(out):
+        with _watch_rig() as touched, contextlib.redirect_stdout(out):
             exec(code, scope)
     except BaseException:
         error = traceback.format_exc()
     finally:
         cmds.undoInfo(closeChunk=True)
+    if touched:
+        undone = cmds.undoInfo(query=True, undoName=True) == chunk
+        if undone:
+            cmds.undo()
+        names = ", ".join(sorted(n.split("|")[-1] for n in touched)[:8])
+        error = "%s Touched: %s. %s" % (LOCKED, names, "The whole command was undone." if undone
+                                        else "Maya could NOT undo it; check these nodes or use the backup.")
     return {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
 
 
@@ -169,12 +272,15 @@ def _get_animation(nodes):
 
 def _set_keyframes(keys):
     problems = []
+    protected = set(_protected()) if _lock_on() else set()
     for key in keys:
         plug = "%s.%s" % (key["node"], key["attribute"])
         if not cmds.objExists(plug):
             problems.append("%s does not exist" % plug)
         elif cmds.getAttr(plug, lock=True):
             problems.append("%s is locked" % plug)
+        elif protected.intersection(cmds.ls(key["node"], long=True) or []):
+            problems.append("%s: %s" % (plug, LOCKED))
     if problems:
         raise RuntimeError("No keys were set. " + "; ".join(problems[:20]))
     backup = _auto_backup()
@@ -300,6 +406,8 @@ def _handle(request):
         "backup": _backup,
         "undo": _undo,
         "plan": _plan,
+        "rig_controls": _rig_controls,
+        "check_animation": _check_animation,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -484,7 +592,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -518,6 +626,8 @@ def _add_menu():
     cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
     cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
     cmds.menuItem(divider=True)
+    cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
+                  command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
 
 
