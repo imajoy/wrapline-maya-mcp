@@ -352,6 +352,16 @@ def _undo(steps=1, include_user_actions=False):
 PLAN_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_plans.json")
 
 
+def _save_progress():
+    """Save the scene after a finished step."""
+    if not cmds.file(query=True, modified=True):
+        return {}
+    try:
+        return _save()
+    except Exception as exc:
+        return {"not_saved": str(exc)}
+
+
 def _plan(do="show", steps=None, step=0, status="done", note=""):
     """A step list for each scene, kept on this computer so long work can resume."""
     try:
@@ -383,6 +393,10 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
         os.replace(PLAN_FILE + ".tmp", PLAN_FILE)  # never leaves a half-written file
     pending = [p for p in plan if p["status"] == "pending"]
     reply = {"total": len(plan), "left": len(pending), "next": pending[0] if pending else None}
+    if do == "update" and status == "done":
+        reply.update(_save_progress())
+        if plan and all(p["status"] == "done" for p in plan) and not cmds.file(query=True, modified=True):
+            _clean_copies(finished=True)
     if do == "show":
         reply["steps"] = plan
     return reply
@@ -411,17 +425,18 @@ def _delete(paths):
             pass
 
 
-def _clean_copies():
-    """The main file now holds the work, so drop the automatic copies of it."""
+def _clean_copies(finished=False):
+    """The main file holds the work: drop recovery copies, and the pre-work copy once finished."""
     scene = cmds.file(query=True, sceneName=True)
     if not scene or not os.path.isfile(scene) or not os.path.getsize(scene):
         return
     stem = os.path.splitext(os.path.basename(scene))[0]
-    old = _copies(os.path.join(os.path.dirname(scene), "claude_backups"), stem, "recovery|auto")
+    old = _copies(os.path.join(os.path.dirname(scene), "claude_backups"), stem, "recovery|auto" if finished else "recovery")
     untitled = _recovered.pop("", None)
     _delete(old + ([untitled[1]] if untitled else []))
     _recovered.pop(scene, None)
-    _backed_up.discard(scene)
+    if finished:
+        _backed_up.discard(scene)
 
 
 def _watch_saves():
@@ -733,7 +748,7 @@ def _show_dot(running):
 def stop_bridge():
     scene = cmds.file(query=True, sceneName=True)
     if (scene in _backed_up or scene in _recovered) and not cmds.file(query=True, modified=True):
-        _clean_copies()  # work is finished and the main file is up to date
+        _clean_copies(finished=True)  # the main file is up to date
     builtins._claude_maya_asleep = None
     _show_dot(False)
     server = getattr(builtins, "_claude_maya_server", None)
@@ -768,7 +783,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.11.1"
+VERSION = "1.12.0"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

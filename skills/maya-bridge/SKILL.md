@@ -8,7 +8,8 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 - Prefer the focused tools (`maya_find_nodes`, `maya_get_attributes`, `maya_get_animation`, `maya_set_keyframes`) over writing Python.
 - Carry a clear request through on your own: look, change, then check the result by reading values. Fix what is wrong before reporting.
 - Change only the controls the person named. Do not edit joints or skin weights unless asked.
-- Ask before deleting nodes, overwriting files or saving.
+- Save the scene after each piece of work is finished and checked (marking a plan step done saves it). Never save a wrong result; undo or fix it first. Do not save if the person asked you not to.
+- Ask before deleting nodes or overwriting other files.
 - If a change went wrong, use `maya_undo`. Tell the person where any backup was written.
 - Keep usage low: take a screenshot or preview only when the person asks to see it or values cannot answer the question. Read only the nodes you need.
 - If Maya is busy, not responding or still working, stop and tell the person. Do not retry or poll. Use `maya_status` once when they ask you to continue.
