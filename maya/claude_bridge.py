@@ -519,6 +519,14 @@ def _hide_dot():
             pass
 
 
+def _menu_bar(window, QtWidgets):
+    """Maya's menu bar that holds the Claude menu, or None while the menu is not there yet."""
+    for bar in window.findChildren(QtWidgets.QMenuBar):
+        if any(action.text() == "Claude" for action in bar.actions()):
+            return bar
+    return None
+
+
 def _show_dot(running):
     """Dot beside the Claude menu: blinking green when on, steady red when off."""
     _hide_dot()
@@ -532,8 +540,11 @@ def _show_dot(running):
             from PySide2 import QtCore, QtWidgets
             from shiboken2 import wrapInstance
         import maya.OpenMayaUI as omui
-        bar = wrapInstance(int(omui.MQtUtil.mainWindow()), QtWidgets.QMainWindow).menuBar()
-        dot = QtWidgets.QLabel(bar)
+        # keep this wrapper alive: if it is dropped, PySide drops the widgets taken from it
+        window = wrapInstance(int(omui.MQtUtil.mainWindow()), QtWidgets.QWidget)
+        dot = QtWidgets.QLabel(window)
+        dot.hide()
+        found = [None]
         dot.setFixedSize(8, 8)
         dot.setToolTip("Maya MCP by Wrapline is running" if running
                        else "Maya MCP by Wrapline is off. Use Claude > Start bridge.")
@@ -544,14 +555,22 @@ def _show_dot(running):
             bright[0] = not bright[0]
             colour = ("#35d065" if bright[0] else "#1e6b39") if running else "#e5484d"
             dot.setStyleSheet("border-radius: 4px; background: %s;" % colour)
-            for action in bar.actions():  # follow the menu when Maya switches menu sets
-                if action.text() == "Claude":
-                    area = bar.actionGeometry(action)
-                    if area.width():
-                        dot.move(area.right() + 4, area.center().y() - 3)
-                        dot.show()
-                        return
-            dot.hide()
+            try:
+                bar = found[0] or _menu_bar(window, QtWidgets)  # searched once, then remembered
+                found[0] = bar
+                for action in bar.actions() if bar else []:  # follow the menu across menu sets
+                    if action.text() == "Claude":
+                        area = bar.actionGeometry(action)
+                        if area.width():
+                            if dot.parentWidget() != bar:
+                                dot.setParent(bar)
+                            dot.move(area.right() + 4, area.center().y() - 3)
+                            dot.show()
+                            return
+                found[0] = None
+                dot.hide()
+            except RuntimeError:  # Maya rebuilt the menu bar; find it again next time
+                found[0] = None
 
         timer.timeout.connect(blink)
         timer.start(600)
@@ -593,7 +612,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.10.2"
+VERSION = "1.10.3"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -665,7 +684,8 @@ QMenu::indicator:checked { background: #48D1C9; border-color: #48D1C9; }
 def _style_menu():
     try:
         QtCore, QtGui, QtWidgets, window = _qt()
-        for action in window.menuBar().actions():
+        bar = _menu_bar(window, QtWidgets)
+        for action in bar.actions() if bar else []:
             menu = action.menu() if action.text() == "Claude" else None
             if menu:
                 menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.FramelessWindowHint
