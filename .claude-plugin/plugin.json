@@ -1,7 +1,7 @@
 {
   "name": "wrapline-maya-mcp",
   "displayName": "Maya MCP by Wrapline",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "Unofficial Maya MCP for Claude by Wrapline. Supports Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
