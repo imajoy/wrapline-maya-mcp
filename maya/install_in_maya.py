@@ -1,5 +1,6 @@
 """Drag this file into the Maya viewport to install the Claude bridge."""
 import os
+import sys
 import shutil
 
 import maya.cmds as cmds
@@ -7,6 +8,7 @@ import maya.cmds as cmds
 NAME = "claude_bridge.py"
 
 def onMayaDroppedPythonFile(*_):
+    sys.modules.pop(__name__, None)  # so Maya reads this file again next time
     folder = os.path.join(cmds.internalVar(userAppDir=True),
                           cmds.about(version=True), "plug-ins")
     path = os.path.join(folder, NAME)
