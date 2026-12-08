@@ -32,6 +32,10 @@ Contact: support@wrapline.in
 Claude can run **any** Python in Maya, including code that changes or deletes files. Save your work first.
 The backup is a copy of the last saved file, so it does not include unsaved changes.
 
+## Low usage
+
+Screenshots are taken only when needed, and long results are shortened.
+
 ## Setup
 
 You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your

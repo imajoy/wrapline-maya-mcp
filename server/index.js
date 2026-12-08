@@ -33,11 +33,11 @@ const TOOLS = [
     "Set many keyframes at once as one undo step. Sets nothing if any attribute is missing or locked.",
     obj({ keys: { type: "array", minItems: 1, items: obj({ node: { type: "string" }, attribute: { type: "string" }, frame: { type: "number" }, value: { type: "number" } }, ["node", "attribute", "frame", "value"]) } }, ["keys"])),
   tool("maya_screenshot", "screenshot", "Take viewport screenshot", true,
-    "Image of the active Maya viewport at the current frame. Images cost tokens: use size large only when detail matters.",
+    "Viewport image at the current frame. Costs much more than reading values: use only when the person asks to see it or looks cannot be judged from values. Keep size small unless detail matters.",
     obj({ size: { type: "string", enum: ["small", "large"] } })),
   tool("maya_preview_frames", "preview_frames", "Preview several frames", true,
-    "Small viewport images of up to 8 frames, to check motion. The current frame is restored.",
-    obj({ frames: { type: "array", items: { type: "number" }, minItems: 1, maxItems: 8 } }, ["frames"])),
+    "Small viewport images of up to 4 frames. Costly: use only when motion must be seen; otherwise read keys with maya_get_animation. The current frame is restored.",
+    obj({ frames: { type: "array", items: { type: "number" }, minItems: 1, maxItems: 4 } }, ["frames"])),
   tool("maya_execute_python", "python", "Run Python in Maya", false,
     "Run Python inside Maya (maya.cmds is available as cmds). Set a variable named result to return data. Scene edits in one call are one undo step; file operations cannot be undone.",
     obj({ code: { type: "string" } }, ["code"])),
@@ -49,6 +49,14 @@ const TOOLS = [
   tool("maya_save_scene", "save", "Save scene", false,
     "Save the current Maya scene to its existing file."),
 ];
+
+const MAX_TEXT = 12000;
+const INSTRUCTIONS = "Keep usage low. Do not take screenshots or preview frames unless the person asks to see the viewport, or the question is about how something looks and values cannot answer it. Verify changes by reading values. Ask for only the nodes and attributes you need.";
+// Compact JSON with short decimals, cut off when very long.
+const compact = (data) => {
+  const out = JSON.stringify(data, (key, v) => (v === null && key === "auto_backup" ? undefined : typeof v === "number" && !Number.isInteger(v) ? Number(v.toFixed(5)) : v)) || "";
+  return out.length <= MAX_TEXT ? out : `${out.slice(0, MAX_TEXT)} ...[cut: ${out.length - MAX_TEXT} more characters. Ask for less.]`;
+};
 
 const fail = (error) => ({ ok: false, error });
 
@@ -96,6 +104,8 @@ async function callTool(name, args) {
   const text = (value, isError) => ({ content: [{ type: "text", text: value }], isError });
   if (!tool) return text(`Unknown tool: ${name}`, true);
   const request = { ...args, action: tool.action };
+  if (tool.action === "find_nodes" && request.limit === undefined) request.limit = 50;
+  if (tool.action === "preview_frames") request.frames = (request.frames || []).slice(0, 4);
   const reply = await askMaya(request);
   if (!reply.ok) return text(reply.error || "Unknown error", true);
   const image = (data) => ({ type: "image", data, mimeType: "image/png" });
@@ -103,7 +113,7 @@ async function callTool(name, args) {
   if (tool.action === "preview_frames") {
     return { content: reply.data.images.flatMap((i) => [{ type: "text", text: `Frame ${i.frame}` }, image(i.png_base64)]) };
   }
-  return text(JSON.stringify(reply.data, null, 2), Boolean(reply.data && reply.data.error));
+  return text(compact(reply.data), Boolean(reply.data && reply.data.error));
 }
 
 const send = (message) => process.stdout.write(JSON.stringify(message) + "\n");
@@ -119,7 +129,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.0" } };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.3.0" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
