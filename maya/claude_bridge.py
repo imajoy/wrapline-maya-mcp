@@ -195,12 +195,29 @@ def _save():
 _backed_up = set()
 
 
+def _backup_folder(scene):
+    """claude_backups beside the scene. A scene opened from there does not get a folder inside it."""
+    folder = os.path.dirname(scene)
+    return folder if os.path.basename(folder) == "claude_backups" else os.path.join(folder, "claude_backups")
+
+
+def _tidy(folder):
+    """Remove a backup folder that has nothing left in it but thumbnails Maya or Windows made."""
+    if os.path.basename(folder) not in ("claude_backups", "claude_maya_recovery"):
+        return
+    try:
+        if all(name in (".mayaSwatches", "Thumbs.db", "desktop.ini") for name in os.listdir(folder)):
+            shutil.rmtree(folder)
+    except OSError:
+        pass
+
+
 def _backup(label="manual"):
     """Copy the last saved scene file into a claude_backups folder beside it."""
     scene = cmds.file(query=True, sceneName=True)
     if not scene or not os.path.isfile(scene):
         return {"backup": None, "note": "Scene has never been saved, so there is no file to copy."}
-    folder = os.path.join(os.path.dirname(scene), "claude_backups")
+    folder = _backup_folder(scene)
     os.makedirs(folder, exist_ok=True)
     stem, ext = os.path.splitext(os.path.basename(scene))
     base = "%s_%s_%s" % (stem, label, time.strftime("%Y%m%d_%H%M%S"))
@@ -420,9 +437,9 @@ def _delete(paths):
     for path in paths:
         try:
             os.remove(path)
-            os.rmdir(os.path.dirname(path))  # only succeeds when the folder is empty
         except OSError:
             pass
+        _tidy(os.path.dirname(path))
 
 
 def _clean_copies(finished=False):
@@ -431,9 +448,10 @@ def _clean_copies(finished=False):
     if not scene or not os.path.isfile(scene) or not os.path.getsize(scene):
         return
     stem = os.path.splitext(os.path.basename(scene))[0]
-    old = _copies(os.path.join(os.path.dirname(scene), "claude_backups"), stem, "recovery|auto" if finished else "recovery")
+    old = _copies(_backup_folder(scene), stem, "recovery|auto" if finished else "recovery")
     untitled = _recovered.pop("", None)
     _delete(old + ([untitled[1]] if untitled else []))
+    _tidy(_backup_folder(scene))
     _recovered.pop(scene, None)
     if finished:
         _backed_up.discard(scene)
@@ -466,7 +484,7 @@ def _recovery():
     if time.time() - when < RECOVERY_EVERY and last and os.path.isfile(last):
         return last
     try:
-        folder = (os.path.join(os.path.dirname(scene), "claude_backups") if scene
+        folder = (_backup_folder(scene) if scene
                   else os.path.join(os.path.dirname(TOKEN_FILE), "claude_maya_recovery"))
         os.makedirs(folder, exist_ok=True)
         stem = os.path.splitext(os.path.basename(scene))[0] if scene else "untitled"
@@ -778,12 +796,15 @@ def start_bridge():
     builtins._claude_maya_asleep = _asleep_total()
     threading.Thread(target=_serve, args=(server, _token()), daemon=True).start()
     _show_dot(True)
+    scene = cmds.file(query=True, sceneName=True)
+    if scene:
+        _tidy(_backup_folder(scene))
     _tell_about_crash()
     print("Claude bridge listening on %s:%d" % (HOST, PORT))
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.12.0"
+VERSION = "1.12.1"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

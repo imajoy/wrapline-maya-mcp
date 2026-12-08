@@ -32,6 +32,8 @@ Contact: support@wrapline.in
 - Saves your scene after each finished, checked piece of work. Tell Claude "don't save" to stop that.
 - Saves space: recovery copies are deleted when the scene is saved; the copy from before the work
   is deleted when the plan completes or you choose Stop bridge. Backups you ask for stay.
+- All copies go in one claude_backups folder beside your scene. The folder is removed when it has no
+  files left.
 - Back up your last saved scene file automatically before its first change in a Maya session
 
 Claude can run **any** Python in Maya, including code that changes or deletes files. Save your work first.
