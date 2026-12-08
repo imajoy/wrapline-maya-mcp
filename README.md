@@ -6,6 +6,17 @@
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
+## Features
+
+- **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
+- **Animation help:** read animation keys and flag likely pops, jumps and rotation flips
+- **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
+- **Visual checks:** screenshots of the viewport, including several frames to check motion
+- **Crash protection:** recovery copies and scene backups kept beside your scene
+- **Long jobs:** split into small steps, checked and saved one by one
+- **Runs locally:** Wrapline collects no data
+- **Windows and macOS**, Maya 2022 or newer
+
 ## Maya versions
 
 Supports Windows and macOS, with Maya 2022 or newer (Python 3).
