@@ -593,26 +593,344 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
 
+LOGO = (
+    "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"
+)
+
+
+def _qt():
+    try:
+        from PySide6 import QtCore, QtGui, QtWidgets
+        from shiboken6 import wrapInstance
+    except ImportError:
+        from PySide2 import QtCore, QtGui, QtWidgets
+        from shiboken2 import wrapInstance
+    import maya.OpenMayaUI as omui
+    window = wrapInstance(int(omui.MQtUtil.mainWindow()), QtWidgets.QMainWindow)
+    return QtCore, QtGui, QtWidgets, window
+
+
+MENU_STYLE = """
+QMenu { background: #1F2022; border: 1px solid #34363A; border-radius: 10px; padding: 6px; color: #E3E7EE; }
+QMenu::item { padding: 7px 22px 7px 28px; border-radius: 6px; background: transparent; }
+QMenu::item:selected { background: #3D8BFF; color: #FFFFFF; }
+QMenu::separator { height: 1px; background: #34363A; margin: 5px 8px; }
+QMenu::indicator { width: 10px; height: 10px; left: 9px; border-radius: 3px; border: 1px solid #7C828D; }
+QMenu::indicator:checked { background: #48D1C9; border-color: #48D1C9; }
+"""
+
+
+def _style_menu():
+    try:
+        QtCore, QtGui, QtWidgets, window = _qt()
+        for action in window.menuBar().actions():
+            menu = action.menu() if action.text() == "Claude" else None
+            if menu:
+                menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.FramelessWindowHint
+                                    | QtCore.Qt.NoDropShadowWindowHint)
+                menu.setAttribute(QtCore.Qt.WA_TranslucentBackground)
+                menu.setCursor(QtCore.Qt.PointingHandCursor)
+                menu.setStyleSheet(MENU_STYLE)
+                fade = QtCore.QPropertyAnimation(menu, b"windowOpacity", menu)
+                fade.setDuration(120)
+                fade.setStartValue(0.0)
+                fade.setEndValue(1.0)
+                menu.aboutToShow.connect(fade.start)
+    except Exception:  # keep Maya's plain menu if styling is not possible
+        traceback.print_exc()
+
+
+def _close_dialog():
+    dialog = getattr(builtins, "_claude_maya_dialog", None)
+    builtins._claude_maya_dialog = None
+    if dialog is not None:
+        try:
+            dialog.close()
+            dialog.deleteLater()
+        except RuntimeError:  # Maya already removed it
+            pass
+
+
+def _card(subtitle, message, buttons):
+    """Wrapline pop-up: a dark frameless card. It never blocks Maya or the bridge."""
+    QtCore, QtGui, QtWidgets, window = _qt()
+    Qt = QtCore.Qt
+
+    class Button(QtWidgets.QAbstractButton):
+        def __init__(self, text, kind):
+            super(Button, self).__init__()
+            self.setText(text)
+            self.kind, self.glow = kind, 0.0
+            self.setCursor(Qt.PointingHandCursor)
+            font = self.font()
+            font.setPixelSize(12)
+            font.setBold(True)
+            self.setFont(font)
+            if kind == "close":
+                self.setFixedSize(24, 24)
+            else:
+                self.setFixedSize(max(88, self.fontMetrics().boundingRect(text).width() + 36), 32)
+            self.fade = QtCore.QVariantAnimation(self)
+            self.fade.setDuration(150)
+            self.fade.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+            self.fade.valueChanged.connect(self.shade)
+
+        def shade(self, value):
+            self.glow = float(value)
+            self.update()
+
+        def animate(self, end):
+            self.fade.stop()
+            self.fade.setStartValue(float(self.glow))
+            self.fade.setEndValue(float(end))
+            self.fade.start()
+
+        def enterEvent(self, event):
+            self.animate(1.0)
+
+        def leaveEvent(self, event):
+            self.animate(0.0)
+
+        def paintEvent(self, event):
+            low, high = {"primary": ("#3D8BFF", "#5AA0FF"), "plain": ("#17181A", "#2B2D31"),
+                         "close": ("#1F2022", "#34363A")}[self.kind]
+            a, b = QtGui.QColor(low), QtGui.QColor(high)
+            fill = QtGui.QColor(*[int(x + (y - x) * self.glow) for x, y in
+                                  ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))])
+            if self.isDown() and self.kind == "primary":
+                fill = QtGui.QColor("#2F6FDB")
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#34363A")) if self.kind == "plain" else Qt.NoPen)
+            radius = 12 if self.kind == "close" else 8
+            painter.setBrush(fill)
+            painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), radius, radius)
+            painter.setPen(QtGui.QColor("#FFFFFF" if self.kind == "primary" else "#E3E7EE"))
+            painter.drawText(self.rect(), Qt.AlignCenter, self.text())
+            painter.end()
+
+    def label(text, colour, size, weight=400):
+        widget = QtWidgets.QLabel(text)
+        widget.setStyleSheet("color: %s; font-size: %dpx; font-weight: %d; background: transparent;"
+                             % (colour, size, weight))
+        return widget
+
+    class Card(QtWidgets.QDialog):
+        def __init__(self):
+            super(Card, self).__init__(window, Qt.Tool | Qt.FramelessWindowHint)
+            self.setAttribute(Qt.WA_TranslucentBackground)
+            self.grab_at, self.leaving = None, False
+            outer = QtWidgets.QVBoxLayout(self)
+            outer.setContentsMargins(14, 14, 14, 14)
+            frame = QtWidgets.QFrame()
+            frame.setObjectName("wraplineCard")
+            frame.setStyleSheet("#wraplineCard { background: #1F2022; border: 1px solid #34363A;"
+                                " border-radius: 16px; }")
+            outer.addWidget(frame)
+            body = QtWidgets.QVBoxLayout(frame)
+            body.setContentsMargins(18, 16, 16, 12)
+            body.setSpacing(14)
+            head = QtWidgets.QHBoxLayout()
+            head.setSpacing(10)
+            logo = QtGui.QPixmap()
+            logo.loadFromData(base64.b64decode(LOGO))
+            icon = QtWidgets.QLabel()
+            icon.setPixmap(logo.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            head.addWidget(icon)
+            titles = QtWidgets.QVBoxLayout()
+            titles.setSpacing(0)
+            titles.addWidget(label("Maya MCP by Wrapline", "#F4F6FA", 13, 700))
+            titles.addWidget(label(subtitle, "#9AA0AA", 11))
+            head.addLayout(titles)
+            head.addStretch(1)
+            close = Button(u"✕", "close")
+            close.clicked.connect(lambda *_: self.leave())
+            head.addWidget(close, 0, Qt.AlignTop)
+            body.addLayout(head)
+            text = label(message, "#E3E7EE", 12)
+            text.setWordWrap(True)
+            text.setFixedWidth(300)
+            body.addWidget(text)
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(8)
+            row.addStretch(1)
+            for name, primary, action in buttons:
+                button = Button(name, "primary" if primary else "plain")
+                button.clicked.connect(lambda *_, run=action: self.leave(run))
+                row.addWidget(button)
+            body.addLayout(row)
+            body.addWidget(label(u"© AJOY", "#5F9E8F", 10, 600), 0, Qt.AlignRight)
+
+        def move_and_fade(self, start, end, rise, drop, time, curve):
+            self.motion = QtCore.QParallelAnimationGroup(self)
+            here = self.pos()
+            for prop, first, last in ((b"windowOpacity", start, end),
+                                      (b"pos", here + QtCore.QPoint(0, rise), here + QtCore.QPoint(0, drop))):
+                step = QtCore.QPropertyAnimation(self, prop)
+                step.setDuration(time)
+                step.setEasingCurve(curve)
+                step.setStartValue(first)
+                step.setEndValue(last)
+                self.motion.addAnimation(step)
+            self.motion.start()
+
+        def appear(self):
+            self.adjustSize()
+            self.setFixedSize(self.sizeHint())
+            self.move(window.frameGeometry().center() - self.rect().center())
+            self.setWindowOpacity(0.0)
+            self.show()
+            self.move_and_fade(0.0, 1.0, 18, 0, 280, QtCore.QEasingCurve.OutCubic)
+
+        def leave(self, run=None):
+            if self.leaving:
+                return
+            self.leaving = True
+            self.move_and_fade(1.0, 0.0, 0, 14, 190, QtCore.QEasingCurve.InCubic)
+            self.motion.finished.connect(self.close)
+            if run:
+                run()
+
+        def keyPressEvent(self, event):
+            pass  # Esc and Enter must not close it
+
+        def paintEvent(self, event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QtGui.QColor(0, 0, 0, 7))
+            for spread in range(14):  # soft shadow
+                painter.drawRoundedRect(self.rect().adjusted(spread, spread + 2, -spread, -spread), 24, 24)
+            painter.end()
+
+        def mousePressEvent(self, event):
+            if event.button() == Qt.LeftButton and event.pos().y() < 76:
+                self.grab_at = _screen_pos(event) - self.pos()
+
+        def mouseMoveEvent(self, event):
+            if self.grab_at is not None:
+                self.move(_screen_pos(event) - self.grab_at)
+
+        def mouseReleaseEvent(self, event):
+            self.grab_at = None
+
+    return Card()
+
+
+def _screen_pos(event):
+    return event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
+
+
+def _dialog(subtitle, message, buttons):
+    """Show a Wrapline pop-up. buttons: (name, is_primary, action or None)."""
+    _close_dialog()
+    try:
+        card = _card(subtitle, message, buttons)
+        card.appear()
+        builtins._claude_maya_dialog = card
+    except Exception:  # fall back to Maya's own pop-up
+        traceback.print_exc()
+        names = [b[0] for b in buttons]
+        choice = cmds.confirmDialog(title="Maya MCP by Wrapline", message=message, button=names,
+                                    dismissString=names[0])
+        for name, _, action in buttons:
+            if name == choice and action:
+                action()
+
+
 def _report_problem():
     """Open a pre-filled report. Nothing is sent until the person sends it."""
-    choice = cmds.confirmDialog(
-        title="Report a problem",
-        message="Found a bug? Tell us what you did and what happened.\n\n" + SUPPORT_EMAIL,
-        button=["Email", "GitHub", "Close"], cancelButton="Close", dismissString="Close")
-    if choice == "Email":
+    def email():
         body = ("What I did:\n\nWhat happened:\n\n"
                 "Maya version: %s\nBridge version: %s\nSystem: %s\n"
                 % (cmds.about(version=True), VERSION, cmds.about(operatingSystem=True)))
         query = urllib.parse.urlencode({"subject": "Maya MCP bug report", "body": body},
                                        quote_via=urllib.parse.quote)
         webbrowser.open("mailto:%s?%s" % (SUPPORT_EMAIL, query))
-    elif choice == "GitHub":
-        webbrowser.open(ISSUES_URL)
+
+    _dialog("Report a problem", "Tell us what you did and what happened.\n" + SUPPORT_EMAIL,
+            [("Close", False, None), ("GitHub", False, lambda: webbrowser.open(ISSUES_URL)),
+             ("Email", True, email)])
+
+
+def _about():
+    _dialog("Version %s" % VERSION,
+            u"© 2026 Ajoy Pal (Wrapline). All rights reserved.\n"
+            u"Wrapline™ and this logo are trademarks of Wrapline.\n"
+            u"Do not modify, resell or redistribute without permission.",
+            [("Close", True, None)])
 
 
 def _remove_menu():
@@ -629,12 +947,9 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
-    cmds.menuItem(label="About and license", command=lambda *_: cmds.confirmDialog(
-        title="Maya MCP by Wrapline", button=["Close"],
-        message="Version %s\n\n(c) 2026 Ajoy Pal (Wrapline). All rights reserved.\n"
-                "Wrapline(TM) and this logo are trademarks of Wrapline.\n"
-                "Do not modify, resell or redistribute without permission.\n\nsupport@wrapline.in" % VERSION))
+    cmds.menuItem(label="About and license", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
+    _style_menu()
 
 
 def maya_useNewAPI():
@@ -652,5 +967,6 @@ def initializePlugin(plugin):
 def uninitializePlugin(plugin):
     stop_bridge()
     _hide_dot()
+    _close_dialog()
     if not cmds.about(batch=True):
         _remove_menu()
