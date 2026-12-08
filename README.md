@@ -43,8 +43,8 @@ Claude is told it is still working and stops to tell you. The bridge does nothin
 
 ## Running light
 
-A small green dot blinks beside the **Claude** menu while the bridge is on. It disappears when you
-stop the bridge, and it stops blinking while Maya is busy. It runs inside Maya and uses no Claude usage.
+A small green dot blinks beside the **Claude** menu while the bridge is on, and a steady red dot
+shows when it is off. The green dot stops blinking while Maya is busy. It runs inside Maya and uses no Claude usage.
 
 ## Setup
 

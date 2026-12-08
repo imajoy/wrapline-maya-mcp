@@ -370,8 +370,8 @@ def _hide_dot():
             pass
 
 
-def _show_dot():
-    """Small blinking green dot beside the Claude menu. Runs inside Maya only."""
+def _show_dot(running):
+    """Dot beside the Claude menu: blinking green when on, steady red when off."""
     _hide_dot()
     try:
         if cmds.about(batch=True):
@@ -386,13 +386,15 @@ def _show_dot():
         bar = wrapInstance(int(omui.MQtUtil.mainWindow()), QtWidgets.QMainWindow).menuBar()
         dot = QtWidgets.QLabel(bar)
         dot.setFixedSize(8, 8)
-        dot.setToolTip("Maya MCP by Wrapline is running")
+        dot.setToolTip("Maya MCP by Wrapline is running" if running
+                       else "Maya MCP by Wrapline is off. Use Claude > Start bridge.")
         timer = QtCore.QTimer(dot)
         bright = [False]
 
         def blink():
             bright[0] = not bright[0]
-            dot.setStyleSheet("border-radius: 4px; background: %s;" % ("#35d065" if bright[0] else "#1e6b39"))
+            colour = ("#35d065" if bright[0] else "#1e6b39") if running else "#e5484d"
+            dot.setStyleSheet("border-radius: 4px; background: %s;" % colour)
             for action in bar.actions():  # follow the menu when Maya switches menu sets
                 if action.text() == "Claude":
                     area = bar.actionGeometry(action)
@@ -411,7 +413,7 @@ def _show_dot():
 
 
 def stop_bridge():
-    _hide_dot()
+    _show_dot(False)
     server = getattr(builtins, "_claude_maya_server", None)
     if server:
         try:
@@ -437,12 +439,12 @@ def start_bridge():
         return
     builtins._claude_maya_server = server
     threading.Thread(target=_serve, args=(server, _token()), daemon=True).start()
-    _show_dot()
+    _show_dot(True)
     print("Claude bridge listening on %s:%d" % (HOST, PORT))
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -493,5 +495,6 @@ def initializePlugin(plugin):
 
 def uninitializePlugin(plugin):
     stop_bridge()
+    _hide_dot()
     if not cmds.about(batch=True):
         _remove_menu()
