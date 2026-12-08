@@ -8,7 +8,7 @@
     "email": "support@wrapline.in",
     "url": "https://wrapline.in"
   },
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "SEE LICENSE IN LICENSE.md",
   "mcpServers": {
     "maya": {
       "command": "node",

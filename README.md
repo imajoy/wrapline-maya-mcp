@@ -69,7 +69,7 @@ in a file on your computer, so work can continue in a later chat.
 
 © 2026 Ajoy Pal (Wrapline). All rights reserved. The Wrapline™ name and this logo are trademarks of
 Wrapline. The tool is free to use, but you may not modify, resell or redistribute the tool or the logo
-without written permission. See the LICENSE file. Permission: support@wrapline.in
+without written permission. See [LICENSE](LICENSE.md). Permission: support@wrapline.in
 
 The user interface design is protected by copyright. You may not copy it or make a similar one without written permission. Wrapline may take legal action against violations.
 
