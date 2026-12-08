@@ -6,6 +6,15 @@
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
+## Why choose this Maya MCP
+
+- **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
+- **Careful with your work:** crash recovery copies, scene backups, and a safety lock for joints and skin weights
+- **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
+- **Made to save Claude usage:** screenshots only when needed, and long results are shortened
+- **Private:** no account, no Wrapline server, no data collected by Wrapline
+- **Free to use**, with support at [wrapline.in/contact](https://wrapline.in/contact)
+
 ## Features
 
 - **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
