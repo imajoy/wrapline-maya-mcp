@@ -865,8 +865,9 @@ def _qt():
 
 
 MENU_STYLE = """
-QMenu { background: #1F2022; border: 1px solid #34363A; border-radius: 10px; padding: 6px; color: #E3E7EE; }
-QMenu::item { padding: 7px 22px 7px 28px; border-radius: 6px; background: transparent; }
+QMenu { background: #1F2022; border: 1px solid #34363A; border-radius: 10px; padding: 8px; color: #E3E7EE;
+        font-family: "Segoe UI"; font-size: 13px; }
+QMenu::item { padding: 9px 28px 9px 30px; border-radius: 6px; background: transparent; }
 QMenu::item:selected { background: #3D8BFF; color: #FFFFFF; }
 QMenu::separator { height: 1px; background: #34363A; margin: 5px 8px; }
 QMenu::indicator { width: 10px; height: 10px; left: 9px; border-radius: 3px; border: 1px solid #7C828D; }
@@ -885,6 +886,7 @@ def _style_menu():
                                     | QtCore.Qt.NoDropShadowWindowHint)
                 menu.setAttribute(QtCore.Qt.WA_TranslucentBackground)
                 menu.setCursor(QtCore.Qt.PointingHandCursor)
+                menu.setFont(_font(QtGui, 13))
                 menu.setStyleSheet(MENU_STYLE)
                 fade = QtCore.QPropertyAnimation(menu, b"windowOpacity", menu)
                 fade.setDuration(120)
