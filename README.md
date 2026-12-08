@@ -76,7 +76,7 @@ computer. This plugin does not work in ordinary chat.
 ## Report a problem
 
 - In Maya: Claude menu, then Report a problem
-- Email: support@wrapline.in
+- Contact page: https://wrapline.in/contact
 - GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues
 
 Say what you did, what happened, and your Maya version. Leave out private project files and names.

@@ -10,7 +10,6 @@ import socket
 import tempfile
 import threading
 import time
-import urllib.parse
 import webbrowser
 import traceback
 import base64
@@ -593,8 +592,8 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.8.0"
-SUPPORT_EMAIL = "support@wrapline.in"
+VERSION = "1.8.1"
+CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
 
@@ -911,18 +910,11 @@ def _dialog(subtitle, message, buttons):
 
 
 def _report_problem():
-    """Open a pre-filled report. Nothing is sent until the person sends it."""
-    def email():
-        body = ("What I did:\n\nWhat happened:\n\n"
-                "Maya version: %s\nBridge version: %s\nSystem: %s\n"
-                % (cmds.about(version=True), VERSION, cmds.about(operatingSystem=True)))
-        query = urllib.parse.urlencode({"subject": "Maya MCP bug report", "body": body},
-                                       quote_via=urllib.parse.quote)
-        webbrowser.open("mailto:%s?%s" % (SUPPORT_EMAIL, query))
-
-    _dialog("Report a problem", "Tell us what you did and what happened.\n" + SUPPORT_EMAIL,
+    """Open the contact page or GitHub. Nothing is sent until the person sends it."""
+    _dialog("Report a problem",
+            "Tell us what you did and what happened.\nMaya %s, bridge %s" % (cmds.about(version=True), VERSION),
             [("Close", False, None), ("GitHub", False, lambda: webbrowser.open(ISSUES_URL)),
-             ("Email", True, email)])
+             ("Contact", True, lambda: webbrowser.open(CONTACT_URL))])
 
 
 def _about():
