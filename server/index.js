@@ -82,6 +82,11 @@ const narrow = (data, { attributes, start_frame = -Infinity, end_frame = Infinit
 
 const fail = (error) => ({ ok: false, error });
 
+// Only the Claude desktop app may use Maya: its chat, and its Cowork and Code sessions.
+let client = {};
+const fromClaudeDesktop = () => /^(claude-ai\b|local-agent-mode-)/.test(client.name || "")
+  || (client.name === "claude-code" && /-ccs\b/.test(client.version || ""));
+
 function askMaya(request) {
   return new Promise((resolve) => {
     const unreachable = (why) => fail(`Cannot reach Maya (${why}). Open Maya and check that Claude > Start bridge has run.`);
@@ -125,6 +130,7 @@ async function callTool(name, args) {
   const tool = TOOLS.find((t) => t.name === name);
   const text = (value, isError) => ({ content: [{ type: "text", text: value }], isError });
   if (!tool) return text(`Unknown tool: ${name}`, true);
+  if (!fromClaudeDesktop()) return text(`Maya MCP by Wrapline works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
   const request = { ...args, action: tool.action };
   if (tool.action === "find_nodes" && request.limit === undefined) request.limit = 50;
   if (tool.action === "preview_frames") request.frames = (request.frames || []).slice(0, 4);
@@ -155,7 +161,8 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.8.6" }, instructions: INSTRUCTIONS };
+    client = params.clientInfo || {};
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.9.0" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {

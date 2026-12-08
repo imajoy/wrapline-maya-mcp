@@ -66,8 +66,9 @@ without written permission. See the LICENSE file. Permission: support@wrapline.i
 
 ## Setup
 
-You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your
-computer. This plugin does not work in ordinary chat.
+Works only with the Claude desktop app. Other apps, including Claude Code in a terminal, are refused.
+You also need Node.js 18 or newer. The plugin version runs in Claude desktop tasks on your computer,
+not in ordinary chat.
 
 1. Install this plugin in Claude.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
