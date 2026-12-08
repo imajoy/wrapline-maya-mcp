@@ -46,6 +46,11 @@ Claude is told it is still working and stops to tell you. The bridge does nothin
 A small green dot blinks beside the **Claude** menu while the bridge is on, and a steady red dot
 shows when it is off. The green dot stops blinking while Maya is busy. It runs inside Maya and uses no Claude usage.
 
+## Long work
+
+Claude splits long jobs into small steps, checks each one, and saves the progress for each scene
+in a file on your computer, so work can continue in a later chat.
+
 ## Setup
 
 You also need Node.js 18 or newer, and Claude Code or a Claude desktop task that runs on your

@@ -17,6 +17,11 @@ const tool = (name, action, title, readOnly, description, inputSchema = NOARGS) 
   annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly },
 });
 const TOOLS = [
+  { ...tool("maya_plan", "plan", "Plan long work in steps", false,
+      "Step list for the open scene, saved on this computer so long work can resume in a later chat. do: show, set (steps), update (step, status, note) or clear.",
+      obj({ do: { type: "string", enum: ["show", "set", "update", "clear"] }, steps: { type: "array", items: { type: "string" } },
+        step: { type: "integer" }, status: { type: "string", enum: ["done", "skipped", "pending"] }, note: { type: "string" } })),
+    annotations: { readOnlyHint: false, destructiveHint: false } },
   tool("maya_status", "status", "Check if Maya is busy", true,
     "Whether Maya is still running a command, and the last finished result. Works while Maya is busy. Call once when needed; never poll in a loop."),
   tool("maya_scene_info", "scene_info", "Read scene info", true,
@@ -54,7 +59,7 @@ const TOOLS = [
 ];
 
 const MAX_TEXT = 12000;
-const INSTRUCTIONS = "Keep usage low. Do not take screenshots or preview frames unless the person asks to see the viewport, or the question is about how something looks and values cannot answer it. Verify changes by reading values. Ask for only the nodes and attributes you need. If a tool says Maya is busy, not responding or still working, stop: do not retry or poll. Tell the person what happened and wait for them.";
+const INSTRUCTIONS = "For work with more than three steps, plan before changing anything: call maya_plan show to resume unfinished work, otherwise set small steps that each finish well under a minute and tell the person the plan. Do one step at a time, check it by values, then update it. If a step fails twice, mark it skipped, go on with steps that do not depend on it, and tell the person. Short jobs need no plan. Keep usage low. Do not take screenshots or preview frames unless the person asks to see the viewport, or the question is about how something looks and values cannot answer it. Verify changes by reading values. Ask for only the nodes and attributes you need. If a tool says Maya is busy, not responding or still working, stop: do not retry or poll. Tell the person what happened and wait for them.";
 // Compact JSON with short decimals, cut off when very long.
 const compact = (data) => {
   const out = JSON.stringify(data, (key, v) => (v === null && key === "auto_backup" ? undefined : typeof v === "number" && !Number.isInteger(v) ? Number(v.toFixed(5)) : v)) || "";
@@ -143,7 +148,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const params = message.params || {};
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.5.1" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.6.0" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {

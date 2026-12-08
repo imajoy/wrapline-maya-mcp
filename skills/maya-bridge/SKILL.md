@@ -4,6 +4,7 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 ---
 
 - Start with `maya_scene_info`. Work in the Maya that is already open; never launch another.
+- For long work (more than three steps), check `maya_plan` for unfinished steps, then save a plan of small steps before changing anything. Do and check one step at a time. If a step fails twice, skip it, carry on where safe, and say so.
 - Prefer the focused tools (`maya_find_nodes`, `maya_get_attributes`, `maya_get_animation`, `maya_set_keyframes`) over writing Python.
 - Carry a clear request through on your own: look, change, then check the result by reading values. Fix what is wrong before reporting.
 - Change only the controls the person named. Do not edit joints or skin weights unless asked.

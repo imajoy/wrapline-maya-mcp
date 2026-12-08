@@ -240,6 +240,45 @@ def _undo(steps=1, include_user_actions=False):
     return {"undone": undone}
 
 
+PLAN_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_plans.json")
+
+
+def _plan(do="show", steps=None, step=0, status="done", note=""):
+    """A step list for each scene, kept on this computer so long work can resume."""
+    try:
+        with open(PLAN_FILE, encoding="utf-8") as handle:
+            plans = json.load(handle)
+    except (OSError, ValueError):
+        plans = {}
+    scene = cmds.file(query=True, sceneName=True) or "untitled"
+    plan = plans.get(scene, [])
+    if do == "set":
+        if not steps:
+            raise ValueError("Give the list of steps.")
+        plan = [{"step": i, "task": str(t), "status": "pending", "note": ""}
+                for i, t in enumerate(steps, 1)]
+    elif do == "update":
+        if not 1 <= int(step) <= len(plan):
+            raise ValueError("No step %s in this scene's plan." % step)
+        plan[int(step) - 1].update(status=status, note=note)
+    elif do == "clear":
+        plan = []
+    elif do != "show":
+        raise ValueError("Unknown plan action: %s" % do)
+    if do != "show":
+        plans.pop(scene, None)
+        if plan:
+            plans[scene] = plan
+        with open(PLAN_FILE + ".tmp", "w", encoding="utf-8") as handle:
+            json.dump(plans, handle)
+        os.replace(PLAN_FILE + ".tmp", PLAN_FILE)  # never leaves a half-written file
+    pending = [p for p in plan if p["status"] == "pending"]
+    reply = {"total": len(plan), "left": len(pending), "next": pending[0] if pending else None}
+    if do == "show":
+        reply["steps"] = plan
+    return reply
+
+
 def _handle(request):
     args = {k: v for k, v in request.items() if k not in ("action", "token")}
     action = request.get("action")
@@ -260,6 +299,7 @@ def _handle(request):
         "check_scene": _check_scene,
         "backup": _backup,
         "undo": _undo,
+        "plan": _plan,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -444,7 +484,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 SUPPORT_EMAIL = "support@wrapline.in"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
