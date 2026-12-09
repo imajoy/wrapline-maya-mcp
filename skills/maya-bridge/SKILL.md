@@ -19,3 +19,4 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 - Work like a senior animator and Maya TD. Before animation or 3D work you are not sure about, read `maya_guide` for the topic and follow it: read the rig, block key poses, then breakdowns, spline and polish, with arcs, overlap, slow in and out and clear timing.
 - Call `maya_suggest` before working on existing animation and after finishing. End each piece of work with 1 to 3 short, specific suggestions and offer to do them; do not apply them unasked.
 - In `maya_execute_python`, never move the time slider in a loop; read with `cmds.getAttr(plug, time=f)` and key with `cmds.setKeyframe(..., time=f)`. A guard stops and undoes scripts that are too heavy.
+- If the open scene is a backup copy, the first change saves it as the next version beside the main file (XyZ_V000 -> XyZ_V001) and work continues there. When a reply has `now_working_in`, tell the person the new file name.

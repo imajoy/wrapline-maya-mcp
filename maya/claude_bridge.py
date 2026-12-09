@@ -354,10 +354,65 @@ def _screenshot(size="small"):
     return {"png_base64": data}
 
 
+_last_save = [0.0]
+
+
+def _safe_save():
+    """Save with the viewport paused, so Maya does nothing else while it writes the file."""
+    try:
+        cmds.refresh(suspend=True)
+    except Exception:
+        pass
+    try:
+        path = cmds.file(save=True, force=True)
+    finally:
+        try:
+            cmds.refresh(suspend=False)
+        except Exception:
+            pass
+    _last_save[0] = time.time()
+    return path
+
+
 def _save():
     if not cmds.file(query=True, sceneName=True):
         raise RuntimeError("The scene has no file name yet. Save it once by hand first.")
-    return {"saved": cmds.file(save=True)}
+    return {"saved": _safe_save()}
+
+
+COPY_TAG = re.compile(r"_(auto|manual|recovery)_\d{8}_\d{6}(_\d+)?$")
+VERSION_TAG = re.compile(r"^(?P<base>.*?)(?P<sep>[_.\- ]?)(?P<v>[vV])(?P<num>\d+)$")
+
+
+def _next_version(folder, stem, ext):
+    """XyZ_V000 -> XyZ_V001, or one past the newest version already in the folder."""
+    stem = COPY_TAG.sub("", stem)
+    found = VERSION_TAG.match(stem)
+    if found:
+        base, sep, v, width = found["base"], found["sep"], found["v"], len(found["num"])
+        numbers = [int(found["num"])]
+    else:
+        base, sep, v, width, numbers = stem, "_", "V", 3, [0]
+    pattern = re.compile(r"^%s%s[vV](\d+)\.m[ab]$" % (re.escape(base), re.escape(sep)))
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        match = pattern.match(name)
+        if match:
+            numbers.append(int(match.group(1)))
+    return os.path.join(folder, "%s%s%s%0*d%s" % (base, sep, v, width, max(numbers) + 1, ext))
+
+
+def _promote_backup():
+    """If the open scene is one of the backup copies, carry on in a new version in the main folder."""
+    scene = cmds.file(query=True, sceneName=True)
+    if not scene or os.path.basename(os.path.dirname(scene)) != "claude_backups":
+        return None
+    main = os.path.dirname(os.path.dirname(scene))
+    stem, ext = os.path.splitext(os.path.basename(scene))
+    target = _next_version(main, stem, ext)
+    cmds.file(rename=target)
+    cmds.file(type="mayaBinary" if ext.lower() == ".mb" else "mayaAscii")
+    _safe_save()
+    return target
 
 
 _backed_up = set()
@@ -717,16 +772,62 @@ def _tell_about_crash():
         path = note.get("scene")
     if not path:
         return
+    def continue_work():
+        if cmds.file(query=True, modified=True):
+            _dialog("Recover your work", "Save or close the scene you have open first, then try again.",
+                    [("Close", True, None)])
+            return
+        cmds.file(path, open=True, force=True)
+        target = _promote_backup()
+        _dialog("Recover your work", "Your work is back, saved as:\n\n%s"
+                % os.path.basename(target or path), [("Close", True, None)])
+
     _dialog("Recover your work",
-            "Maya closed while Claude was working. Open this file to get your work back:\n\n%s"
+            "Maya closed while Claude was working. Your latest work is in:\n\n%s\n\n"
+            "Continue opens it and saves it as the next version beside your main file."
             % os.path.basename(path),
-            [("Close", False, None),
-             ("Open folder", True, lambda: _open_folder(os.path.dirname(path)))])
+            [("Open folder", False, lambda: _open_folder(os.path.dirname(path))),
+             ("Continue", True, lambda: maya.utils.executeDeferred(continue_work))])
+
+
+AUTOSAVE_VAR = "claudeAutoSave"
+AUTOSAVE_EVERY = 120  # seconds between automatic saves of Claude's work
+
+
+def _autosave_on():
+    return not cmds.optionVar(exists=AUTOSAVE_VAR) or bool(cmds.optionVar(query=AUTOSAVE_VAR))
+
+
+def _deferred_save():
+    """Runs when Maya is idle, after Claude's step has fully finished: never during work."""
+    if _state["running"]:
+        maya.utils.executeDeferred(_deferred_save)
+        return
+    try:
+        if cmds.file(query=True, modified=True) and cmds.file(query=True, sceneName=True):
+            _safe_save()
+    except Exception:
+        traceback.print_exc()
 
 
 def _handle(request):
-    with _journal(request.get("action")):
-        return _perform(request)
+    action = request.get("action")
+    promoted = None
+    if action in CHANGING:
+        try:
+            promoted = _promote_backup()
+        except Exception as exc:
+            raise RuntimeError("Could not save the backup as a new version, so nothing was changed: %s" % exc)
+    with _journal(action):
+        reply = _perform(request)
+    if promoted and isinstance(reply, dict):
+        reply["now_working_in"] = promoted
+        reply["note"] = "The open file was a backup copy, so it was saved as a new version first."
+    if (action in CHANGING and action != "undo" and _autosave_on() and cmds.file(query=True, sceneName=True)
+            and time.time() - _last_save[0] >= AUTOSAVE_EVERY):
+        _last_save[0] = time.time()
+        maya.utils.executeDeferred(_deferred_save)
+    return reply
 
 
 def _perform(request):
@@ -1369,6 +1470,8 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
+    cmds.menuItem(label="Auto-save Claude's work", checkBox=_autosave_on(),
+                  command=lambda on, *_: cmds.optionVar(intValue=(AUTOSAVE_VAR, int(on))))
     cmds.menuItem(label="Review animation", command=lambda *_: _review_menu())
     cmds.menuItem(label="About", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
