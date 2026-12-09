@@ -145,20 +145,173 @@ def _check_animation(nodes=None, start=None, end=None):
     return {"channels_checked": channels, "total": len(issues), "issues": issues[:40]}
 
 
+TANGENT_NAMES = ("animCurveTL", "animCurveTA", "animCurveTU")
+
+
+def _suggest(nodes=None, limit=12):
+    """Review animation like a lead animator: read curves only, never step through frames."""
+    curves = []
+    if nodes:
+        for node in nodes:
+            curves += cmds.keyframe(node, query=True, name=True) or []
+    else:
+        curves = cmds.ls(type=list(TANGENT_NAMES)) or []
+    curves = sorted(set(curves))[:400]
+    start = cmds.playbackOptions(query=True, minTime=True)
+    end = cmds.playbackOptions(query=True, maxTime=True)
+    tips, seen = [], set()
+
+    def add(kind, target, advice):
+        if (kind, target) not in seen:
+            seen.add((kind, target))
+            tips.append({"kind": kind, "target": target, "advice": advice})
+
+    if not cmds.file(query=True, sceneName=True):
+        add("scene", "", "The scene has never been saved. Save it once so backups and auto-save can work.")
+    starts_by_node, dense, linear, static, flips, subframe, outside, holds = {}, [], [], [], [], [], [], []
+    for curve in curves:
+        out = cmds.listConnections(curve + ".output", plugs=True, destination=True, source=False) or []
+        if not out:
+            continue
+        plug = out[0]
+        node = plug.split(".")[0]
+        times = cmds.keyframe(curve, query=True, timeChange=True) or []
+        values = cmds.keyframe(curve, query=True, valueChange=True) or []
+        if len(times) < 2:
+            continue
+        starts_by_node.setdefault(node, set()).add(round(times[0], 2))
+        span = times[-1] - times[0]
+        if len(times) > 12 and span and len(times) >= 0.8 * (span + 1):
+            dense.append(plug)
+        if max(values) - min(values) < 1e-4:
+            static.append(plug)
+            continue
+        tangents = set(cmds.keyTangent(curve, query=True, outTangentType=True) or [])
+        if tangents == {"linear"}:
+            linear.append(plug)
+        if cmds.nodeType(curve) == "animCurveTA" and any(abs(b - a) > 180 for a, b in zip(values, values[1:])):
+            flips.append(plug)
+        if any(abs(t - round(t)) > 1e-3 for t in times):
+            subframe.append(plug)
+        if times[0] < start - 1e-3 or times[-1] > end + 1e-3:
+            outside.append(plug)
+        for (t1, v1), (t2, v2) in zip(zip(times, values), zip(times[1:], values[1:])):
+            if t2 - t1 >= 12 and abs(v2 - v1) < 1e-4 and "stepped" not in tangents:
+                holds.append("%s (frames %g-%g)" % (plug, t1, t2))
+                break
+
+    def few(items):
+        return ", ".join(items[:4]) + (" and %d more" % (len(items) - 4) if len(items) > 4 else "")
+
+    if flips:
+        add("flip", few(flips), "Rotation jumps over 180 degrees: run an Euler filter on these curves, then check the pose.")
+    if dense:
+        add("dense", few(dense), "A key on almost every frame (baked or mocap). Reduce keys or put fixes on an animation layer so the curves stay editable.")
+    if linear:
+        add("linear", few(linear), "Only linear tangents: motion will look mechanical. Use auto or spline tangents for organic motion, and keep linear only for constant speed.")
+    if static:
+        add("static", few(static), "Keys that never change value. Delete these static channels to keep the graph editor clean.")
+    if holds:
+        add("hold", few(holds), "A long frozen hold. Add a small drift (moving hold) so the character stays alive.")
+    if subframe:
+        add("subframe", few(subframe), "Keys between whole frames. Snap them to whole frames unless you need sub-frame timing.")
+    if outside:
+        add("range", few(outside), "Keys outside the playback range %g-%g. Check the range or move the keys." % (start, end))
+    if len(starts_by_node) >= 4:
+        starts = [min(s) for s in starts_by_node.values()]
+        if len(set(starts)) == 1:
+            add("overlap", "", "Every control starts on the same frame. Offset secondary parts (head, arms, tail, cloth) by 1-3 frames for overlap and follow-through.")
+    if not curves:
+        add("empty", "", "No animation found. Start with key poses on stepped tangents (blocking), then add breakdowns.")
+    limit = max(1, min(int(limit), 30))
+    return {"curves_checked": len(curves), "playback_range": [start, end],
+            "fps": cmds.currentUnit(query=True, time=True), "suggestions": tips[:limit]}
+
+
+def _review_menu():
+    """Claude menu > Review animation: quick tips without opening the chat."""
+    try:
+        found = _suggest(cmds.ls(selection=True) or None, 6)["suggestions"]
+    except Exception as exc:
+        found = [{"advice": "Review failed: %s" % exc, "target": ""}]
+    text = "\n\n".join("- " + tip["advice"] + ("\n   " + tip["target"] if tip["target"] else "") for tip in found)
+    _dialog("Animation review", text or "Nothing to fix found. Nice work.", [("Close", True, None)])
+
+
+MAX_FRAME_CHANGES = 24   # time-slider moves per script; each one re-evaluates the whole rig
+MAX_KEY_CALLS = 400      # setKeyframe calls per script
+MAX_SCRIPT_SECONDS = 40  # stop well before Maya looks frozen
+
+
+class _TooHeavy(Exception):
+    pass
+
+
+@contextlib.contextmanager
+def _heavy_guard():
+    """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
+    started, counts = time.time(), {"time": 0, "keys": 0}
+    real_time, real_key = cmds.currentTime, cmds.setKeyframe
+
+    def check(kind, limit, advice):
+        counts[kind] += 1
+        if counts[kind] > limit:
+            raise _TooHeavy("Stopped to protect Maya: more than %d %s in one script. %s"
+                            % (limit, "frame changes" if kind == "time" else "setKeyframe calls", advice))
+        if time.time() - started > MAX_SCRIPT_SECONDS:
+            raise _TooHeavy("Stopped to protect Maya: the script ran over %d seconds. Split it into smaller "
+                            "calls and save between them." % MAX_SCRIPT_SECONDS)
+
+    def current_time(*args, **kwargs):
+        if not (kwargs.get("query") or kwargs.get("q")):
+            check("time", MAX_FRAME_CHANGES, "Read values with cmds.getAttr(plug, time=frame) or "
+                  "cmds.keyframe(..., query=True) instead of moving the time slider.")
+        return real_time(*args, **kwargs)
+
+    def set_keyframe(*args, **kwargs):
+        check("keys", MAX_KEY_CALLS, "Key fewer frames (every 3-4 frames on smooth parts) and split the work.")
+        return real_key(*args, **kwargs)
+
+    original = cmds.currentTime(query=True)
+    cmds.currentTime, cmds.setKeyframe = current_time, set_keyframe
+    try:
+        cmds.refresh(suspend=True)
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        cmds.currentTime, cmds.setKeyframe = real_time, real_key
+        try:
+            cmds.refresh(suspend=False)
+            if counts["time"]:
+                real_time(original, update=True)
+        except Exception:
+            pass
+
+
 def _run_python(code):
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
     error = None
     chunk = "Claude %d" % time.time_ns()  # unique, so the lock only ever undoes this run
     touched = set()
+    heavy = None
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
-        with _watch_rig() as touched, contextlib.redirect_stdout(out):
+        with _watch_rig() as touched, contextlib.redirect_stdout(out), _heavy_guard():
             exec(code, scope)
+    except _TooHeavy as exc:
+        heavy = str(exc)
     except BaseException:
         error = traceback.format_exc()
     finally:
         cmds.undoInfo(closeChunk=True)
+    if heavy:  # take the half-done work back so the scene is as it was
+        if cmds.undoInfo(query=True, undoName=True) == chunk:
+            cmds.undo()
+            heavy += " Nothing was changed: the partial work was undone."
+        return {"stdout": out.getvalue(), "result": None, "error": heavy}
     if touched:
         undone = cmds.undoInfo(query=True, undoName=True) == chunk
         if undone:
@@ -599,6 +752,7 @@ def _perform(request):
         "plan": _plan,
         "rig_controls": _rig_controls,
         "check_animation": _check_animation,
+        "suggest": _suggest,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -1215,6 +1369,7 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
+    cmds.menuItem(label="Review animation", command=lambda *_: _review_menu())
     cmds.menuItem(label="About", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
     cmds.menuItem(divider=True)
