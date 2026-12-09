@@ -4,6 +4,8 @@
 
 **Download and setup guide: [wrapline.in/maya-mcp](https://wrapline.in/maya-mcp)**
 
+[![Website: Maya MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
+
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
 ![Claude making a bouncing cube animation in Maya](docs/demo.gif)
@@ -113,6 +115,14 @@ not in ordinary chat.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
 3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
    choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+
+## Links
+
+- [Wrapline MCP for Maya: download and install guide](https://wrapline.in/maya-mcp) (Maya MCP for Claude, free)
+- [Wrapline: tools for 3D artists](https://wrapline.in)
+- [Wrapline Free tools for Maya](https://wrapline.in/wrapline-free)
+- [Support and contact](https://wrapline.in/contact)
+- [Licence and permissions](https://wrapline.in/license)
 
 ## Report a problem
 

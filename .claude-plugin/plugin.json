@@ -8,6 +8,8 @@
     "email": "support@wrapline.in",
     "url": "https://wrapline.in"
   },
+  "homepage": "https://wrapline.in/maya-mcp",
+  "repository": "https://github.com/imajoy/wrapline-maya-mcp",
   "license": "SEE LICENSE IN LICENSE.md",
   "mcpServers": {
     "maya": {
