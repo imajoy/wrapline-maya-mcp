@@ -6,6 +6,12 @@
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
+![Claude making a bouncing cube animation in Maya](docs/demo.gif)
+
+## The Claude menu in Maya
+
+![Claude menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+
 ## Why choose this Maya MCP
 
 - **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
