@@ -229,6 +229,9 @@ def _backup(label="manual"):
         number += 1
         target = os.path.join(folder, "%s_%d%s" % (base, number, ext))
     shutil.copy2(scene, target)
+    # the new copy is written, so the older ones this tool made are no longer needed
+    _delete([old for old in _copies(folder, stem, "auto|manual|recovery")
+             if os.path.basename(old) != os.path.basename(target)])
     return {"backup": target, "note": "Copy of the last saved file. Unsaved changes are not in it."}
 
 
@@ -293,7 +296,13 @@ def _get_animation(nodes):
     return data
 
 
+MAX_KEYS_PER_CALL = 80
+
+
 def _set_keyframes(keys):
+    if len(keys) > MAX_KEYS_PER_CALL:
+        raise RuntimeError("Too many keys in one call (%d, limit %d). Nothing was set, so Maya is safe. "
+                           "Send a smaller batch, save, then send the next." % (len(keys), MAX_KEYS_PER_CALL))
     problems = []
     protected = set(_protected()) if _lock_on() else set()
     for key in keys:
