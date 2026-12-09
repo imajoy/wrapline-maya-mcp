@@ -79,11 +79,16 @@ def _watch_rig():
 
 def _rig_controls(contains="", limit=150):
     """Animation controls: anything shaped as a curve or surface that can be keyed."""
-    shapes = cmds.ls(type=["nurbsCurve", "nurbsSurface"], noIntermediate=True, long=True) or []
+    shapes = cmds.ls(type=["nurbsCurve", "nurbsSurface", "locator"], noIntermediate=True, long=True) or []
     parents = cmds.listRelatives(shapes, parent=True, fullPath=True) if shapes else []
     found = [n.split("|")[-1] for n in sorted(set(parents or []))
              if contains.lower() in n.split("|")[-1].lower()
              and cmds.listAttr(n, keyable=True, unlocked=True)]
+    if not found:  # no curve or locator controls: fall back to anything already animated
+        animated = {n for curve in (cmds.ls(type="animCurve") or [])
+                    for n in (cmds.listConnections(curve + ".output", destination=True, plugs=False) or [])
+                    if cmds.nodeType(n) == "transform"}
+        found = [n for n in sorted(animated) if contains.lower() in n.lower()]
     limit = max(1, min(int(limit), 500))
     return {"total": len(found), "controls": found[:limit]}
 
@@ -108,6 +113,13 @@ def _curve_issues(attribute, times, values):
         if (before * after < 0 and gaps[i - 1] <= 2 and gaps[i] <= 2
                 and min(abs(before), abs(after)) > max(floor, 1e-3)):
             found.append((times[i], "pop: out and straight back", values[i] - values[i - 1]))
+    if not rotate and len(values) >= 4:  # one key far outside everything else
+        for i, value in enumerate(values):
+            others = values[:i] + values[i + 1:]
+            span = max(others) - min(others)
+            outside = max(value - max(others), min(others) - value)
+            if span > 1e-3 and outside > 2 * span and not any(t == times[i] for t, _, _ in found):
+                found.append((times[i], "spike: one key far outside the rest", value - sorted(others)[len(others) // 2]))
     return found
 
 
