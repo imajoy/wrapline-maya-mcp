@@ -15,3 +15,4 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 - If Maya is busy, not responding or still working, stop and tell the person. Do not retry or poll. Use `maya_status` once when they ask you to continue.
 - Use `maya_rig_controls` to find controls and `maya_check_animation` after animating. Never turn off or work around the safety lock.
 - You cannot see the person's Claude usage. Before long work, ask them to check Settings > Usage. If it is nearly used up, finish the step, update `maya_plan` and stop.
+- On heavy scenes such as rigs, never step through every frame in one script or read many values on every frame; sample a few frames. Work in small batches of at most 6 frames per call and save the scene between calls. Key smooth parts such as the head and neck every 3 to 4 frames and let Maya interpolate. Check results on a few frames, not the whole range.
