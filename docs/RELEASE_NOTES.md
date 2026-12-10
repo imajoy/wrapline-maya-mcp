@@ -1,25 +1,28 @@
-# Wrapline MCP for Maya 1.3.1
+One-click setup for Windows and Mac. It finds Maya, Claude and ChatGPT, adds the tool to each, and lists anything still to do. No Node.js to install.
 
-Lets Claude (and ChatGPT) read and control the Maya running on your computer. Unofficial, free, no data collected by Wrapline.
+Download
+- Windows: Wrapline_MCP_for_Maya_Windows.zip, then double-click 1_START_HERE_Windows.bat
+- Mac: Wrapline_MCP_for_Maya_Mac.zip, then double-click 1_START_HERE_Mac.command
 
-## What's new in 1.3.1
-- The Mac version is final, no longer labelled beta.
-- **Setup finds where Claude really lives.** The one-click setup now looks in every place Claude can keep its data (classic install, Microsoft Store build, Local\Claude-Data), picks the folder that holds Claude's own profile files, installs the extension there and tells you which folder it used. Fixes the case where the tool was installed but Claude never showed it.
-- **Checks its own work.** After installing, it confirms the extension in each Claude folder and the entry in ChatGPT (it follows ChatGPT's CODEX_HOME setting), and warns in yellow if something could not be confirmed.
-- **Remove works properly on Windows.** It stops the tool's background helper, shows each step, and cleans every old location. Remove from Maya also clears the start-up line.
-- **Windows setup shows progress** (moving indicator, "keep this window open").
-- **Smarter Claude.** Claude detects Wrapline / Wrapline Pro tools, other tools such as aTools, and the rig in the scene, and uses a matching tool only when the rig fits (for example AdvancedSkeleton Mocap Retarget). With several mocap skeletons it uses the selected one or asks which.
-- **Review > Fix all** no longer fails with "Cannot move keys".
+You need
+- Autodesk Maya 2022 or newer
+- The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
 
-## Download
-- `Wrapline_MCP_for_Maya_Windows.zip` - Windows one-click setup (Claude and ChatGPT desktop apps)
-- `Wrapline_MCP_for_Maya_Mac.zip` - macOS
+After setup
+1. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
+2. In Maya choose Claude > Start bridge (the dot blinks green).
+3. Say: check Maya
 
-## How to install
-1. Unzip, then double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`) and keep the window open until it says finished.
-2. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
-3. In Maya choose Claude > Start bridge (green dot), then say "check Maya".
+What's new
+- Setup finds the folder Claude really uses, installs there, checks the result and tells you which folder it used
+- Remove works while Claude, ChatGPT and Maya are open, and cleans every old location
+- Windows setup shows a moving indicator while it works
+- Smarter Claude: it detects your Wrapline tools and the rig in the scene, and uses a matching tool only when the rig fits
+- Fix all: fixes pops, flips, half-frame keys and static channels in one undo step; joints and skin stay protected
+- ChatGPT desktop app supported: if one app hits its limit, carry on in the other ("Check the Maya plan and continue")
+- Old backups are cleaned up when work is finished
 
-Update: download the new zip and run the setup again. Remove: run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
+If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
-Needs Maya 2022 or newer. Not made or endorsed by Autodesk, Anthropic or OpenAI.
+Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic or OpenAI. Wrapline collects no data.
+Help: support@wrapline.in
