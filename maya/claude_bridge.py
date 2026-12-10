@@ -1197,7 +1197,8 @@ def _detect_tools():
         picked = set()
         for node in cmds.ls(selection=True, long=True) or []:
             for m in mocap:
-                if node == m["root"] or node.startswith(m["root"] + "|") or node.startswith(m["root"].rsplit("|", 1)[0] + "|"):
+                parent = m["root"].rsplit("|", 1)[0]  # the group holding this skeleton ("" at the top level)
+                if node == m["root"] or node.startswith(m["root"] + "|") or (parent and (node == parent or node.startswith(parent + "|"))):
                     picked.add(m["root"])
         if len(picked) == 1:
             chosen = next(m for m in mocap if m["root"] in picked)
@@ -1494,7 +1495,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.10"
+VERSION = "1.1.11"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
