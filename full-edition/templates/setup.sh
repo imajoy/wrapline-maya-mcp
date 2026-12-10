@@ -77,12 +77,11 @@ fi
 say "      Ready ($("$NODE" --version))"
 
 say "[4/5] Connecting the Claude desktop app..."
-if ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -qi maya; then
-  say "      You already added Wrapline as a Claude extension. Left as it is."
-  NOTES+=('Claude: to update the extension, open Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick  app/maya-bridge.mcpb  from this folder.')
-elif [ -d "$CLAUDE_DIR" ]; then
+if [ -d "$CLAUDE_DIR" ]; then
   claude_json add; rc=$?
-  if [ $rc = 0 ]; then say "      Added to Claude."; NOTES+=('Claude: quit Claude completely (Claude menu > Quit Claude), then open it again.')
+  if [ $rc = 0 ]; then
+    say "      Added to Claude."; NOTES+=('Claude: quit Claude completely (Claude menu > Quit Claude), then open it again.')
+    if ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -qi maya; then NOTES+=('Claude: you also have an older Wrapline extension. Open Claude > Settings > Extensions, remove the old Wrapline / Maya extension, so the tools do not show twice.'); fi
   else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"); fi
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')
 else say "      The Claude desktop app was not found."; TODO+=('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.'); fi

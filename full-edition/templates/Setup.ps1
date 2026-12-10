@@ -180,13 +180,11 @@ try {
         $ext = Join-Path $d 'Claude Extensions'
         if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' })) { $extFound = $true }
     }
-    if ($extFound) {
-        Say '      You already added Wrapline as a Claude extension. Left as it is.' 'Green'
-        [void]$notes.Add('Claude: to update the extension, open Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick  app\maya-bridge.mcpb  from this folder.')
-    } elseif (Claude-ConfigDirs) {
+    if (Claude-ConfigDirs) {
         foreach ($d in (Claude-ConfigDirs)) { Set-ClaudeConfig $d $node $server $true }
         Say '      Added to Claude.' 'Green'
         [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
+        if ($extFound) { [void]$notes.Add('Claude: you also have an older Wrapline extension. Open Claude > Settings > Extensions, remove the old Wrapline / Maya extension, so the tools do not show twice.') }
     } elseif (Claude-Installed) {
         Say '      Claude is installed but has never been opened.' 'Yellow'
         [void]$todo.Add('Open the Claude desktop app once, sign in, close it, then run this setup again.')
