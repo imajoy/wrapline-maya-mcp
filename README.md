@@ -110,23 +110,25 @@ The user interface design is protected by copyright. You may not copy it or make
 
 ## Setup
 
-Works only with the Claude desktop app. Other apps, including Claude Code in a terminal, are refused.
-You also need Node.js 18 or newer. The plugin version runs in Claude desktop tasks on your computer,
-not in ordinary chat.
+**Easiest way: the one-click setup.** It works in the Claude desktop app and the ChatGPT desktop app, and needs no Node.js install.
 
-1. Install this plugin in Claude.
+1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
+   `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip` (Mac is beta).
+2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT, adds the tool to each,
+   and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
+3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
+4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
+
+To update, download the new zip and run the setup again. To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
+The setup is built from [`full-edition/`](full-edition/) in this repo.
+
+**Claude-only plugin (manual).** The plugin in this folder works only in the Claude desktop app, has no setup program and downloads nothing.
+Other apps, including Claude Code in a terminal, are refused. You need Node.js 18 or newer.
+
+1. Install this plugin in Claude. A `.mcpb` file cannot be installed by double-clicking: use Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick the file.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
 3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
    choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
-
-## Other apps and one-click setup
-
-This plugin is the **Claude-only edition**: it works only in the Claude desktop app, and it has no setup program and downloads nothing.
-A separate **full edition** is built from the same code (see [`full-edition/`](full-edition/)). It adds a one-click setup for Windows and Mac
-and also works in the ChatGPT desktop app. Download it from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest)
-(`Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`).
-
-A `.mcpb` file cannot be installed by double-clicking. Install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick the file.
 
 ## Changes
 
