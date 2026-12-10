@@ -46,7 +46,7 @@ IF MAYA SHOWS NO "Claude" MENU
   Open Maya's Script Editor, or simply drag  app\install_in_maya.py  into the Maya window.
 
 UPDATE: download the new version and run the setup again. It replaces the old files.
-REMOVE: double-click  Remove_Windows.bat. Your scenes and backups stay.
+REMOVE: double-click  Remove_Windows.bat. It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
 Safety: your joints and skin weights are protected by a safety lock, your scene is backed up before
 changes, and Undo works. The tool talks only to Maya on your own computer (127.0.0.1).

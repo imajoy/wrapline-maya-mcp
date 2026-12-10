@@ -1352,7 +1352,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.7"
+VERSION = "1.1.8"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

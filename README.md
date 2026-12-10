@@ -136,7 +136,7 @@ These two files are built from this repo's own code (`python3 build_claude_only.
 
 ## Changes
 
-- **1.1.7:** the repo now holds the Claude-only plugin (this folder) and, in `full-edition/`, the build for the one-click setup with Windows and Mac downloads.
+- **1.1.8:** Remove also deletes the tool's small key and plan files. **1.1.7:** the repo now holds the Claude-only plugin (this folder) and, in `full-edition/`, the build for the one-click setup with Windows and Mac downloads.
 - **1.1.5:** Undo works even after harmless selection steps (a screenshot or check) came after the change; the fix message says how many joint channels the safety lock skipped.
 - **1.1.3 and earlier:** Fix all, versioned backups cleaned up when work is finished, undo fixes.
 

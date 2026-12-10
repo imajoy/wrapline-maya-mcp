@@ -33,7 +33,12 @@ echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endo
 if [ "$1" = "--remove" ]; then
   for v in $(maya_versions); do strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done
   claude_json remove; strip_codex; rm -rf "$INSTALL"
-  say "Removed from Maya, Claude and ChatGPT. Restart those apps. Your scenes and backups were not touched."; exit 0
+  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME/.claude_maya_working.json"
+  KEPT=0; REC="$HOME/claude_maya_recovery"
+  if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
+  say "Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
+  [ $KEPT = 1 ] && say "One folder was kept because it still holds recovery copies of your scenes: $REC  Delete it yourself once you do not need them."
+  exit 0
 fi
 
 [ -f "$HERE/server/index.js" ] || fail 'The "app" folder is incomplete. Unzip the whole download first, then run this again.'

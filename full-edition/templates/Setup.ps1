@@ -103,7 +103,18 @@ try {
             if (Test-Path $pl) { Remove-Item $pl -Force }
         }
         if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
-        Say 'Removed from Maya, Claude and ChatGPT. Restart those apps. Your scenes and backups were not touched.' 'Green'
+        # small files the tool keeps in your user folder
+        foreach ($n in @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_working.json')) {
+            $f = Join-Path $env:USERPROFILE $n
+            if (Test-Path $f) { Remove-Item $f -Force }
+        }
+        $rec = Join-Path $env:USERPROFILE 'claude_maya_recovery'
+        $kept = $false
+        if (Test-Path $rec) {
+            if (Get-ChildItem $rec -Recurse -File -ErrorAction SilentlyContinue) { $kept = $true } else { Remove-Item $rec -Recurse -Force }
+        }
+        Say 'Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched.' 'Green'
+        if ($kept) { Say "One folder was kept because it still holds recovery copies of your scenes: $rec  Delete it yourself once you do not need them." 'Yellow' }
         return
     }
 
