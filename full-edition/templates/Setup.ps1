@@ -8,6 +8,26 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $notes = New-Object System.Collections.ArrayList
 $todo = New-Object System.Collections.ArrayList
 function Say([string]$t, [string]$c = 'White') { Write-Host $t -ForegroundColor $c }
+function Spin([scriptblock]$work, [object[]]$workArgs, [string]$label) {
+    # runs the work in the background and shows a moving indicator, so it is clear the setup has not stopped
+    $job = Start-Job -ScriptBlock $work -ArgumentList $workArgs
+    $frames = @('|', '/', '-', '\'); $i = 0; $t0 = Get-Date
+    while ($job.State -eq 'Running') {
+        $sec = [int]((Get-Date) - $t0).TotalSeconds
+        Write-Host ("`r      {0}  {1}  ({2}s)    " -f $frames[$i % 4], $label, $sec) -NoNewline -ForegroundColor Cyan
+        $i++; Start-Sleep -Milliseconds 120
+    }
+    Write-Host ("`r" + (' ' * 70) + "`r") -NoNewline
+    $err = $null
+    try { Receive-Job $job -ErrorAction Stop | Out-Null } catch { $err = $_ }
+    Remove-Job $job -Force
+    if ($err) { throw $err }
+}
+function Pulse([string]$label, [int]$ms = 900) {
+    $frames = @('|', '/', '-', '\'); $end = (Get-Date).AddMilliseconds($ms); $i = 0
+    while ((Get-Date) -lt $end) { Write-Host ("`r      {0}  {1}    " -f $frames[$i % 4], $label) -NoNewline -ForegroundColor Cyan; $i++; Start-Sleep -Milliseconds 100 }
+    Write-Host ("`r" + (' ' * 70) + "`r") -NoNewline
+}
 function Write-Utf8([string]$path, [string]$text) { [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false))) }
 $MarkA = '# >>> Wrapline MCP for Maya (do not edit) >>>'
 $MarkB = '# <<< Wrapline MCP for Maya <<<'
@@ -167,7 +187,10 @@ try {
     if (-not (Test-Path (Join-Path $here 'server\index.js'))) { throw 'The "app" folder is incomplete. Unzip the whole download first, then run this again.' }
 
     # Step 1 - the tool's own folder
+    Say '  This takes about a minute. Please keep this window open until it says finished.' 'Cyan'
+    Say ''
     Say '[1/5] Putting the tool in its own folder...'
+    Pulse 'Working'
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server'), (Join-Path $InstallDir 'maya') | Out-Null
     Copy-Item (Join-Path $here 'server\index.js') $server -Force
     Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $InstallDir 'maya\claude_bridge.py') -Force
@@ -175,6 +198,7 @@ try {
 
     # Step 2 - Maya
     Say '[2/5] Adding the tool to Maya...'
+    Pulse 'Working'
     $mayas = Maya-Folders
     if ($mayas.Count -eq 0) {
         [void]$todo.Add('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)')
@@ -202,12 +226,12 @@ try {
             $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('wrapline_' + [guid]::NewGuid().ToString('N'))
             New-Item -ItemType Directory -Force -Path $tmp | Out-Null
             $zip = Join-Path $tmp "$name.zip"
-            Invoke-WebRequest -UseBasicParsing -Uri "$base/$name.zip" -OutFile $zip
+            Spin { param($u, $o) $ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $o } @("$base/$name.zip", $zip) 'Downloading, please wait'
             $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHASUMS256.txt").Content
             $line = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape("$name.zip") } | Select-Object -First 1)
             if (-not $line) { throw 'Could not read the checksum list.' }
             if ((($line.Trim() -split '\s+')[0].ToLower()) -ne (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()) { throw 'The download did not match its checksum, so it was not used.' }
-            Expand-Archive -Path $zip -DestinationPath $tmp -Force
+            Spin { param($z, $d) Expand-Archive -Path $z -DestinationPath $d -Force } @($zip, $tmp) 'Unpacking'
             New-Item -ItemType Directory -Force -Path (Split-Path $node) | Out-Null
             Copy-Item (Join-Path $tmp "$name\node.exe") $node -Force
             Remove-Item $tmp -Recurse -Force
@@ -221,6 +245,7 @@ try {
 
     # Step 4 - Claude desktop app
     Say '[4/5] Connecting the Claude desktop app...'
+    Pulse 'Working'
     $extFound = $false
     foreach ($d in (Claude-ConfigDirs)) {
         $ext = Join-Path $d 'Claude Extensions'
@@ -256,6 +281,7 @@ try {
 
     # Step 5 - ChatGPT desktop app
     Say '[5/5] Connecting the ChatGPT desktop app...'
+    Pulse 'Working'
     if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
         Set-CodexConfig $node $server $true
         Say '      Added to ChatGPT.' 'Green'
