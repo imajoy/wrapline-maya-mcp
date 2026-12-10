@@ -827,9 +827,17 @@ CHANGING = ("python", "set_keyframes", "undo", "fix")
 _recovered = {}  # scene -> (time, file)
 
 
+def _family(stem):
+    """Scene name without the copy tag and the version number: Emote_V11_auto_2026... -> Emote."""
+    stem = COPY_TAG.sub("", stem)
+    found = VERSION_TAG.match(stem)
+    return found["base"] if found else stem
+
+
 def _copies(folder, stem, kinds):
-    """Only the files this tool named itself; your own files never match."""
-    pattern = re.compile(r"^%s_(%s)_\d{8}_\d{6}(_\d+)?\.m[ab]$" % (re.escape(stem), kinds))
+    """Copies this tool named itself, for every version of the scene; your own files never match."""
+    base = _family(stem)
+    pattern = re.compile(r"^%s(?:[_.\- ]?[vV]\d+)?_(%s)_\d{8}_\d{6}(_\d+)?\.m[ab]$" % (re.escape(base), kinds))
     if not os.path.isdir(folder):
         return []
     return [os.path.join(folder, name) for name in os.listdir(folder) if pattern.match(name)]
@@ -1293,7 +1301,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.1"
+VERSION = "1.1.2"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
