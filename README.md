@@ -122,13 +122,17 @@ The user interface design is protected by copyright. You may not copy it or make
 To update, download the new zip and run the setup again. To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
 The setup is built from [`full-edition/`](full-edition/) in this repo.
 
-**Claude-only plugin (manual).** The plugin in this folder works only in the Claude desktop app, has no setup program and downloads nothing.
-Other apps, including Claude Code in a terminal, are refused. You need Node.js 18 or newer.
+**Claude only, straight from this repo (no setup program, no downloads).** The files in the [`claude-only/`](claude-only/) folder work only in the Claude desktop app.
+Other apps, including Claude Code in a terminal, are refused. Nothing else is installed on your computer.
 
-1. Install this plugin in Claude. A `.mcpb` file cannot be installed by double-clicking: use Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick the file.
-2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
-3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
+1. Download `claude-only/maya-bridge.mcpb` and `claude-only/install_in_maya.py` (open each file on GitHub and click the download button).
+2. In the Claude desktop app: Settings > Extensions > Advanced settings > Install Extension..., then pick `maya-bridge.mcpb`.
+   (A `.mcpb` file cannot be installed by double-clicking.) You do not need Node.js; Claude has its own.
+3. Drag `install_in_maya.py` into the Maya viewport. A "Claude" menu appears with a red dot.
+4. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
    choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+
+These two files are built from this repo's own code (`python3 build_claude_only.py`), so they always match the source here.
 
 ## Changes
 

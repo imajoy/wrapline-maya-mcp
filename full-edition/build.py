@@ -44,8 +44,8 @@ full_server = once(full_server, "instructions: INSTRUCTIONS }", "instructions: C
 mcpb_tmp = os.path.join(DIST, "_mcpb")
 shutil.rmtree(DIST, ignore_errors=True)
 os.makedirs(os.path.join(mcpb_tmp, "server"))
-for name in os.listdir(os.path.join(T, "mcpb")):
-    shutil.copy(os.path.join(T, "mcpb", name), mcpb_tmp)
+for name in os.listdir(os.path.join(ROOT, "mcpb")):
+    shutil.copy(os.path.join(ROOT, "mcpb", name), mcpb_tmp)
 manifest = os.path.join(mcpb_tmp, "manifest.json")
 data = json.loads(read(manifest))
 data["version"] = version
