@@ -26,7 +26,8 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 ## Features
 
 - **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
-- **Animation help:** read animation keys and flag likely pops, jumps and rotation flips
+- **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Claude menu > Review animation > Fix all)
+- **Senior animator guidance:** built-in notes on animation principles, rigs, mocap and Maya workflow, and short suggestions after each piece of work
 - **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
@@ -59,6 +60,8 @@ Contact: support@wrapline.in
 - Set many keyframes in one step, and undo its own changes
 - Take screenshots, including several frames to check motion
 - Run any Python inside Maya, and save or back up the scene
+- Fix flips, one-frame pops, half-frame keys, linear tangents and static channels on animation controls, as one undo step
+- When the open file is a backup copy, the first change saves it as the next version beside your main file (for example Shot_V001 to Shot_V002) and work continues there
 - Crash protection: before a change, saves a recovery copy that includes unsaved work (at most every
   5 minutes, only the newest is kept) in claude_backups. After a crash, Start bridge shows where it is.
 - Saves your scene after each finished, checked piece of work. Tell Claude "don't save" to stop that.
