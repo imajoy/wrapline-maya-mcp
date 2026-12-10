@@ -1,6 +1,6 @@
 # Wrapline MCP for Maya - one-click setup (Windows)
 param([switch]$Remove, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
-      [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = (Join-Path $env:USERPROFILE '.codex'))
+      [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $NodeVersion = 'v22.24.0'
@@ -44,7 +44,7 @@ function Claude-ConfigDirs {
     # newer Microsoft Store builds of Claude keep their real data here
     $cd = Join-Path $env:LOCALAPPDATA 'Claude-Data'
     if (Test-Path $cd) {
-        foreach ($p in (Get-ChildItem $cd -Directory -Filter 'claude_*' -ErrorAction SilentlyContinue)) { $dirs += $p.FullName }
+        foreach ($p in (Get-ChildItem $cd -Directory -ErrorAction SilentlyContinue)) { if ($p.Name -match '^claude' -or (Test-Path (Join-Path $p.FullName 'claude_desktop_config.json')) -or (Test-Path (Join-Path $p.FullName 'Claude Extensions'))) { $dirs += $p.FullName } }
     }
     $pk = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $pk) {
@@ -53,7 +53,7 @@ function Claude-ConfigDirs {
             if (Test-Path $r) { $dirs += $r }
         }
     }
-    $dirs
+    @($dirs | Select-Object -Unique)
 }
 function Claude-Installed {
     if (Claude-ConfigDirs) { return $true }
@@ -312,6 +312,12 @@ try {
         } else {
             Say '      Installed in Claude as an extension.' 'Green'
         }
+        foreach ($d in (Claude-ConfigDirs)) {
+            $okReg = $false
+            try { $okReg = [bool](([IO.File]::ReadAllText((Join-Path $d 'extensions-installations.json')) | ConvertFrom-Json).extensions.'maya-bridge') } catch {}
+            $okDir = Test-Path (Join-Path $d 'Claude Extensions\maya-bridge\manifest.json')
+            if ($okReg -and $okDir) { Say "      Checked: $d" 'DarkGray' } else { Say "      Not confirmed in: $d" 'Yellow' }
+        }
         [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
         if ($extFound -and -not $failed) { [void]$notes.Add('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.') }
     } elseif (Claude-Installed) {
@@ -327,7 +333,8 @@ try {
     Pulse 'Working'
     if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
         Set-CodexConfig $node $server $true
-        Say '      Added to ChatGPT.' 'Green'
+        if ((Test-Path (Join-Path $CodexDir 'config.toml')) -and ([IO.File]::ReadAllText((Join-Path $CodexDir 'config.toml')) -match 'mcp_servers\.wrapline_maya')) { Say "      Added to ChatGPT ($CodexDir)." 'Green' }
+        else { Say "      Could not confirm it was added in $CodexDir" 'Yellow' }
         [void]$notes.Add('ChatGPT: quit it completely and open it again.')
     } else {
         Say '      The ChatGPT desktop app was not found.' 'Yellow'
