@@ -1190,9 +1190,29 @@ def _detect_tools():
     as_rigs = [r for r in rigs if r["type"] == "AdvancedSkeleton"]
     mocap = [r for r in rigs if r["type"] == "MixamoStyleSkeleton" and r.get("complete")]
     hik = [r for r in rigs if r["type"] == "HumanIK"]
+    chosen, choice = None, None
+    if len(mocap) == 1:
+        chosen = mocap[0]
+    elif len(mocap) > 1:
+        picked = set()
+        for node in cmds.ls(selection=True, long=True) or []:
+            for m in mocap:
+                if node == m["root"] or node.startswith(m["root"] + "|") or node.startswith(m["root"].rsplit("|", 1)[0] + "|"):
+                    picked.add(m["root"])
+        if len(picked) == 1:
+            chosen = next(m for m in mocap if m["root"] in picked)
+        else:
+            choice = "Several mocap skeletons are in the scene (%s) and none is selected: ask the person which one, or have them select its Hips joint." % ", ".join(m["root"] for m in mocap)
     if as_rigs and mocap and has_tool:
         route = {"use": "wrapline_advancedskeleton_retarget",
                  "why": "an AdvancedSkeleton rig and a complete Mixamo-style mocap skeleton are in the scene and the Wrapline tool is installed"}
+        if chosen:
+            route["select_before_running"] = chosen["root"]
+            route["frame_range"] = chosen.get("frames")
+        if choice:
+            route["ask_first"] = choice
+        if len(as_rigs) > 1:
+            route["note"] = "More than one AdvancedSkeleton prefix was found (a pasted__ copy is usually a leftover); confirm which character is the target."
     elif as_rigs and mocap:
         route = {"use": "constraint_bake", "why": "AdvancedSkeleton rig and mocap found, but the Wrapline retarget tool is not installed; use the controller constraint-and-bake method (maya_guide topic retarget)"}
     elif len(hik) >= 2:
@@ -1474,7 +1494,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.9"
+VERSION = "1.1.10"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
