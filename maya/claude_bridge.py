@@ -372,6 +372,7 @@ def _fix_from_menu():
         except Exception:
             pass
         result = _fix_animation(cmds.ls(selection=True) or None)
+        _mark_done()
         if _autosave_on() and cmds.file(query=True, sceneName=True):
             _schedule_save()
         message = result["message"] + "\n\nJoints and skin were not touched. Holds and overlap are left to you."
@@ -743,16 +744,27 @@ def _check_scene():
     }
 
 
+_done = {"count": 0, "name": None}   # Claude's finished changes, for when Maya reports a stale undo name
+
+
+def _mark_done():
+    """Remember what Maya calls the undo step right after Claude's change, so undo can tell it from a user action."""
+    _done["count"] += 1
+    _done["name"] = cmds.undoInfo(query=True, undoName=True) or ""
+
+
 def _undo(steps=1, include_user_actions=False):
     undone = []
     for _ in range(max(1, min(int(steps), 20))):
         name = cmds.undoInfo(query=True, undoName=True) or ""
+        ours = name.startswith("Claude") or (_done["count"] > 0 and name == _done["name"])
         if not name:
             return {"undone": undone, "stopped": "Maya has no named step to undo."}
-        if not include_user_actions and not name.startswith("Claude"):
+        if not include_user_actions and not ours:
             return {"undone": undone, "stopped": "The next undo is your own action: %s" % name}
         cmds.undo()
-        undone.append(name)
+        _done["count"] = max(0, _done["count"] - 1)
+        undone.append(name if name.startswith("Claude") else "Claude change")
     return {"undone": undone}
 
 
@@ -978,6 +990,8 @@ def _handle(request):
             raise RuntimeError("Could not save the backup as a new version, so nothing was changed: %s" % exc)
     with _journal(action):
         reply = _perform(request)
+    if action in CHANGING and action != "undo":
+        _mark_done()
     if promoted and isinstance(reply, dict):
         reply["now_working_in"] = promoted
         reply["note"] = "The open file was a backup copy, so it was saved as a new version first."
@@ -1279,7 +1293,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
