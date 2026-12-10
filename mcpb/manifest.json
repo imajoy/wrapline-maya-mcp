@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.1.8",
+  "version": "1.1.9",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -39,6 +39,10 @@
     {
       "name": "maya_fix_animation",
       "description": "Fix flips, pops, half-frame keys, linear tangents and static channels in one undo step."
+    },
+    {
+      "name": "maya_detect_tools",
+      "description": "Find installed Wrapline and other tools and the rig type, and pick the best retarget route."
     },
     {
       "name": "maya_plan",

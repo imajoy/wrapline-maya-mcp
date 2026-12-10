@@ -395,12 +395,15 @@ class _TooHeavy(Exception):
 
 
 @contextlib.contextmanager
-def _heavy_guard():
-    """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
+def _heavy_guard(trusted=False):
+    """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls.
+    A trusted Wrapline tool run keeps the redraw and time-slider protection but has no call limits."""
     started, counts = time.time(), {"time": 0, "keys": 0}
     real_time, real_key = cmds.currentTime, cmds.setKeyframe
 
     def check(kind, limit, advice):
+        if trusted:
+            return
         counts[kind] += 1
         if counts[kind] > limit:
             raise _TooHeavy("Stopped to protect Maya: more than %d %s in one script. %s"
@@ -437,6 +440,40 @@ def _heavy_guard():
             pass
 
 
+def _trusted_tool_call(code):
+    """True only for the exact call to a known Wrapline tool with plain values: two lines, an import and
+    result = core.<function>(...). Such a run is the tool's own job, so it skips the heavy-script limits.
+    The safety lock still watches joints and skin."""
+    import ast
+    try:
+        body = ast.parse(code).body
+    except SyntaxError:
+        return False
+    if len(body) != 2:
+        return False
+    imp, call = body
+    tool_id = None
+    if isinstance(imp, ast.ImportFrom) and imp.level == 0 and len(imp.names) == 1 and imp.names[0].name == "core" \
+            and not imp.names[0].asname and (imp.module or "").startswith("ajoy_tools.tool."):
+        tool_id = imp.module[len("ajoy_tools.tool."):]
+    elif isinstance(imp, ast.Import) and len(imp.names) == 1 and imp.names[0].asname == "core":
+        tool_id = imp.names[0].name
+    if tool_id not in WRAPLINE_HEADLESS:
+        return False
+    if isinstance(call, ast.Assign):
+        if len(call.targets) != 1 or not isinstance(call.targets[0], ast.Name):
+            return False
+    elif not isinstance(call, ast.Expr):
+        return False
+    value = call.value
+    if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
+            and isinstance(value.func.value, ast.Name) and value.func.value.id == "core"
+            and value.func.attr == WRAPLINE_HEADLESS[tool_id].get("function")):
+        return False
+    return (all(isinstance(a, ast.Constant) for a in value.args)
+            and all(k.arg and isinstance(k.value, ast.Constant) for k in value.keywords))
+
+
 def _run_python(code):
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
@@ -451,9 +488,16 @@ def _run_python(code):
             callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: replaced.append(True)))
         except Exception:
             pass
+    trusted = _trusted_tool_call(code)
+    if trusted:
+        try:
+            _auto_backup()  # recovery copy before a long tool run, in case Maya is closed mid-way
+        except Exception:
+            pass
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
-        with _watch_rig() as touched, contextlib.redirect_stdout(out), _heavy_guard():
+        with _watch_rig() as touched, contextlib.redirect_stdout(out), \
+                _heavy_guard(trusted):
             exec(code, scope)
     except _TooHeavy as exc:
         heavy = str(exc)
@@ -1083,6 +1127,126 @@ def _schedule_save():
     _later(fire, max(wait, 0.5))
 
 
+# ---------------------------------------------------------------- tools and rig detection (read only)
+# Wrapline tools that can run without opening a window. Everything else found is listed with how to open it.
+WRAPLINE_HEADLESS = {
+    "advancedskeleton_mocap_retarget": {
+        "function": "retarget",
+        "needs": "an AdvancedSkeleton rig and a mocap skeleton with Mixamo-style joint names and animated Hips",
+        "run": ("from ajoy_tools.tool.advancedskeleton_mocap_retarget import core\n"
+                "result = core.retarget(arms='FK', legs='IK', spine='FK')   # keys controllers only; "
+                "select the mocap Hips first if the scene has several skeletons"),
+    },
+}
+OUTSIDE_MODULES = (  # python module name, what to call it
+    ("aTools", "aTools"), ("studiolibrary", "Studio Library"), ("animBot", "animBot"), ("mgear", "mGear"),
+    ("tweenMachine", "Tween Machine"), ("ngSkinTools2", "ngSkinTools"), ("dwpicker", "DW Picker"),
+)
+MOCAP_JOINTS = ["Hips", "Spine", "Spine1", "Neck"] + [side + b for side in ("Left", "Right") for b in (
+    "Shoulder", "Arm", "ForeArm", "Hand", "UpLeg", "Leg", "Foot", "ToeBase")]
+
+
+def _has_module(name):
+    import importlib.util
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+def _wrapline_tools():
+    """Wrapline or Wrapline Pro, if installed in this Maya: what it is and every tool it holds."""
+    import importlib
+    import pkgutil
+    result = {"installed": False, "product": None, "edition": None, "version": None, "tools": []}
+    try:
+        base = importlib.import_module("ajoy_tools")
+        consts = importlib.import_module("ajoy_tools.constants")
+        package = importlib.import_module("ajoy_tools.tool")
+    except Exception:
+        base = consts = package = None
+    if package is not None:
+        result.update(installed=True, product=getattr(consts, "PRODUCT_NAME", "Wrapline"),
+                      edition="pro" if getattr(consts, "PRO", False) else "free", version=getattr(base, "VERSION", None))
+        for mod in pkgutil.iter_modules(package.__path__):
+            meta = {}
+            try:
+                meta = getattr(importlib.import_module("ajoy_tools.tool.%s.constants" % mod.name), "TOOL_INFO", {}) or {}
+            except Exception:
+                pass
+            entry = {"id": mod.name, "title": meta.get("label") or mod.name, "does": meta.get("description"),
+                     "needs": meta.get("requirements"),
+                     "open_window": "import ajoy_tools.tool.%s as t; t.launch()" % mod.name}
+            if mod.name in WRAPLINE_HEADLESS:
+                entry["run_without_window"] = WRAPLINE_HEADLESS[mod.name]
+            result["tools"].append(entry)
+    have = {t["id"] for t in result["tools"]}
+    for name, spec in WRAPLINE_HEADLESS.items():  # the same tool installed as a plain script
+        if name not in have and _has_module(name):
+            result["tools"].append({"id": name, "title": name, "source": "script", "run_without_window": {
+                "needs": spec["needs"], "run": spec["run"].replace("from ajoy_tools.tool.%s import core" % name, "import %s as core" % name)}})
+            result["installed"] = True
+    return result
+
+
+def _detect_rigs():
+    """What kind of rigs and skeletons are in the scene (names only, nothing is changed)."""
+    rigs = []
+    prefixes = []
+    for node in cmds.ls("*FKIKArm_L", "*:*FKIKArm_L", "*:*:*FKIKArm_L") or []:
+        prefix = node.split("|")[-1][:-len("FKIKArm_L")]
+        if (not prefix or prefix.endswith(":") or prefix.endswith("pasted__")) and prefix not in prefixes:
+            prefixes.append(prefix)
+    for prefix in prefixes:
+        rigs.append({"type": "AdvancedSkeleton", "prefix": prefix, "evidence": prefix + "FKIKArm_L"})
+    for node in cmds.ls(type="HIKCharacterNode") or []:
+        rigs.append({"type": "HumanIK", "character": node})
+    joints = cmds.ls(type="joint", long=True) or []
+    short = lambda n: n.split("|")[-1].split(":")[-1]
+    for root in [j for j in joints if short(j) == "Hips"]:
+        below = {short(n) for n in (cmds.listRelatives(root, allDescendents=True, type="joint", fullPath=True) or [])}
+        below.add("Hips")
+        missing = [n for n in MOCAP_JOINTS if n not in below]
+        keys = cmds.keyframe(root, query=True, timeChange=True) or []
+        rigs.append({"type": "MixamoStyleSkeleton", "root": root, "complete": not missing, "missing": missing[:8],
+                     "animated": bool(keys), "frames": [min(keys), max(keys)] if keys else None,
+                     "evidence": "joint names Hips, Spine, Spine1, Neck, LeftArm ... (namespace is ignored)"})
+    names = {short(j) for j in joints}
+    if {"pelvis", "spine_01", "thigh_l"} <= names:
+        rigs.append({"type": "UnrealMannequin", "evidence": "pelvis, spine_01, thigh_l"})
+    if joints and not rigs:
+        tops = sorted({"|".join(j.split("|")[:2]) for j in joints})[:6]
+        rigs.append({"type": "other_skeleton", "joint_count": len(joints), "top_joints": [short(t) for t in tops]})
+    return rigs
+
+
+def _detect_tools():
+    """Read only: Wrapline tools, outside tools, the rigs in the scene and the best retarget route."""
+    wrapline = _wrapline_tools()
+    outside = [label for module, label in OUTSIDE_MODULES if _has_module(module)]
+    try:
+        hik_loaded = bool(cmds.pluginInfo("mayaHIK", query=True, loaded=True))
+    except Exception:
+        hik_loaded = False
+    rigs = _detect_rigs()
+    has_tool = any(t["id"] == "advancedskeleton_mocap_retarget" for t in wrapline["tools"])
+    as_rigs = [r for r in rigs if r["type"] == "AdvancedSkeleton"]
+    mocap = [r for r in rigs if r["type"] == "MixamoStyleSkeleton" and r.get("complete")]
+    hik = [r for r in rigs if r["type"] == "HumanIK"]
+    if as_rigs and mocap and has_tool:
+        route = {"use": "wrapline_advancedskeleton_retarget",
+                 "why": "an AdvancedSkeleton rig and a complete Mixamo-style mocap skeleton are in the scene and the Wrapline tool is installed"}
+    elif as_rigs and mocap:
+        route = {"use": "constraint_bake", "why": "AdvancedSkeleton rig and mocap found, but the Wrapline retarget tool is not installed; use the controller constraint-and-bake method (maya_guide topic retarget)"}
+    elif len(hik) >= 2:
+        route = {"use": "humanik", "why": "two HumanIK characters are defined in the scene"}
+    else:
+        route = {"use": "constraint_bake", "why": "the rig is not an AdvancedSkeleton rig with a Mixamo-style mocap skeleton; use the rig-independent method (maya_guide topic retarget)"}
+    return {"wrapline": wrapline, "outside_tools": outside, "humanik_plugin_loaded": hik_loaded,
+            "rigs": rigs, "retarget_route": route,
+            "note": "Names only were read. Nothing in the scene was changed."}
+
+
 def _perform(request):
     args = {k: v for k, v in request.items() if k not in ("action", "token")}
     action = request.get("action")
@@ -1108,6 +1272,7 @@ def _perform(request):
         "check_animation": _check_animation,
         "suggest": _suggest,
         "fix": _fix_animation,
+        "detect": _detect_tools,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -1352,7 +1517,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.8"
+VERSION = "1.1.9"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
