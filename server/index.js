@@ -163,7 +163,7 @@ async function callTool(name, args) {
     const topic = String(args.topic || "").toLowerCase().replace(/[^a-z_]/g, "");
     return text(GUIDE[topic] || `Unknown topic. Choose one of: ${Object.keys(GUIDE).join(", ")}.`, !GUIDE[topic]);
   }
-  if (!fromClaudeDesktop()) return text(`Wrapline MCP for Maya works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
+  if (!fromClaudeDesktop() && !CHATGPT) return text(`Wrapline MCP for Maya works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
   const request = { ...args, action: tool.action };
   if (tool.action === "find_nodes" && request.limit === undefined) request.limit = 50;
   if (tool.action === "preview_frames") request.frames = (request.frames || []).slice(0, 4);
@@ -195,7 +195,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
     client = params.clientInfo || {};
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.3" }, instructions: INSTRUCTION_TEXT };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.4" }, instructions: INSTRUCTION_TEXT };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
