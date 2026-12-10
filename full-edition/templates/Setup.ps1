@@ -41,6 +41,11 @@ function Claude-ConfigDirs {
     $dirs = @()
     $a = Join-Path $env:APPDATA 'Claude'
     if (Test-Path $a) { $dirs += $a }
+    # newer Microsoft Store builds of Claude keep their real data here
+    $cd = Join-Path $env:LOCALAPPDATA 'Claude-Data'
+    if (Test-Path $cd) {
+        foreach ($p in (Get-ChildItem $cd -Directory -Filter 'claude_*' -ErrorAction SilentlyContinue)) { $dirs += $p.FullName }
+    }
     $pk = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $pk) {
         foreach ($p in (Get-ChildItem $pk -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue)) {
