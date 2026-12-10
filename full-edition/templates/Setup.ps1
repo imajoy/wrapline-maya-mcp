@@ -37,23 +37,30 @@ function Maya-Folders {
     if (-not (Test-Path $root)) { return @() }
     @(Get-ChildItem $root -Directory | Where-Object { $_.Name -match '^\d{4}$' -and [int]$_.Name -ge 2022 })
 }
-function Claude-ConfigDirs {
-    $dirs = @()
+function Claude-ConfigDirs([switch]$All) {
+    # Finds the folder the Claude app really reads and writes. Every place Claude can keep its data is a candidate;
+    # the real one is the one that holds Claude's own files (a profile such as Local State, Network or Cookies).
+    $cand = @()
     $a = Join-Path $env:APPDATA 'Claude'
-    if (Test-Path $a) { $dirs += $a }
-    # newer Microsoft Store builds of Claude keep their real data here
-    $cd = Join-Path $env:LOCALAPPDATA 'Claude-Data'
+    if (Test-Path $a) { $cand += $a }
+    $cd = Join-Path $env:LOCALAPPDATA 'Claude-Data'   # newer Microsoft Store builds
     if (Test-Path $cd) {
-        foreach ($p in (Get-ChildItem $cd -Directory -ErrorAction SilentlyContinue)) { if ($p.Name -match '^claude' -or (Test-Path (Join-Path $p.FullName 'claude_desktop_config.json')) -or (Test-Path (Join-Path $p.FullName 'Claude Extensions'))) { $dirs += $p.FullName } }
+        foreach ($p in (Get-ChildItem $cd -Directory -ErrorAction SilentlyContinue)) {
+            if ($p.Name -match '^claude' -or (Test-Path (Join-Path $p.FullName 'claude_desktop_config.json')) -or (Test-Path (Join-Path $p.FullName 'Claude Extensions'))) { $cand += $p.FullName }
+        }
     }
     $pk = Join-Path $env:LOCALAPPDATA 'Packages'
     if (Test-Path $pk) {
         foreach ($p in (Get-ChildItem $pk -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue)) {
             $r = Join-Path $p.FullName 'LocalCache\Roaming\Claude'
-            if (Test-Path $r) { $dirs += $r }
+            if (Test-Path $r) { $cand += $r }
         }
     }
-    @($dirs | Select-Object -Unique)
+    $cand = @($cand | Select-Object -Unique)
+    if ($All) { return $cand }
+    $real = @($cand | Where-Object { (Test-Path (Join-Path $_ 'Local State')) -or (Test-Path (Join-Path $_ 'Network')) -or (Test-Path (Join-Path $_ 'Cookies')) -or (Test-Path (Join-Path $_ 'Preferences')) })
+    if ($real.Count -gt 0) { return $real }
+    return $cand
 }
 function Claude-Installed {
     if (Claude-ConfigDirs) { return $true }
@@ -175,7 +182,7 @@ try {
             Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 700
         }
-        foreach ($d in (Claude-ConfigDirs)) {
+        foreach ($d in (Claude-ConfigDirs -All)) {
             Step 'Removing it from Claude (settings file)' { Set-ClaudeConfig $d $node $server $false }
             Step 'Removing it from Claude (extension)' {
                 $nodeUse = $node
@@ -295,6 +302,7 @@ try {
         if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' -and $_.Name -ne 'maya-bridge' })) { $extFound = $true }
     }
     if (Claude-ConfigDirs) {
+        foreach ($d in (Claude-ConfigDirs)) { Say "      Claude's data folder: $d" 'DarkGray' }
         $mcpb = Join-Path $here 'maya-bridge.mcpb'
         $failed = $false
         foreach ($d in (Claude-ConfigDirs)) {
@@ -318,6 +326,7 @@ try {
             $okDir = Test-Path (Join-Path $d 'Claude Extensions\maya-bridge\manifest.json')
             if ($okReg -and $okDir) { Say "      Checked: $d" 'DarkGray' } else { Say "      Not confirmed in: $d" 'Yellow' }
         }
+        try { [System.IO.File]::WriteAllText((Join-Path $InstallDir 'claude_path.txt'), ((Claude-ConfigDirs) -join "`r`n") + "`r`n") } catch {}
         [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
         if ($extFound -and -not $failed) { [void]$notes.Add('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.') }
     } elseif (Claude-Installed) {
