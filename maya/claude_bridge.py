@@ -395,15 +395,12 @@ class _TooHeavy(Exception):
 
 
 @contextlib.contextmanager
-def _heavy_guard(trusted=False):
-    """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls.
-    A trusted Wrapline tool run keeps the redraw and time-slider protection but has no call limits."""
+def _heavy_guard():
+    """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
     started, counts = time.time(), {"time": 0, "keys": 0}
     real_time, real_key = cmds.currentTime, cmds.setKeyframe
 
     def check(kind, limit, advice):
-        if trusted:
-            return
         counts[kind] += 1
         if counts[kind] > limit:
             raise _TooHeavy("Stopped to protect Maya: more than %d %s in one script. %s"
@@ -440,40 +437,6 @@ def _heavy_guard(trusted=False):
             pass
 
 
-def _trusted_tool_call(code):
-    """True only for the exact call to a known Wrapline tool with plain values: two lines, an import and
-    result = core.<function>(...). Such a run is the tool's own job, so it skips the heavy-script limits.
-    The safety lock still watches joints and skin."""
-    import ast
-    try:
-        body = ast.parse(code).body
-    except SyntaxError:
-        return False
-    if len(body) != 2:
-        return False
-    imp, call = body
-    tool_id = None
-    if isinstance(imp, ast.ImportFrom) and imp.level == 0 and len(imp.names) == 1 and imp.names[0].name == "core" \
-            and not imp.names[0].asname and (imp.module or "").startswith("ajoy_tools.tool."):
-        tool_id = imp.module[len("ajoy_tools.tool."):]
-    elif isinstance(imp, ast.Import) and len(imp.names) == 1 and imp.names[0].asname == "core":
-        tool_id = imp.names[0].name
-    if tool_id not in WRAPLINE_HEADLESS:
-        return False
-    if isinstance(call, ast.Assign):
-        if len(call.targets) != 1 or not isinstance(call.targets[0], ast.Name):
-            return False
-    elif not isinstance(call, ast.Expr):
-        return False
-    value = call.value
-    if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute)
-            and isinstance(value.func.value, ast.Name) and value.func.value.id == "core"
-            and value.func.attr == WRAPLINE_HEADLESS[tool_id].get("function")):
-        return False
-    return (all(isinstance(a, ast.Constant) for a in value.args)
-            and all(k.arg and isinstance(k.value, ast.Constant) for k in value.keywords))
-
-
 def _run_python(code):
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
@@ -488,16 +451,10 @@ def _run_python(code):
             callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: replaced.append(True)))
         except Exception:
             pass
-    trusted = _trusted_tool_call(code)
-    if trusted:
-        try:
-            _auto_backup()  # recovery copy before a long tool run, in case Maya is closed mid-way
-        except Exception:
-            pass
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
         with _watch_rig() as touched, contextlib.redirect_stdout(out), \
-                _heavy_guard(trusted):
+                _heavy_guard():
             exec(code, scope)
     except _TooHeavy as exc:
         heavy = str(exc)
