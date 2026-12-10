@@ -16,7 +16,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## Why choose this Maya MCP
 
-- **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
+- **Easy to set up:** run the one-click setup (it finds Maya, Claude and ChatGPT for you), then choose Start bridge in Maya
 - **Careful with your work:** crash recovery copies, scene backups, and a safety lock for joints and skin weights
 - **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
@@ -110,14 +110,15 @@ The user interface design is protected by copyright. You may not copy it or make
 
 ## Setup
 
-Works only with the Claude desktop app. Other apps, including Claude Code in a terminal, are refused.
-You also need Node.js 18 or newer. The plugin version runs in Claude desktop tasks on your computer,
-not in ordinary chat.
+Works with the Claude desktop app and the ChatGPT desktop app. Other apps, including Claude Code in a terminal, are refused.
 
-1. Install this plugin in Claude.
-2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
-3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
-   choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+1. Download `Wrapline_MCP_for_Maya.zip` from the latest release and unzip it.
+2. Windows: double-click `1_START_HERE_Windows.bat`. Mac: double-click `1_START_HERE_Mac.command`.
+   The setup finds Maya, Claude and ChatGPT, adds the tool to each, fetches a small private Node.js if needed (nothing to install by hand), and lists anything still to do (for example "install the Claude desktop app, then run this again").
+3. Quit Claude / ChatGPT completely and reopen them. Restart Maya.
+4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
+
+A `.mcpb` file cannot be installed by double-clicking. If the setup did not add it to Claude, install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick `app/maya-bridge.mcpb`.
 
 ## Links
 
