@@ -28,6 +28,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
 - **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Claude menu > Review animation > Fix all)
 - **Senior animator guidance:** built-in notes on animation principles, rigs, mocap and Maya workflow, and short suggestions after each piece of work
+- **Knows your tools:** detects Wrapline and Wrapline Pro tools, other useful tools (such as aTools) and the rig in the scene, and uses a matching tool only when the rig fits (for example AdvancedSkeleton Mocap Retarget); otherwise it works the plain way on controllers. This happens in the background, with no extra menu.
 - **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
@@ -114,7 +115,7 @@ The user interface design is protected by copyright. You may not copy it or make
 
 1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
    `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip` (Mac is beta).
-2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT, adds the tool to each,
+2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
 3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
 4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
@@ -136,7 +137,20 @@ These two files are built from this repo's own code (`python3 build_claude_only.
 
 ## Changes
 
-- **1.3.0:** Setup now finds the folder the Claude app really uses by looking for Claude's own profile files, installs there, saves the path it found, and tells you which folder it used. Remove cleans every old location. **1.2.9:** Setup looks in every place Claude can keep its data (classic install, Store build, Local\Claude-Data), follows ChatGPT's CODEX_HOME setting, and after installing checks each place and tells you if one could not be confirmed. **1.2.8:** The Windows setup now also finds Claude's data folder in newer Store builds (Local\Claude-Data), so the extension installs where Claude really looks. **1.2.7:** The Windows Remove now works while Claude, ChatGPT and Maya are open: it stops the tool's background helper, shows each step, and Remove from Maya also clears the start-up line. **1.2.6:** The Windows setup shows a moving indicator and a "keep this window open" note, so it is clear it is working. **1.2.5:** The one-click setup now installs Wrapline into Claude as a real extension (unpack, register, enable), so Claude shows the tools after one restart with no manual steps. **1.2.4:** One-click setup now always adds Wrapline to Claude, even when an older Wrapline extension is already installed (it used to skip Claude then). **1.2.3:** Fix all handles crowded half-frame keys in the best order. **1.2.2:** Review > Fix all no longer fails with "Cannot move keys": each curve is handled on its own and keys Maya cannot move are left as they are and reported. **1.2.1:** fixed picking the selected mocap. **1.2.0:** With several mocap skeletons in the scene, Claude uses the selected one or asks which. **1.1.9:** Smarter: Claude now checks which Wrapline (or Wrapline Pro) tools and which rig are in the scene, and uses the matching tool (for example AdvancedSkeleton Mocap Retarget) only when the rig fits; otherwise it retargets the plain way with constraints and baking on controllers. This happens in the background, with no new menu. The crash guard stays on for every script. **1.1.8:** Remove also deletes the tool's small key and plan files. **1.1.7:** the repo now holds the Claude-only plugin (this folder) and, in `full-edition/`, the build for the one-click setup with Windows and Mac downloads.
+- **1.3.0:** Setup finds the folder the Claude app really uses (by looking for Claude's own profile files), installs there, saves the path it found and tells you which folder it used. Remove cleans every old location.
+- **1.2.9:** Setup looks in every place Claude can keep its data (classic install, Store build, `Local\Claude-Data`), follows ChatGPT's `CODEX_HOME` setting, and checks each install afterwards.
+- **1.2.8:** Setup also finds Claude's data folder in newer Store builds.
+- **1.2.7:** Windows Remove works while Claude, ChatGPT and Maya are open: it stops the tool's background helper and shows each step. Remove from Maya also clears the start-up line the setup added.
+- **1.2.6:** Windows setup shows a moving indicator and a "keep this window open" note.
+- **1.2.5:** One-click setup installs Wrapline into Claude as a real extension (unpack, register, enable), so the tools show after one restart.
+- **1.2.4:** Setup always adds Wrapline to Claude, even when an older Wrapline extension is already installed.
+- **1.2.3:** Fix all handles crowded half-frame keys in the best order.
+- **1.2.2:** Review > Fix all no longer fails with "Cannot move keys": each curve is handled on its own, and keys Maya cannot move are left as they are and reported.
+- **1.2.1:** Fixed picking the selected mocap skeleton.
+- **1.2.0:** With several mocap skeletons in the scene, Claude uses the selected one or asks which.
+- **1.1.9:** Smarter: Claude checks which Wrapline tools and which rig are in the scene and uses the matching tool only when the rig fits. The crash guard stays on for every script.
+- **1.1.8:** Remove also deletes the tool's small key and plan files.
+- **1.1.7:** The repo holds the Claude-only plugin and, in `full-edition/`, the build for the one-click setup (Windows and Mac).
 - **1.1.5:** Undo works even after harmless selection steps (a screenshot or check) came after the change; the fix message says how many joint channels the safety lock skipped.
 - **1.1.3 and earlier:** Fix all, versioned backups cleaned up when work is finished, undo fixes.
 
