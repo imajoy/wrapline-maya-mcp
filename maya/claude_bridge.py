@@ -87,47 +87,75 @@ def _rig_controls(contains="", limit=150):
     if not found:  # no curve or locator controls: fall back to anything already animated
         animated = {n for curve in (cmds.ls(type="animCurve") or [])
                     for n in (cmds.listConnections(curve + ".output", destination=True, plugs=False) or [])
-                    if cmds.nodeType(n) == "transform"}
+                    if cmds.nodeType(n) in ("transform", "joint")}
         found = [n for n in sorted(animated) if contains.lower() in n.lower()]
+        if found and all(cmds.nodeType(n) == "joint" for n in found):
+            limit = max(1, min(int(limit), 500))
+            return {"total": len(found), "controls": found[:limit],
+                    "note": "No rig controls found: these are animated joints, such as a mocap skeleton. "
+                            "Read them freely; do not key them unless the person asks."}
     limit = max(1, min(int(limit), 500))
     return {"total": len(found), "controls": found[:limit]}
 
 
 def _curve_issues(attribute, times, values):
-    """Likely mistakes in one channel's keys. Heuristics, so the person decides."""
+    """Likely mistakes in one channel's keys. Heuristics, so the person decides.
+    Only isolated problems count: fast motion over several frames (a spin, a dance move) is not a mistake."""
     rotate = attribute.startswith("rotate")
+    whole = [(t, v) for t, v in zip(times, values) if abs(t - round(t)) < 1e-3]
+    if len(whole) >= 3 and len(whole) < len(times):  # extra in-between keys only add detail
+        times, values = [t for t, _ in whole], [v for _, v in whole]
     gaps = [t2 - t1 for t1, t2 in zip(times, times[1:])]
     speeds = [(v2 - v1) / g for v1, v2, g in zip(values, values[1:], gaps)]
-    moving = sorted(abs(s) for s in speeds if abs(s) > 1e-4)
+    moving = sorted(abs(x) for x in speeds if abs(x) > 1e-4)
     usual = moving[len(moving) // 2] if moving else 0
+    floor = 10.0 if rotate else max(3 * usual, 1e-3)
+
+    def around(first, last, reach=3):
+        """Biggest speed near a stretch of keys, leaving that stretch out."""
+        near = speeds[max(0, first - reach):first] + speeds[last + 1:last + 1 + reach]
+        return max([abs(x) for x in near] or [0.0])
+
     found = []
     for i, speed in enumerate(speeds):
         change = values[i + 1] - values[i]
-        if rotate and abs(change) > 180:
+        if rotate and abs(change) > 180 and gaps[i] <= 2:
             found.append((times[i + 1], "possible rotation flip", change))
-        elif (abs(speed) > 45) if rotate else (len(moving) > 3 and abs(speed) > 8 * usual):
+        elif abs(speed) > floor and abs(speed) > 4 * around(i, i) and (not rotate or abs(speed) > 45):
             found.append((times[i + 1], "sudden jump", change))
     for i in range(1, len(speeds)):
         before, after = speeds[i - 1], speeds[i]
-        floor = 10 if rotate else 3 * usual
         if (before * after < 0 and gaps[i - 1] <= 2 and gaps[i] <= 2
-                and min(abs(before), abs(after)) > max(floor, 1e-3)):
+                and min(abs(before), abs(after)) > max(floor, 3 * around(i - 1, i))):
             found.append((times[i], "pop: out and straight back", values[i] - values[i - 1]))
-    if not rotate and len(values) >= 4:  # one key far outside everything else
+    if not rotate and 4 <= len(values) <= 200:  # one hand key far outside everything else
         for i, value in enumerate(values):
             others = values[:i] + values[i + 1:]
             span = max(others) - min(others)
             outside = max(value - max(others), min(others) - value)
             if span > 1e-3 and outside > 2 * span and not any(t == times[i] for t, _, _ in found):
-                found.append((times[i], "spike: one key far outside the rest", value - sorted(others)[len(others) // 2]))
+                found.append((times[i], "spike: one key far outside the rest",
+                              value - sorted(others)[len(others) // 2]))
     return found
+
+
+def _ranges(frames):
+    """[3, 4, 5, 9] -> "3-5, 9" so long lists stay short."""
+    frames, parts, start = sorted(frames), [], None
+    for i, f in enumerate(frames):
+        if start is None:
+            start = f
+        if i + 1 == len(frames) or frames[i + 1] - f > 1.01:
+            parts.append("%g" % start if f == start else "%g-%g" % (start, f))
+            start = None
+    return ", ".join(parts)
 
 
 def _check_animation(nodes=None, start=None, end=None):
     nodes = nodes or cmds.ls(selection=True) or []
     if not nodes:
         raise ValueError("Name the controls to check, or select them in Maya.")
-    issues, channels = [], 0
+    grouped, channels = {}, 0
     for node in nodes:
         for attribute in [a + x for a in ("translate", "rotate") for x in "XYZ"]:
             plug = "%s.%s" % (node, attribute)
@@ -140,8 +168,12 @@ def _check_animation(nodes=None, start=None, end=None):
             channels += 1
             for frame, issue, change in _curve_issues(attribute, times, values):
                 if (start is None or frame >= start) and (end is None or frame <= end):
-                    issues.append({"node": node, "attribute": attribute, "frame": frame,
-                                   "issue": issue, "change": round(change, 3)})
+                    entry = grouped.setdefault((node, attribute, issue), {"frames": [], "biggest": 0.0})
+                    entry["frames"].append(frame)
+                    if abs(change) > abs(entry["biggest"]):
+                        entry["biggest"] = change
+    issues = [{"node": n, "attribute": a, "issue": i, "frames": _ranges(e["frames"]),
+               "biggest_change": round(e["biggest"], 3)} for (n, a, i), e in grouped.items()]
     return {"channels_checked": channels, "total": len(issues), "issues": issues[:40]}
 
 
@@ -166,8 +198,6 @@ def _suggest(nodes=None, limit=12):
             seen.add((kind, target))
             tips.append({"kind": kind, "target": target, "advice": advice})
 
-    if not cmds.file(query=True, sceneName=True):
-        add("scene", "", "The scene has never been saved. Save it once so backups and auto-save can work.")
     starts_by_node, dense, linear, static, flips, subframe, outside, holds = {}, [], [], [], [], [], [], []
     for curve in curves:
         out = cmds.listConnections(curve + ".output", plugs=True, destination=True, source=False) or []
@@ -217,12 +247,14 @@ def _suggest(nodes=None, limit=12):
         add("subframe", few(subframe), "Keys between whole frames. Snap them to whole frames unless you need sub-frame timing.")
     if outside:
         add("range", few(outside), "Keys outside the playback range %g-%g. Check the range or move the keys." % (start, end))
-    if len(starts_by_node) >= 4:
+    if len(starts_by_node) >= 4 and len(dense) < len(curves) / 2:  # baked mocap always starts together
         starts = [min(s) for s in starts_by_node.values()]
         if len(set(starts)) == 1:
             add("overlap", "", "Every control starts on the same frame. Offset secondary parts (head, arms, tail, cloth) by 1-3 frames for overlap and follow-through.")
     if not curves:
         add("empty", "", "No animation found. Start with key poses on stepped tangents (blocking), then add breakdowns.")
+    if not cmds.file(query=True, sceneName=True):  # last, so animation problems come first
+        add("scene", "", "The scene has never been saved. Save it once so backups and auto-save can work.")
     limit = max(1, min(int(limit), 30))
     return {"curves_checked": len(curves), "playback_range": [start, end],
             "fps": cmds.currentUnit(query=True, time=True), "suggestions": tips[:limit]}
@@ -231,7 +263,7 @@ def _suggest(nodes=None, limit=12):
 def _review_menu():
     """Claude menu > Review animation: quick tips without opening the chat."""
     try:
-        found = _suggest(cmds.ls(selection=True) or None, 6)["suggestions"]
+        found = _suggest(cmds.ls(selection=True) or None, 8)["suggestions"]
     except Exception as exc:
         found = [{"advice": "Review failed: %s" % exc, "target": ""}]
     text = "\n\n".join("- " + tip["advice"] + ("\n   " + tip["target"] if tip["target"] else "") for tip in found)
@@ -297,6 +329,13 @@ def _run_python(code):
     chunk = "Claude %d" % time.time_ns()  # unique, so the lock only ever undoes this run
     touched = set()
     heavy = None
+    replaced = []  # set when the script starts a new scene or opens another one
+    callbacks = []
+    for event in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen):
+        try:
+            callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: replaced.append(True)))
+        except Exception:
+            pass
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
         with _watch_rig() as touched, contextlib.redirect_stdout(out), _heavy_guard():
@@ -312,6 +351,13 @@ def _run_python(code):
             cmds.undo()
             heavy += " Nothing was changed: the partial work was undone."
         return {"stdout": out.getvalue(), "result": None, "error": heavy}
+    for callback in callbacks:
+        try:
+            om.MMessage.removeCallback(callback)
+        except Exception:
+            pass
+    if touched and replaced:
+        touched = set()  # a new or opened scene: the old joints were closed, not edited
     if touched:
         undone = cmds.undoInfo(query=True, undoName=True) == chunk
         if undone:
