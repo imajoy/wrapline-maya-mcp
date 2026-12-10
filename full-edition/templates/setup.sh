@@ -28,11 +28,39 @@ claude_json() { # $1 = add|remove
     fs.mkdirSync(require("path").dirname(f),{recursive:true});fs.writeFileSync(f,JSON.stringify(o,null,2)+"\n");'
 }
 
+claude_ext() { # $1 = add|remove ; installs the extension the way Claude's own "Install Extension" does
+  [ -f "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] || return 1
+  EXT="$CLAUDE_DIR/Claude Extensions/maya-bridge"; rm -rf "$EXT"
+  if [ "$1" = add ]; then
+    T="$(mktemp -d)" || return 1
+    unzip -q -o "$HERE/maya-bridge.mcpb" -d "$T/ex" || { rm -rf "$T"; return 1; }
+    mkdir -p "$CLAUDE_DIR/Claude Extensions" && cp -R "$T/ex" "$EXT" || { rm -rf "$T"; return 1; }
+    rm -rf "$T"
+  fi
+  WL_DIR="$CLAUDE_DIR" WL_MODE="$1" WL_PKG="$HERE/maya-bridge.mcpb" "$NODE" -e '
+    const fs=require("fs"),path=require("path"),crypto=require("crypto");
+    const dir=process.env.WL_DIR,id="maya-bridge",mode=process.env.WL_MODE;
+    const reg=path.join(dir,"extensions-installations.json");
+    let o={};
+    if(fs.existsSync(reg)){const raw=fs.readFileSync(reg,"utf8");if(raw.trim()){try{o=JSON.parse(raw)}catch(e){process.exit(3)}fs.copyFileSync(reg,reg+".wrapline-backup")}}
+    if(!o.extensions||typeof o.extensions!=="object")o.extensions={};
+    delete o.extensions[id];
+    const sf=path.join(dir,"Claude Extensions Settings",id+".json");
+    if(mode==="add"){
+      const manifest=JSON.parse(fs.readFileSync(path.join(dir,"Claude Extensions",id,"manifest.json"),"utf8"));
+      const hash=crypto.createHash("sha256").update(fs.readFileSync(process.env.WL_PKG)).digest("hex");
+      o.extensions[id]={id:id,version:manifest.version,hash:hash,installedAt:new Date().toISOString(),manifest:manifest,signatureInfo:{status:"unsigned"},source:"local"};
+      fs.mkdirSync(path.dirname(sf),{recursive:true});
+      fs.writeFileSync(sf,JSON.stringify({isEnabled:true,userConfig:{}},null,2)+"\n");
+    }else{try{fs.unlinkSync(sf)}catch(e){}}
+    fs.writeFileSync(reg,JSON.stringify(o,null,2)+"\n");'
+}
+
 echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic or OpenAI. Nothing is sent to Wrapline."; echo
 
 if [ "$1" = "--remove" ]; then
   for v in $(maya_versions); do strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done
-  claude_json remove; strip_codex; rm -rf "$INSTALL"
+  claude_json remove; claude_ext remove; strip_codex; rm -rf "$INSTALL"
   rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME/.claude_maya_working.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
@@ -78,11 +106,17 @@ say "      Ready ($("$NODE" --version))"
 
 say "[4/5] Connecting the Claude desktop app..."
 if [ -d "$CLAUDE_DIR" ]; then
-  claude_json add; rc=$?
-  if [ $rc = 0 ]; then
-    say "      Added to Claude."; NOTES+=('Claude: quit Claude completely (Claude menu > Quit Claude), then open it again.')
-    if ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -qi maya; then NOTES+=('Claude: you also have an older Wrapline extension. Open Claude > Settings > Extensions, remove the old Wrapline / Maya extension, so the tools do not show twice.'); fi
-  else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"); fi
+  OLDEXT=0; ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -i maya | grep -qv '^maya-bridge$' && OLDEXT=1
+  if claude_ext add; then
+    claude_json remove  # no second copy in the settings file
+    say "      Installed in Claude as an extension."
+    NOTES+=('Claude: quit Claude completely (Claude menu > Quit Claude), then open it again.')
+    [ $OLDEXT = 1 ] && NOTES+=('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.')
+  else
+    claude_json add; rc=$?
+    if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; NOTES+=('Claude: quit Claude completely (Claude menu > Quit Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb')
+    else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"); fi
+  fi
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')
 else say "      The Claude desktop app was not found."; TODO+=('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.'); fi
 

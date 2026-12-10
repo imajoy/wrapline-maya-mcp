@@ -60,6 +60,49 @@ function Set-ClaudeConfig([string]$dir, [string]$node, [string]$server, [bool]$a
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     Write-Utf8 $file (($obj | ConvertTo-Json -Depth 20) + "`r`n")
 }
+function Set-ClaudeExtension([string]$dir, [string]$mcpb, [string]$node, [bool]$add) {
+    # Installs the Wrapline extension the way Claude's own "Install Extension" does: unpack, register, enable.
+    $id = 'maya-bridge'
+    $extDir = Join-Path $dir "Claude Extensions\$id"
+    if (Test-Path $extDir) { Remove-Item $extDir -Recurse -Force }
+    $tmp = $null
+    if ($add) {
+        $tmp = Join-Path $env:TEMP ('wl_' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+        Copy-Item $mcpb (Join-Path $tmp 'x.zip') -Force
+        Expand-Archive -Path (Join-Path $tmp 'x.zip') -DestinationPath (Join-Path $tmp 'ex') -Force
+        New-Item -ItemType Directory -Force -Path (Split-Path $extDir) | Out-Null
+        Copy-Item (Join-Path $tmp 'ex') $extDir -Recurse -Force
+    }
+    $js = Join-Path $env:TEMP ('wl_reg_' + [guid]::NewGuid().ToString('N') + '.js')
+    $code = @'
+const fs=require("fs"),path=require("path"),crypto=require("crypto");
+const dir=process.env.WL_DIR,id="maya-bridge",mode=process.env.WL_MODE;
+const reg=path.join(dir,"extensions-installations.json");
+let o={};
+if(fs.existsSync(reg)){const raw=fs.readFileSync(reg,"utf8");if(raw.trim()){try{o=JSON.parse(raw)}catch(e){process.exit(3)}fs.copyFileSync(reg,reg+".wrapline-backup")}}
+if(!o.extensions||typeof o.extensions!=="object")o.extensions={};
+delete o.extensions[id];
+const sf=path.join(dir,"Claude Extensions Settings",id+".json");
+if(mode==="add"){
+  const manifest=JSON.parse(fs.readFileSync(path.join(dir,"Claude Extensions",id,"manifest.json"),"utf8"));
+  const hash=crypto.createHash("sha256").update(fs.readFileSync(process.env.WL_PKG)).digest("hex");
+  o.extensions[id]={id:id,version:manifest.version,hash:hash,installedAt:new Date().toISOString(),manifest:manifest,signatureInfo:{status:"unsigned"},source:"local"};
+  fs.mkdirSync(path.dirname(sf),{recursive:true});
+  fs.writeFileSync(sf,JSON.stringify({isEnabled:true,userConfig:{}},null,2)+"\n");
+}else{try{fs.unlinkSync(sf)}catch(e){}}
+fs.writeFileSync(reg,JSON.stringify(o,null,2)+"\n");
+'@
+    [System.IO.File]::WriteAllText($js, $code)
+    $env:WL_DIR = $dir; $env:WL_MODE = $(if ($add) { 'add' } else { 'remove' }); $env:WL_PKG = $mcpb
+    try {
+        & $node $js
+        if ($LASTEXITCODE -ne 0) { throw "Claude's extension list could not be updated (code $LASTEXITCODE)." }
+    } finally {
+        Remove-Item $js -Force -ErrorAction SilentlyContinue
+        if ($tmp -and (Test-Path $tmp)) { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+    }
+}
 function Set-CodexConfig([string]$node, [string]$server, [bool]$add) {
     $cfg = Join-Path $CodexDir 'config.toml'
     $text = ''
@@ -95,7 +138,10 @@ try {
     $node = Join-Path $InstallDir 'node\node.exe'
 
     if ($Remove) {
-        foreach ($d in (Claude-ConfigDirs)) { try { Set-ClaudeConfig $d $node $server $false } catch {} }
+        foreach ($d in (Claude-ConfigDirs)) {
+            try { Set-ClaudeConfig $d $node $server $false } catch {}
+            try { Set-ClaudeExtension $d '' $node $false } catch {}
+        }
         try { Set-CodexConfig $node $server $false } catch {}
         foreach ($v in (Maya-Folders)) {
             try { Set-MayaAutoload $v $false } catch {}
@@ -178,13 +224,28 @@ try {
     $extFound = $false
     foreach ($d in (Claude-ConfigDirs)) {
         $ext = Join-Path $d 'Claude Extensions'
-        if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' })) { $extFound = $true }
+        if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' -and $_.Name -ne 'maya-bridge' })) { $extFound = $true }
     }
     if (Claude-ConfigDirs) {
-        foreach ($d in (Claude-ConfigDirs)) { Set-ClaudeConfig $d $node $server $true }
-        Say '      Added to Claude.' 'Green'
+        $mcpb = Join-Path $here 'maya-bridge.mcpb'
+        $failed = $false
+        foreach ($d in (Claude-ConfigDirs)) {
+            try {
+                Set-ClaudeExtension $d $mcpb $node $true
+                try { Set-ClaudeConfig $d $node $server $false } catch {}   # no second copy in the settings file
+            } catch {
+                $failed = $true
+                try { Set-ClaudeConfig $d $node $server $true } catch {}
+            }
+        }
+        if ($failed) {
+            Say '      Could not install it as a Claude extension, so it was added to Claude another way.' 'Yellow'
+            [void]$notes.Add('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb')
+        } else {
+            Say '      Installed in Claude as an extension.' 'Green'
+        }
         [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
-        if ($extFound) { [void]$notes.Add('Claude: you also have an older Wrapline extension. Open Claude > Settings > Extensions, remove the old Wrapline / Maya extension, so the tools do not show twice.') }
+        if ($extFound -and -not $failed) { [void]$notes.Add('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.') }
     } elseif (Claude-Installed) {
         Say '      Claude is installed but has never been opened.' 'Yellow'
         [void]$todo.Add('Open the Claude desktop app once, sign in, close it, then run this setup again.')
