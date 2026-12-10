@@ -1515,7 +1515,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.2.6"
+VERSION = "1.2.7"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -1856,6 +1856,14 @@ def _remove_files(path):
         cache = os.path.join(os.path.dirname(path), "__pycache__")
         for compiled in glob.glob(os.path.join(cache, "claude_bridge.*.pyc")):
             os.remove(compiled)
+        setup_file = os.path.join(cmds.internalVar(userScriptDir=True), "userSetup.py")
+        if os.path.exists(setup_file):  # the one-click setup added a small start-up line; take it out too
+            with open(setup_file, encoding="utf-8") as handle:
+                text = handle.read()
+            cleaned = re.sub(r"# >>> Wrapline MCP for Maya.*?# <<< Wrapline MCP for Maya <<<\r?\n?", "", text, flags=re.S)
+            if cleaned != text:
+                with open(setup_file, "w", encoding="utf-8", newline="") as handle:
+                    handle.write(cleaned)
         if cmds.optionVar(exists=LOCK_VAR):
             cmds.optionVar(remove=LOCK_VAR)
         others = os.path.join(cmds.internalVar(userAppDir=True), "*", "plug-ins", "claude_bridge.py")

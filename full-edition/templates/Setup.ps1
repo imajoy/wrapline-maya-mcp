@@ -158,29 +158,67 @@ try {
     $node = Join-Path $InstallDir 'node\node.exe'
 
     if ($Remove) {
+        Say '  Removing. Please keep this window open until it says finished.' 'Cyan'
+        $problems = New-Object System.Collections.ArrayList
+        function Step([string]$what, [scriptblock]$do) {
+            Pulse $what 500
+            try { & $do; Say "      Done: $what" 'Green' }
+            catch { Say "      Could not finish: $what ($($_.Exception.Message))" 'Yellow'; [void]$problems.Add($what) }
+        }
+        # stop the helper programs that Claude / ChatGPT started from this tool's own folder, so the folder can be deleted
+        Step 'Stopping the tool in the background' {
+            Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Milliseconds 700
+        }
         foreach ($d in (Claude-ConfigDirs)) {
-            try { Set-ClaudeConfig $d $node $server $false } catch {}
-            try { Set-ClaudeExtension $d '' $node $false } catch {}
+            Step 'Removing it from Claude (settings file)' { Set-ClaudeConfig $d $node $server $false }
+            Step 'Removing it from Claude (extension)' {
+                $nodeUse = $node
+                if (-not (Test-Path $nodeUse)) { $f = Get-Command node -ErrorAction SilentlyContinue; if ($f) { $nodeUse = $f.Source } }
+                if (Test-Path $nodeUse) { Set-ClaudeExtension $d '' $nodeUse $false }
+                else {
+                    $e = Join-Path $d 'Claude Extensions\maya-bridge'; if (Test-Path $e) { Remove-Item $e -Recurse -Force }
+                    $e = Join-Path $d 'Claude Extensions Settings\maya-bridge.json'; if (Test-Path $e) { Remove-Item $e -Force }
+                }
+            }
         }
-        try { Set-CodexConfig $node $server $false } catch {}
+        Step 'Removing it from ChatGPT' { Set-CodexConfig $node $server $false }
         foreach ($v in (Maya-Folders)) {
-            try { Set-MayaAutoload $v $false } catch {}
-            $pl = Join-Path $v.FullName 'plug-ins\claude_bridge.py'
-            if (Test-Path $pl) { Remove-Item $pl -Force }
+            Step "Removing it from Maya $($v.Name)" {
+                Set-MayaAutoload $v $false
+                $pl = Join-Path $v.FullName 'plug-ins\claude_bridge.py'
+                if (Test-Path $pl) { Remove-Item $pl -Force }
+            }
         }
-        if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
+        Step 'Deleting the tool folder' {
+            if (Test-Path $InstallDir) {
+                $tries = 0
+                while ($true) {
+                    try { Remove-Item $InstallDir -Recurse -Force -ErrorAction Stop; break }
+                    catch { $tries++; if ($tries -ge 4) { throw }; Start-Sleep -Milliseconds 800 }
+                }
+            }
+        }
         # small files the tool keeps in your user folder
-        foreach ($n in @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_working.json')) {
-            $f = Join-Path $env:USERPROFILE $n
-            if (Test-Path $f) { Remove-Item $f -Force }
+        Step 'Deleting its small files' {
+            foreach ($n in @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_working.json')) {
+                $f = Join-Path $env:USERPROFILE $n
+                if (Test-Path $f) { Remove-Item $f -Force }
+            }
         }
         $rec = Join-Path $env:USERPROFILE 'claude_maya_recovery'
         $kept = $false
         if (Test-Path $rec) {
-            if (Get-ChildItem $rec -Recurse -File -ErrorAction SilentlyContinue) { $kept = $true } else { Remove-Item $rec -Recurse -Force }
+            if (Get-ChildItem $rec -Recurse -File -ErrorAction SilentlyContinue) { $kept = $true } else { Remove-Item $rec -Recurse -Force -ErrorAction SilentlyContinue }
         }
-        Say 'Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched.' 'Green'
-        if ($kept) { Say "One folder was kept because it still holds recovery copies of your scenes: $rec  Delete it yourself once you do not need them." 'Yellow' }
+        Say ''
+        if ($problems.Count -eq 0) {
+            Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude and ChatGPT, including its tool folder and small files.' 'Green'
+        } else {
+            Say '  Finished, but some parts could not be removed (see the yellow lines above). Close Maya, Claude and ChatGPT completely, then run this again.' 'Yellow'
+        }
+        Say '  Next: quit Claude completely (right-click its icon near the clock > Quit) and restart Maya and ChatGPT. Your scenes and backups were not touched.'
+        if ($kept) { Say "  One folder was kept because it still holds recovery copies of your scenes: $rec  Delete it yourself once you do not need them." 'Yellow' }
         return
     }
 
