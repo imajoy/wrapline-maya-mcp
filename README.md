@@ -6,7 +6,7 @@
 
 [![Website: Maya MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
 
-Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
+Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets the Claude desktop app, or the ChatGPT desktop app, read and control a Maya running on the same computer. If one app reaches its usage limit, carry on in the other: the plan is saved on your computer, so say "Check the Maya plan and continue."
 
 ![Claude making a bouncing cube animation in Maya](docs/demo.gif)
 
@@ -25,7 +25,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## Features
 
-- **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
+- **Control Maya from Claude or ChatGPT:** read the scene, find nodes, run Python and set keyframes
 - **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Claude menu > Review animation > Fix all)
 - **Senior animator guidance:** built-in notes on animation principles, rigs, mocap and Maya workflow, and short suggestions after each piece of work
 - **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
@@ -100,6 +100,13 @@ in a file on your computer, so work can continue in a later chat.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
 
+## Changes
+
+- **1.1.6:** one-click setup for Windows and Mac that finds Maya, Claude and ChatGPT, fetches Node.js only if needed, and lists what is still to do; separate Windows and Mac downloads.
+- **1.1.5:** Undo works even after harmless selection steps (a screenshot or check) came after the change; the fix message says how many joint channels the safety lock skipped.
+- **1.1.4:** the ChatGPT desktop app can use the tool.
+- **1.1.3 and earlier:** Fix all, versioned backups cleaned up when work is finished, undo fixes.
+
 ## Ownership and license
 
 © 2026 Ajoy Pal (Wrapline). All rights reserved. The Wrapline™ name and this logo are trademarks of
@@ -111,14 +118,42 @@ The user interface design is protected by copyright. You may not copy it or make
 ## Setup
 
 Works with the Claude desktop app and the ChatGPT desktop app. Other apps, including Claude Code in a terminal, are refused.
+You need Autodesk Maya 2022 or newer, and the Claude and/or ChatGPT desktop app installed and opened once.
+You do not need to install Node.js: the setup fetches a small private copy (checked against its published checksum) only if it is needed.
 
-1. Download `Wrapline_MCP_for_Maya.zip` from the latest release and unzip it.
-2. Windows: double-click `1_START_HERE_Windows.bat`. Mac: double-click `1_START_HERE_Mac.command`.
-   The setup finds Maya, Claude and ChatGPT, adds the tool to each, fetches a small private Node.js if needed (nothing to install by hand), and lists anything still to do (for example "install the Claude desktop app, then run this again").
-3. Quit Claude / ChatGPT completely and reopen them. Restart Maya.
-4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
+1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
+   - **Windows:** `Wrapline_MCP_for_Maya_Windows.zip`
+   - **Mac (beta):** `Wrapline_MCP_for_Maya_Mac.zip`
+2. Run the setup:
+   - **Windows:** double-click `1_START_HERE_Windows.bat`
+   - **Mac:** double-click `1_START_HERE_Mac.command` (if the Mac refuses: right-click it, Open, Open)
+3. The setup finds Maya, Claude and ChatGPT, adds the tool to each, and ends with a "STILL TO DO" list for anything missing,
+   for example "install the Claude desktop app, then run this setup again".
+4. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
+5. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
 
-A `.mcpb` file cannot be installed by double-clicking. If the setup did not add it to Claude, install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick `app/maya-bridge.mcpb`.
+**Install in Claude by hand.** A `.mcpb` file cannot be installed by double-clicking it. If the setup did not add the tool to Claude:
+Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick `app/maya-bridge.mcpb`.
+Do this only if the setup did not already add it, so the tools do not show twice.
+
+**Maya shows no Claude menu?** Drag `app/install_in_maya.py` into the Maya window.
+
+### Where things go
+
+| What | Windows | Mac |
+| --- | --- | --- |
+| The tool and its private Node.js | `%LOCALAPPDATA%\Wrapline\MayaMCP` | `~/Library/Application Support/Wrapline/MayaMCP` |
+| Maya plug-in (every Maya 2022+ found) | `Documents\maya\<version>\plug-ins` | `~/Library/Preferences/Autodesk/maya/<version>/plug-ins` |
+| Claude | `claude_desktop_config.json`, entry `wrapline_maya` | same, in `~/Library/Application Support/Claude` |
+| ChatGPT | `~/.codex/config.toml`, section `mcp_servers.wrapline_maya` | same |
+| Scene backups | `claude_backups` folder beside your scene | same |
+
+The setup keeps a `.wrapline-backup` copy of Claude's settings file before changing it, and never edits a file it cannot read.
+
+### Update and remove
+
+- **Update:** download the new zip and run the setup again. It replaces the old files.
+- **Remove:** double-click `Remove_Windows.bat` (Mac: `Remove_Mac.command`). It removes the tool from Maya, Claude and ChatGPT. Your scenes and backups stay.
 
 ## Links
 
@@ -141,4 +176,5 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 
 - Maya: Claude menu, then Stop bridge.
 - To remove from Maya: **Claude menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
-- To remove from Claude: uninstall the extension or plugin in the Claude desktop app.
+- To remove everything at once: run `Remove_Windows.bat` or `Remove_Mac.command` from the download.
+- If you added it to Claude by hand: uninstall the extension in Claude > Settings > Extensions.
