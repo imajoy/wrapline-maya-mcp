@@ -79,11 +79,19 @@ def _watch_rig():
 
 def _rig_controls(contains="", limit=150):
     """Animation controls: anything shaped as a curve or surface that can be keyed."""
-    shapes = cmds.ls(type=["nurbsCurve", "nurbsSurface", "locator"], noIntermediate=True, long=True) or []
-    parents = cmds.listRelatives(shapes, parent=True, fullPath=True) if shapes else []
-    found = [n.split("|")[-1] for n in sorted(set(parents or []))
-             if contains.lower() in n.split("|")[-1].lower()
-             and cmds.listAttr(n, keyable=True, unlocked=True)]
+    def keyable_parents(kinds):
+        shapes = cmds.ls(type=kinds, noIntermediate=True, long=True) or []
+        parents = cmds.listRelatives(shapes, parent=True, fullPath=True) if shapes else []
+        names = []
+        for n in sorted(set(parents or [])):
+            short = n.split("|")[-1]
+            if (contains.lower() in short.lower() and short not in names
+                    and cmds.listAttr(n, keyable=True, unlocked=True)):
+                names.append(short)
+        return names
+
+    # curve and surface shapes are what riggers use for controls; locators only when there are none
+    found = keyable_parents(["nurbsCurve", "nurbsSurface"]) or keyable_parents(["locator"])
     if not found:  # no curve or locator controls: fall back to anything already animated
         animated = {n for curve in (cmds.ls(type="animCurve") or [])
                     for n in (cmds.listConnections(curve + ".output", destination=True, plugs=False) or [])
