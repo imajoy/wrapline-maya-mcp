@@ -6,7 +6,7 @@ It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya
 If one app reaches its usage limit, carry on in the other (use one at a time).
 
 WHAT YOU NEED
-  - Autodesk Maya 2022 or newer (Mac, beta)
+  - Autodesk Maya 2022 or newer (Mac)
   - The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
     Claude:   https://claude.ai/download
     ChatGPT:  https://openai.com/chatgpt/download

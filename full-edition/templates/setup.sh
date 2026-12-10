@@ -1,5 +1,5 @@
 #!/bin/bash
-# Wrapline MCP for Maya - one-click setup (macOS, beta)
+# Wrapline MCP for Maya - one-click setup (macOS)
 HERE="$(cd "$(dirname "$0")" && pwd)"
 INSTALL="${WRAPLINE_INSTALL_DIR:-$HOME/Library/Application Support/Wrapline/MayaMCP}"
 MAYA_PREFS="${WRAPLINE_MAYA_PREFS:-$HOME/Library/Preferences/Autodesk/maya}"

@@ -114,7 +114,7 @@ The user interface design is protected by copyright. You may not copy it or make
 **Easiest way: the one-click setup.** It works in the Claude desktop app and the ChatGPT desktop app, and needs no Node.js install.
 
 1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
-   `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip` (Mac is beta).
+   `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`.
 2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
 3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
@@ -137,6 +137,7 @@ These two files are built from this repo's own code (`python3 build_claude_only.
 
 ## Changes
 
+- **1.3.1:** The Mac download is no longer labelled beta.
 - **1.3.0:** Setup finds the folder the Claude app really uses (by looking for Claude's own profile files), installs there, saves the path it found and tells you which folder it used. Remove cleans every old location.
 - **1.2.9:** Setup looks in every place Claude can keep its data (classic install, Store build, `Local\Claude-Data`), follows ChatGPT's `CODEX_HOME` setting, and checks each install afterwards.
 - **1.2.8:** Setup also finds Claude's data folder in newer Store builds.
