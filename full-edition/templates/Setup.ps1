@@ -1,0 +1,214 @@
+# Wrapline MCP for Maya - one-click setup (Windows)
+param([switch]$Remove, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
+      [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = (Join-Path $env:USERPROFILE '.codex'))
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+$NodeVersion = 'v22.24.0'
+$here = Split-Path -Parent $MyInvocation.MyCommand.Path
+$notes = New-Object System.Collections.ArrayList
+$todo = New-Object System.Collections.ArrayList
+function Say([string]$t, [string]$c = 'White') { Write-Host $t -ForegroundColor $c }
+function Write-Utf8([string]$path, [string]$text) { [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false))) }
+$MarkA = '# >>> Wrapline MCP for Maya (do not edit) >>>'
+$MarkB = '# <<< Wrapline MCP for Maya <<<'
+
+function Maya-Folders {
+    $root = Join-Path $DocsDir 'maya'
+    if (-not (Test-Path $root)) { return @() }
+    @(Get-ChildItem $root -Directory | Where-Object { $_.Name -match '^\d{4}$' -and [int]$_.Name -ge 2022 })
+}
+function Claude-ConfigDirs {
+    $dirs = @()
+    $a = Join-Path $env:APPDATA 'Claude'
+    if (Test-Path $a) { $dirs += $a }
+    $pk = Join-Path $env:LOCALAPPDATA 'Packages'
+    if (Test-Path $pk) {
+        foreach ($p in (Get-ChildItem $pk -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue)) {
+            $r = Join-Path $p.FullName 'LocalCache\Roaming\Claude'
+            if (Test-Path $r) { $dirs += $r }
+        }
+    }
+    $dirs
+}
+function Claude-Installed {
+    if (Claude-ConfigDirs) { return $true }
+    foreach ($p in @((Join-Path $env:LOCALAPPDATA 'AnthropicClaude'), (Join-Path $env:LOCALAPPDATA 'Programs\Claude'), (Join-Path $env:LOCALAPPDATA 'Claude'))) { if (Test-Path $p) { return $true } }
+    return $false
+}
+function ChatGPT-Installed {
+    foreach ($p in @((Join-Path $env:LOCALAPPDATA 'Programs\ChatGPT'), (Join-Path $env:LOCALAPPDATA 'ChatGPT'), (Join-Path $env:LOCALAPPDATA 'OpenAI'), (Join-Path $env:LOCALAPPDATA 'Programs\OpenAI'))) { if (Test-Path $p) { return $true } }
+    try { if (Get-AppxPackage -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'ChatGPT|OpenAI\.Codex|OpenAI\.ChatGPT' }) { return $true } } catch {}
+    return $false
+}
+function Set-ClaudeConfig([string]$dir, [string]$node, [string]$server, [bool]$add) {
+    $file = Join-Path $dir 'claude_desktop_config.json'
+    $obj = $null
+    if (Test-Path $file) {
+        $raw = [System.IO.File]::ReadAllText($file)
+        if ($raw.Trim()) {
+            try { $obj = $raw | ConvertFrom-Json } catch { throw "Claude's settings file could not be read, so it was left alone: $file" }
+            Copy-Item $file ($file + '.wrapline-backup') -Force
+        }
+    }
+    if (-not $obj) { $obj = [pscustomobject]@{} }
+    if (-not $obj.PSObject.Properties['mcpServers']) { $obj | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) }
+    if ($obj.mcpServers.PSObject.Properties['wrapline_maya']) { $obj.mcpServers.PSObject.Properties.Remove('wrapline_maya') }
+    if ($add) {
+        $entry = [pscustomobject]@{ command = $node; args = @($server); env = [pscustomobject]@{ WRAPLINE_CLIENT = 'claude' } }
+        $obj.mcpServers | Add-Member -NotePropertyName wrapline_maya -NotePropertyValue $entry
+    }
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    Write-Utf8 $file (($obj | ConvertTo-Json -Depth 20) + "`r`n")
+}
+function Set-CodexConfig([string]$node, [string]$server, [bool]$add) {
+    $cfg = Join-Path $CodexDir 'config.toml'
+    $text = ''
+    if (Test-Path $cfg) { $text = [System.IO.File]::ReadAllText($cfg) }
+    $text = [regex]::Replace($text, '(?ms)^\[mcp_servers\.wrapline_maya\].*?(?=^\[|\z)', '')
+    if ($add) {
+        $block = "[mcp_servers.wrapline_maya]`r`ncommand = '$node'`r`nargs = ['$server']`r`nenv = { WRAPLINE_CLIENT = `"chatgpt`" }`r`ntool_timeout_sec = 120`r`n"
+        $text = $text.Trim() + "`r`n`r`n" + $block
+    }
+    New-Item -ItemType Directory -Force -Path $CodexDir | Out-Null
+    Write-Utf8 $cfg ($text.Trim() + "`r`n")
+}
+function Set-MayaAutoload([System.IO.DirectoryInfo]$ver, [bool]$add) {
+    $scripts = Join-Path $ver.FullName 'scripts'
+    $file = Join-Path $scripts 'userSetup.py'
+    $text = ''
+    if (Test-Path $file) { $text = [System.IO.File]::ReadAllText($file) }
+    $text = [regex]::Replace($text, '(?s)' + [regex]::Escape($MarkA) + '.*?' + [regex]::Escape($MarkB) + '\r?\n?', '')
+    if ($add) {
+        $snippet = $MarkA + "`r`nimport maya.cmds as _c, maya.utils as _u`r`n_u.executeDeferred(lambda: _c.loadPlugin('claude_bridge.py', quiet=True))`r`n" + $MarkB + "`r`n"
+        $text = $text.TrimEnd() + "`r`n" + $snippet
+    }
+    New-Item -ItemType Directory -Force -Path $scripts | Out-Null
+    Write-Utf8 $file $text
+}
+
+try {
+    Say ''
+    Say '  Wrapline MCP for Maya - setup' 'Cyan'
+    Say '  Unofficial. Not made or endorsed by Autodesk, Anthropic or OpenAI. Nothing is sent to Wrapline.'
+    Say ''
+    $server = Join-Path $InstallDir 'server\index.js'
+    $node = Join-Path $InstallDir 'node\node.exe'
+
+    if ($Remove) {
+        foreach ($d in (Claude-ConfigDirs)) { try { Set-ClaudeConfig $d $node $server $false } catch {} }
+        try { Set-CodexConfig $node $server $false } catch {}
+        foreach ($v in (Maya-Folders)) {
+            try { Set-MayaAutoload $v $false } catch {}
+            $pl = Join-Path $v.FullName 'plug-ins\claude_bridge.py'
+            if (Test-Path $pl) { Remove-Item $pl -Force }
+        }
+        if (Test-Path $InstallDir) { Remove-Item $InstallDir -Recurse -Force }
+        Say 'Removed from Maya, Claude and ChatGPT. Restart those apps. Your scenes and backups were not touched.' 'Green'
+        return
+    }
+
+    if (-not (Test-Path (Join-Path $here 'server\index.js'))) { throw 'The "app" folder is incomplete. Unzip the whole download first, then run this again.' }
+
+    # Step 1 - the tool's own folder
+    Say '[1/5] Putting the tool in its own folder...'
+    New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server'), (Join-Path $InstallDir 'maya') | Out-Null
+    Copy-Item (Join-Path $here 'server\index.js') $server -Force
+    Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $InstallDir 'maya\claude_bridge.py') -Force
+    Say "      $InstallDir" 'DarkGray'
+
+    # Step 2 - Maya
+    Say '[2/5] Adding the tool to Maya...'
+    $mayas = Maya-Folders
+    if ($mayas.Count -eq 0) {
+        [void]$todo.Add('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)')
+        Say '      Maya (2022 or newer) was not found on this computer.' 'Yellow'
+    } else {
+        foreach ($v in $mayas) {
+            $pdir = Join-Path $v.FullName 'plug-ins'
+            New-Item -ItemType Directory -Force -Path $pdir | Out-Null
+            Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $pdir 'claude_bridge.py') -Force
+            Set-MayaAutoload $v $true
+            Say "      Maya $($v.Name): ready" 'Green'
+        }
+        [void]$notes.Add('Restart Maya if it is open. A "Claude" menu appears. Click  Claude > Start bridge  each time you open Maya.')
+    }
+
+    # Step 3 - private Node.js (only needed for the settings-file route)
+    Say '[3/5] Getting the small helper program the tool runs on...'
+    if (-not (Test-Path $node)) {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+            $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
+            $name = "node-$NodeVersion-win-$arch"
+            $base = "https://nodejs.org/dist/$NodeVersion"
+            Say '      Downloading about 30 MB (one time)...' 'DarkGray'
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('wrapline_' + [guid]::NewGuid().ToString('N'))
+            New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+            $zip = Join-Path $tmp "$name.zip"
+            Invoke-WebRequest -UseBasicParsing -Uri "$base/$name.zip" -OutFile $zip
+            $sums = (Invoke-WebRequest -UseBasicParsing -Uri "$base/SHASUMS256.txt").Content
+            $line = ($sums -split "`n" | Where-Object { $_ -match [regex]::Escape("$name.zip") } | Select-Object -First 1)
+            if (-not $line) { throw 'Could not read the checksum list.' }
+            if ((($line.Trim() -split '\s+')[0].ToLower()) -ne (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()) { throw 'The download did not match its checksum, so it was not used.' }
+            Expand-Archive -Path $zip -DestinationPath $tmp -Force
+            New-Item -ItemType Directory -Force -Path (Split-Path $node) | Out-Null
+            Copy-Item (Join-Path $tmp "$name\node.exe") $node -Force
+            Remove-Item $tmp -Recurse -Force
+        } catch {
+            $found = Get-Command node -ErrorAction SilentlyContinue
+            if ($found) { $node = $found.Source; Say '      Download failed; using Node.js already on this computer.' 'Yellow' }
+            else { throw "Could not download the helper program: $($_.Exception.Message) Check your internet connection and run this again." }
+        }
+    }
+    Say "      Ready ($(& $node --version))" 'Green'
+
+    # Step 4 - Claude desktop app
+    Say '[4/5] Connecting the Claude desktop app...'
+    $extFound = $false
+    foreach ($d in (Claude-ConfigDirs)) {
+        $ext = Join-Path $d 'Claude Extensions'
+        if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' })) { $extFound = $true }
+    }
+    if ($extFound) {
+        Say '      You already added Wrapline as a Claude extension. Left as it is.' 'Green'
+        [void]$notes.Add('Claude: to update the extension, open Claude > Settings > Extensions > Advanced settings > Install Extension..., then pick  app\maya-bridge.mcpb  from this folder.')
+    } elseif (Claude-ConfigDirs) {
+        foreach ($d in (Claude-ConfigDirs)) { Set-ClaudeConfig $d $node $server $true }
+        Say '      Added to Claude.' 'Green'
+        [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
+    } elseif (Claude-Installed) {
+        Say '      Claude is installed but has never been opened.' 'Yellow'
+        [void]$todo.Add('Open the Claude desktop app once, sign in, close it, then run this setup again.')
+    } else {
+        Say '      The Claude desktop app was not found.' 'Yellow'
+        [void]$todo.Add('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.')
+    }
+
+    # Step 5 - ChatGPT desktop app
+    Say '[5/5] Connecting the ChatGPT desktop app...'
+    if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
+        Set-CodexConfig $node $server $true
+        Say '      Added to ChatGPT.' 'Green'
+        [void]$notes.Add('ChatGPT: quit it completely and open it again.')
+    } else {
+        Say '      The ChatGPT desktop app was not found.' 'Yellow'
+        [void]$todo.Add('To use ChatGPT too (handy when one app hits its limit): install the ChatGPT desktop app from https://openai.com/chatgpt/download, open it once and sign in, then run this setup again.')
+    }
+
+    Say ''
+    Say '  Setup finished.' 'Green'
+    if ($todo.Count) {
+        Say ''; Say '  STILL TO DO:' 'Yellow'
+        $i = 1; foreach ($t in $todo) { Say "   $i. $t" 'Yellow'; $i++ }
+    }
+    Say ''; Say '  NEXT:' 'Cyan'
+    $i = 1; foreach ($t in $notes) { Say "   $i. $t"; $i++ }
+    Say "   $i. In your chat, say:  check Maya"
+    Say ''
+    Say '  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb' 'DarkGray'
+} catch {
+    Say ''
+    Say "Something went wrong: $($_.Exception.Message)" 'Red'
+    Say 'Write to support@wrapline.in with this message and we will help.' 'Red'
+    exit 1
+}

@@ -1,0 +1,112 @@
+{
+  "manifest_version": "0.3",
+  "name": "maya-bridge",
+  "display_name": "Wrapline MCP for Maya",
+  "version": "1.1.6",
+  "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
+  "author": {
+    "name": "Wrapline",
+    "email": "support@wrapline.in",
+    "url": "https://wrapline.in"
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/index.js"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "maya_rig_controls",
+      "description": "List animation controls."
+    },
+    {
+      "name": "maya_check_animation",
+      "description": "Find likely pops and flips."
+    },
+    {
+      "name": "maya_guide",
+      "description": "Senior animator and Maya TD notes by topic."
+    },
+    {
+      "name": "maya_suggest",
+      "description": "Review animation and suggest improvements."
+    },
+    {
+      "name": "maya_fix_animation",
+      "description": "Fix flips, pops, half-frame keys, linear tangents and static channels in one undo step."
+    },
+    {
+      "name": "maya_plan",
+      "description": "Split long work into small steps and resume it later."
+    },
+    {
+      "name": "maya_status",
+      "description": "Whether Maya is still running a command, and the last result."
+    },
+    {
+      "name": "maya_scene_info",
+      "description": "Scene path, unsaved state, frame range, top nodes and selection in Maya."
+    },
+    {
+      "name": "maya_check_scene",
+      "description": "Report units, frame rate, missing references and textures, and unknown nodes."
+    },
+    {
+      "name": "maya_find_nodes",
+      "description": "Find nodes by name pattern (wildcards allowed) and/or node type."
+    },
+    {
+      "name": "maya_get_attributes",
+      "description": "Read attribute values of nodes. Without attribute names, returns the keyable ones."
+    },
+    {
+      "name": "maya_get_animation",
+      "description": "Keyframes (frame, value) on the keyable attributes of nodes."
+    },
+    {
+      "name": "maya_set_keyframes",
+      "description": "Set many keyframes at once as one undo step. Sets nothing if any attribute is missing or locked."
+    },
+    {
+      "name": "maya_screenshot",
+      "description": "Viewport image at the current frame, only when needed."
+    },
+    {
+      "name": "maya_preview_frames",
+      "description": "Small viewport images of up to 4 frames, only when motion must be seen."
+    },
+    {
+      "name": "maya_execute_python",
+      "description": "Run Python inside Maya (maya.cmds is available as cmds). Set a variable named result to return data. Scene edits in one call are one undo step; file operations cannot be undone."
+    },
+    {
+      "name": "maya_backup_scene",
+      "description": "Copy the last saved scene file into a claude_backups folder beside it."
+    },
+    {
+      "name": "maya_undo",
+      "description": "Undo recent changes made through this bridge. Stops at the person's own actions unless include_user_actions is true; set that only if they ask."
+    },
+    {
+      "name": "maya_save_scene",
+      "description": "Save the current Maya scene to its existing file."
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "win32",
+      "darwin"
+    ],
+    "runtimes": {
+      "node": ">=18.0.0"
+    }
+  },
+  "icon": "icon.png",
+  "long_description": "Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.\n\n## Maya versions\n\nSupports Windows and macOS, with Maya 2022 or newer (Python 3).\n\n## Not an Autodesk product\n\nThis is an independent tool by Wrapline. It is not an official Autodesk product and is not made,\nendorsed or supported by Autodesk. Autodesk and Maya are trademarks of Autodesk, Inc.\n\n## Privacy Policy\n\nWrapline does not collect, store, sell or share any information or data. There is no tracking,\nno account and no Wrapline server. The bridge listens only on your own computer\n(127.0.0.1, port 7007) and uses a secret token kept in your user folder.\nWhen you ask Claude to work in Maya, the scene details, script output and screenshots it asks for\ngo to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay\non your computer, in a claude_backups folder beside your scene.\nContact: support@wrapline.in\n\n## What it can do\n\n- Read scene info, run a scene health check, find nodes, read attributes and animation keys\n- Set many keyframes in one step, and undo its own changes\n- Take screenshots, including several frames to check motion\n- Run any Python inside Maya, and save or back up the scene\n- Back up your last saved scene file automatically before its first change in a Maya session\n\nClaude can run **any** Python in Maya, including code that changes or deletes files. Save your work first.\nThe backup is a copy of the last saved file, so it does not include unsaved changes.\n\n## Report a problem\n\n- In Maya: Claude menu, then Report a problem\n- Contact page: https://wrapline.in/contact\n- GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues\n\nSay what you did, what happened, and your Maya version. Leave out private project files and names.\nWe receive only what you choose to send, and use it to answer you and fix the problem.\n\n## When Maya is busy\n\nIf Maya does not respond within 10 seconds, nothing is run. If a command takes over a minute,\nClaude is told it is still working and stops to tell you. The bridge does nothing while you are not using it.\n\n## Running light\n\nA small green dot blinks beside the **Claude** menu while the bridge is on, and a steady red dot\nshows when it is off. The green dot stops blinking while Maya is busy. It runs inside Maya and uses no Claude usage.\n\n## Long work\n\nClaude splits long jobs into small steps, checks each one, and saves the progress for each scene\nin a file on your computer, so work can continue in a later chat.\n\n## Rig safety and checks\n\n- **Safety lock** (on by default): blocks Claude from changing joints and skin weights. Switch it in\n  the Claude menu. It covers normal Maya commands; keep your backups.\n- Finds the rig's animation controls.\n- Flags likely pops, sudden jumps and rotation flips.\n\n## Ownership and license\n\n\u00a9 2026 Ajoy Pal (Wrapline). All rights reserved. The Wrapline\u2122 name and this logo are trademarks of\nWrapline. The tool is free to use, but you may not modify, resell or redistribute the tool or the logo\nwithout written permission. See the LICENSE file. Permission: support@wrapline.in\n",
+  "license": "SEE LICENSE IN LICENSE"
+}
