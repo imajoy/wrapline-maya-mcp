@@ -130,7 +130,7 @@ A `.mcpb` file cannot be installed by double-clicking. Install it by hand: Claud
 
 ## Changes
 
-- **1.1.6:** the repo now holds the Claude-only plugin (this folder) and, in `full-edition/`, the build for the one-click setup with Windows and Mac downloads.
+- **1.1.7:** the repo now holds the Claude-only plugin (this folder) and, in `full-edition/`, the build for the one-click setup with Windows and Mac downloads.
 - **1.1.5:** Undo works even after harmless selection steps (a screenshot or check) came after the change; the fix message says how many joint channels the safety lock skipped.
 - **1.1.3 and earlier:** Fix all, versioned backups cleaned up when work is finished, undo fixes.
 

@@ -193,7 +193,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
     client = params.clientInfo || {};
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.6" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.1.7" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
