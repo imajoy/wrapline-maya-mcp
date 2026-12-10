@@ -279,7 +279,7 @@ def _fix_animation(nodes=None):
     else:
         curves = sorted(cmds.ls(type=list(TANGENT_NAMES)) or [])
     done = {"static": [], "pop": [], "subframe": [], "linear": [], "flip": [], "range": []}
-    skipped, rotates = 0, {}
+    skipped, skipped_keys, rotates = 0, 0, {}
     start = cmds.playbackOptions(query=True, minTime=True)
     end = cmds.playbackOptions(query=True, maxTime=True)
     lo, hi = start, end
@@ -301,8 +301,11 @@ def _fix_animation(nodes=None):
             if len(times) < 2:
                 continue
             if max(values) - min(values) < 1e-4:
-                cmds.cutKey(curve, clear=True)
-                done["static"].append(plug)
+                try:
+                    cmds.cutKey(curve, clear=True)
+                    done["static"].append(plug)
+                except Exception:
+                    skipped_keys += 1
                 continue
             lo, hi = min(lo, times[0]), max(hi, times[-1])
             base = attribute.rstrip("XYZ")
@@ -315,22 +318,38 @@ def _fix_animation(nodes=None):
                         t0, t1, t2 = times[index - 1], times[index], times[index + 1]
                         v0, v2 = values[index - 1], values[index + 1]
                         fixed = v0 + (v2 - v0) * (t1 - t0) / (t2 - t0)
-                        cmds.keyframe(curve, edit=True, time=(t1, t1), absolute=True, valueChange=fixed)
-                        done["pop"].append("%s frame %g" % (plug, t1))
+                        try:
+                            cmds.keyframe(curve, edit=True, time=(t1, t1), absolute=True, valueChange=fixed)
+                            done["pop"].append("%s frame %g" % (plug, t1))
+                        except Exception:
+                            skipped_keys += 1
             current = cmds.keyframe(curve, query=True, timeChange=True) or []
-            for t in [t for t in current if abs(t - round(t)) > 1e-3]:
+            for t in sorted((t for t in current if abs(t - round(t)) > 1e-3), key=lambda t: abs(t - round(t))):
                 target = round(t)
                 now = cmds.keyframe(curve, query=True, timeChange=True) or []
+                if not any(abs(x - t) < 1e-3 for x in now):
+                    continue
                 if any(abs(x - target) < 1e-3 for x in now):
                     cmds.cutKey(curve, time=(t, t), clear=True)
-                else:
+                    done["subframe"].append(plug)
+                    continue
+                low, high = min(t, target), max(t, target)
+                if any(low + 1e-3 < x < high - 1e-3 for x in now):
+                    skipped_keys += 1  # another key lies in between: Maya cannot slide a key past a neighbour
+                    continue
+                try:
                     cmds.keyframe(curve, edit=True, time=(t, t), timeChange=target)
-                done["subframe"].append(plug)
+                    done["subframe"].append(plug)
+                except Exception:
+                    skipped_keys += 1
             times = cmds.keyframe(curve, query=True, timeChange=True) or []
             dense = len(times) > 12 and (times[-1] - times[0]) and len(times) >= 0.8 * (times[-1] - times[0] + 1)
             if len(times) >= 3 and not dense and set(cmds.keyTangent(curve, query=True, outTangentType=True) or []) == {"linear"}:
-                cmds.keyTangent(curve, edit=True, inTangentType="auto", outTangentType="auto")
-                done["linear"].append(plug)
+                try:
+                    cmds.keyTangent(curve, edit=True, inTangentType="auto", outTangentType="auto")
+                    done["linear"].append(plug)
+                except Exception:
+                    skipped_keys += 1
             if cmds.nodeType(curve) == "animCurveTA":
                 after = cmds.keyframe(curve, query=True, valueChange=True) or []
                 if any(abs(b - a) > 180 for a, b in zip(after, after[1:])):
@@ -350,8 +369,9 @@ def _fix_animation(nodes=None):
         cmds.undoInfo(closeChunk=True)
     fixed = {k: len(v) for k, v in done.items() if v}
     return {"fixed": fixed, "details": {k: v[:6] for k, v in done.items() if v},
-            "left_alone_joints_or_locked": skipped,
+            "left_alone_joints_or_locked": skipped, "keys_left_alone": skipped_keys,
             "message": (("Fixed: " + ", ".join("%s %d" % (k, n) for k, n in fixed.items())) if fixed else "Nothing needed fixing on the animation controls.")
+                       + ("" if not skipped_keys else " %d key(s) could not be moved by Maya (a neighbouring key was in the way, or the curve is locked or referenced) and were left as they are." % skipped_keys)
                        + ("" if not skipped else " %d channel(s) on joints or locked attributes were skipped by the safety lock; turn the lock off in the Claude menu only if you want those cleaned." % skipped),
             "undo": "One maya_undo undoes all of it (step name: Claude fix animation)."}
 
@@ -379,7 +399,7 @@ def _fix_from_menu():
             _schedule_save()
         message = result["message"] + "\n\nJoints and skin were not touched. Holds and overlap are left to you."
     except Exception as exc:
-        message = "Fix failed, nothing was changed: %s" % exc
+        message = "Fix stopped: %s\n\nAnything already fixed before this can be undone with Claude > Undo." % exc
         _dialog("Animation review", message, [("Close", True, None)])
         return
     _dialog("Animation review", message, [("Undo", False, lambda: _undo(1)), ("Close", True, None)])
@@ -1495,7 +1515,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.11"
+VERSION = "1.1.13"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
