@@ -787,11 +787,11 @@ def _tell_about_crash():
             "Continue opens it and saves it as the next version beside your main file."
             % os.path.basename(path),
             [("Open folder", False, lambda: _open_folder(os.path.dirname(path))),
-             ("Continue", True, lambda: maya.utils.executeDeferred(continue_work))])
+             ("Continue", True, lambda: _later(continue_work))])
 
 
 AUTOSAVE_VAR = "claudeAutoSave"
-AUTOSAVE_EVERY = 120  # seconds between automatic saves of Claude's work
+AUTOSAVE_EVERY = 120.0  # seconds between automatic saves of Claude's work
 
 
 def _autosave_on():
@@ -801,7 +801,7 @@ def _autosave_on():
 def _deferred_save():
     """Runs when Maya is idle, after Claude's step has fully finished: never during work."""
     if _state["running"]:
-        maya.utils.executeDeferred(_deferred_save)
+        _later(_deferred_save, 2)
         return
     try:
         if cmds.file(query=True, modified=True) and cmds.file(query=True, sceneName=True):
@@ -823,11 +823,33 @@ def _handle(request):
     if promoted and isinstance(reply, dict):
         reply["now_working_in"] = promoted
         reply["note"] = "The open file was a backup copy, so it was saved as a new version first."
-    if (action in CHANGING and action != "undo" and _autosave_on() and cmds.file(query=True, sceneName=True)
-            and time.time() - _last_save[0] >= AUTOSAVE_EVERY):
-        _last_save[0] = time.time()
-        maya.utils.executeDeferred(_deferred_save)
+    if action in CHANGING and action != "undo" and _autosave_on() and cmds.file(query=True, sceneName=True):
+        _schedule_save()
     return reply
+
+
+_save_pending = [False]
+
+
+def _later(job, delay=0.5):
+    """Run job on Maya's main thread after a delay. executeDeferred can stay queued, this does not."""
+    timer = threading.Timer(delay, lambda: maya.utils.executeInMainThreadWithResult(job))
+    timer.daemon = True
+    timer.start()
+
+
+def _schedule_save():
+    """Save soon after the work stops: at once if the last save is old, otherwise when the wait is over."""
+    if _save_pending[0]:
+        return
+    _save_pending[0] = True
+    wait = max(0.0, AUTOSAVE_EVERY - (time.time() - _last_save[0]))
+
+    def fire():
+        _save_pending[0] = False
+        _deferred_save()
+
+    _later(fire, max(wait, 0.5))
 
 
 def _perform(request):
