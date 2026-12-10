@@ -284,6 +284,7 @@ def _fix_animation(nodes=None):
     end = cmds.playbackOptions(query=True, maxTime=True)
     lo, hi = start, end
     cmds.undoInfo(openChunk=True, chunkName="Claude fix animation")
+    _stamp_bump()
     try:
         for curve in curves[:1500]:
             out = cmds.listConnections(curve + ".output", plugs=True, destination=True, source=False) or []
@@ -350,7 +351,8 @@ def _fix_animation(nodes=None):
     fixed = {k: len(v) for k, v in done.items() if v}
     return {"fixed": fixed, "details": {k: v[:6] for k, v in done.items() if v},
             "left_alone_joints_or_locked": skipped,
-            "message": ("Fixed: " + ", ".join("%s %d" % (k, n) for k, n in fixed.items())) if fixed else "Nothing needed fixing.",
+            "message": (("Fixed: " + ", ".join("%s %d" % (k, n) for k, n in fixed.items())) if fixed else "Nothing needed fixing on the animation controls.")
+                       + ("" if not skipped else " %d channel(s) on joints or locked attributes were skipped by the safety lock; turn the lock off in the Claude menu only if you want those cleaned." % skipped),
             "undo": "One maya_undo undoes all of it (step name: Claude fix animation)."}
 
 
@@ -698,6 +700,7 @@ def _set_keyframes(keys):
     done = 0
     cmds.undoInfo(openChunk=True, chunkName="Claude")
     try:
+        _stamp_bump()
         for key in keys:
             done += cmds.setKeyframe(key["node"], attribute=key["attribute"],
                                      time=key["frame"], value=key["value"]) or 0
@@ -744,19 +747,66 @@ def _check_scene():
     }
 
 
-_done = {"count": 0, "name": None}   # Claude's finished changes, for when Maya reports a stale undo name
+_done = {"count": 0, "name": None, "stamp": None}   # Claude's finished changes
+STAMP = "wraplineStamp"
 
 
-def _mark_done():
-    """Remember what Maya calls the undo step right after Claude's change, so undo can tell it from a user action."""
+def _stamp_value():
+    """The marker written inside Claude's last change. It disappears when that change is undone."""
+    try:
+        return cmds.getAttr("time1." + STAMP) if cmds.attributeQuery(STAMP, node="time1", exists=True) else None
+    except Exception:
+        return None
+
+
+def _stamp_bump():
+    """Call inside Claude's undo chunk: leaves a marker that proves the change is still there."""
+    if not cmds.attributeQuery(STAMP, node="time1", exists=True):
+        cmds.addAttr("time1", longName=STAMP, attributeType="double", hidden=True)
+    value = float(time.time_ns() // 1000000)
+    cmds.setAttr("time1." + STAMP, value)
+    return value
+
+
+def _mark_done(stamp=None):
+    """Remember what Claude's change looked like, so undo can tell it from a user action."""
     _done["count"] += 1
+    _done["stamp"] = _stamp_value()
     _done["name"] = cmds.undoInfo(query=True, undoName=True) or ""
+
+
+def _selection_step(name):
+    """Selecting or clearing the selection only changes what is selected, never the scene."""
+    return name.startswith("select") or name.startswith("Select") or name == "selectionMaskResetAll"
+
+
+def _undo_through_selections():
+    """Claude's change is still in the scene but newer steps (selections) sit on top: step over them."""
+    taken = 0
+    while taken < 8 and _stamp_value() == _done["stamp"]:
+        name = cmds.undoInfo(query=True, undoName=True) or ""
+        if name and not (name.startswith("Claude") or _selection_step(name) or name == _done["name"]):
+            break
+        cmds.undo()
+        taken += 1
+    if _stamp_value() != _done["stamp"]:
+        return taken
+    for _ in range(taken):  # not reachable safely: put everything back
+        cmds.redo()
+    return 0
 
 
 def _undo(steps=1, include_user_actions=False):
     undone = []
     for _ in range(max(1, min(int(steps), 20))):
         name = cmds.undoInfo(query=True, undoName=True) or ""
+        if (not include_user_actions and _done["count"] > 0 and _done["stamp"] is not None
+                and _stamp_value() == _done["stamp"] and not name.startswith("Claude")):
+            if _undo_through_selections():
+                _done["count"] = max(0, _done["count"] - 1)
+                _done["stamp"] = None
+                undone.append("Claude change")
+                continue
         ours = name.startswith("Claude") or (_done["count"] > 0 and name == _done["name"])
         if not name:
             return {"undone": undone, "stopped": "Maya has no named step to undo."}
@@ -764,6 +814,7 @@ def _undo(steps=1, include_user_actions=False):
             return {"undone": undone, "stopped": "The next undo is your own action: %s" % name}
         cmds.undo()
         _done["count"] = max(0, _done["count"] - 1)
+        _done["stamp"] = None
         undone.append(name if name.startswith("Claude") else "Claude change")
     return {"undone": undone}
 
@@ -1301,7 +1352,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.1.4"
+VERSION = "1.1.5"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
