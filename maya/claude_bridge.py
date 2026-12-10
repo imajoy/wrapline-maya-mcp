@@ -268,14 +268,118 @@ def _suggest(nodes=None, limit=12):
             "fps": cmds.currentUnit(query=True, time=True), "suggestions": tips[:limit]}
 
 
+def _fix_animation(nodes=None):
+    """Fix what can be fixed safely, as ONE undo step: flips, lone pops and spikes, half-frame keys,
+    linear tangents and static channels. Holds and overlap are creative choices, so they stay advice.
+    Joints and skin are never touched while the safety lock is on."""
+    nodes = nodes or cmds.ls(selection=True) or []
+    protected = set(cmds.ls(_protected(), long=True) or []) if _lock_on() else set()
+    if nodes:
+        curves = sorted({c for n in nodes for c in (cmds.keyframe(n, query=True, name=True) or [])})
+    else:
+        curves = sorted(cmds.ls(type=list(TANGENT_NAMES)) or [])
+    done = {"static": [], "pop": [], "subframe": [], "linear": [], "flip": [], "range": []}
+    skipped, rotates = 0, {}
+    start = cmds.playbackOptions(query=True, minTime=True)
+    end = cmds.playbackOptions(query=True, maxTime=True)
+    lo, hi = start, end
+    cmds.undoInfo(openChunk=True, chunkName="Claude fix animation")
+    try:
+        for curve in curves[:1500]:
+            out = cmds.listConnections(curve + ".output", plugs=True, destination=True, source=False) or []
+            if not out:
+                continue
+            plug = out[0]
+            node = (cmds.ls(plug.split(".")[0], long=True) or [plug.split(".")[0]])[0]
+            attribute = plug.split(".", 1)[1]
+            if node in protected or cmds.getAttr(plug, lock=True):
+                skipped += 1
+                continue
+            times = cmds.keyframe(curve, query=True, timeChange=True) or []
+            values = cmds.keyframe(curve, query=True, valueChange=True) or []
+            if len(times) < 2:
+                continue
+            if max(values) - min(values) < 1e-4:
+                cmds.cutKey(curve, clear=True)
+                done["static"].append(plug)
+                continue
+            lo, hi = min(lo, times[0]), max(hi, times[-1])
+            base = attribute.rstrip("XYZ")
+            if base in ("translate", "rotate", "scale"):
+                for frame, issue, _ in _curve_issues(attribute, times, values):
+                    if not (issue.startswith("pop") or issue.startswith("spike")):
+                        continue
+                    index = min(range(len(times)), key=lambda i: abs(times[i] - frame))
+                    if 0 < index < len(times) - 1:
+                        t0, t1, t2 = times[index - 1], times[index], times[index + 1]
+                        v0, v2 = values[index - 1], values[index + 1]
+                        fixed = v0 + (v2 - v0) * (t1 - t0) / (t2 - t0)
+                        cmds.keyframe(curve, edit=True, time=(t1, t1), absolute=True, valueChange=fixed)
+                        done["pop"].append("%s frame %g" % (plug, t1))
+            current = cmds.keyframe(curve, query=True, timeChange=True) or []
+            for t in [t for t in current if abs(t - round(t)) > 1e-3]:
+                target = round(t)
+                now = cmds.keyframe(curve, query=True, timeChange=True) or []
+                if any(abs(x - target) < 1e-3 for x in now):
+                    cmds.cutKey(curve, time=(t, t), clear=True)
+                else:
+                    cmds.keyframe(curve, edit=True, time=(t, t), timeChange=target)
+                done["subframe"].append(plug)
+            times = cmds.keyframe(curve, query=True, timeChange=True) or []
+            dense = len(times) > 12 and (times[-1] - times[0]) and len(times) >= 0.8 * (times[-1] - times[0] + 1)
+            if len(times) >= 3 and not dense and set(cmds.keyTangent(curve, query=True, outTangentType=True) or []) == {"linear"}:
+                cmds.keyTangent(curve, edit=True, inTangentType="auto", outTangentType="auto")
+                done["linear"].append(plug)
+            if cmds.nodeType(curve) == "animCurveTA":
+                after = cmds.keyframe(curve, query=True, valueChange=True) or []
+                if any(abs(b - a) > 180 for a, b in zip(after, after[1:])):
+                    rotates.setdefault(node, []).append(curve)
+        for node, flipped in rotates.items():
+            every = [c for c in (cmds.keyframe(node, query=True, name=True, attribute=("rotateX", "rotateY", "rotateZ")) or [])]
+            try:
+                cmds.filterCurve(every or flipped, filter="euler")
+                done["flip"].append(node)
+            except Exception:
+                skipped += 1
+        if lo < start or hi > end:
+            cmds.playbackOptions(minTime=lo, maxTime=hi, animationStartTime=min(lo, cmds.playbackOptions(query=True, animationStartTime=True)),
+                                 animationEndTime=max(hi, cmds.playbackOptions(query=True, animationEndTime=True)))
+            done["range"].append("%g-%g" % (lo, hi))
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    fixed = {k: len(v) for k, v in done.items() if v}
+    return {"fixed": fixed, "details": {k: v[:6] for k, v in done.items() if v},
+            "left_alone_joints_or_locked": skipped,
+            "message": ("Fixed: " + ", ".join("%s %d" % (k, n) for k, n in fixed.items())) if fixed else "Nothing needed fixing.",
+            "undo": "One maya_undo undoes all of it (step name: Claude fix animation)."}
+
+
 def _review_menu():
-    """Claude menu > Review animation: quick tips without opening the chat."""
+    """Claude menu > Review animation: quick tips, with a Fix all button."""
     try:
         found = _suggest(cmds.ls(selection=True) or None, 8)["suggestions"]
     except Exception as exc:
         found = [{"advice": "Review failed: %s" % exc, "target": ""}]
     text = "\n\n".join("- " + tip["advice"] + ("\n   " + tip["target"] if tip["target"] else "") for tip in found)
-    _dialog("Animation review", text or "Nothing to fix found. Nice work.", [("Close", True, None)])
+    _dialog("Animation review", text or "Nothing to fix found. Nice work.",
+            [("Fix all", True, _fix_from_menu), ("Close", False, None)])
+
+
+def _fix_from_menu():
+    try:
+        try:
+            _promote_backup()
+        except Exception:
+            pass
+        result = _fix_animation(cmds.ls(selection=True) or None)
+        if _autosave_on() and cmds.file(query=True, sceneName=True):
+            _schedule_save()
+        message = result["message"] + "\n\nJoints and skin were not touched. Holds and overlap are left to you."
+    except Exception as exc:
+        message = "Fix failed, nothing was changed: %s" % exc
+        _dialog("Animation review", message, [("Close", True, None)])
+        return
+    _dialog("Animation review", message, [("Undo", False, lambda: _undo(1)), ("Close", True, None)])
 
 
 MAX_FRAME_CHANGES = 24   # time-slider moves per script; each one re-evaluates the whole rig
@@ -707,7 +811,7 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-CHANGING = ("python", "set_keyframes", "undo")
+CHANGING = ("python", "set_keyframes", "undo", "fix")
 _recovered = {}  # scene -> (time, file)
 
 
@@ -930,6 +1034,7 @@ def _perform(request):
         "rig_controls": _rig_controls,
         "check_animation": _check_animation,
         "suggest": _suggest,
+        "fix": _fix_animation,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
