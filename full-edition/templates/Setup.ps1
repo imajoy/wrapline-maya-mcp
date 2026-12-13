@@ -161,6 +161,8 @@ function Set-MayaAutoload([System.IO.DirectoryInfo]$ver, [bool]$add) {
     Write-Utf8 $file $text
 }
 
+$logFile = Join-Path $env:TEMP 'Wrapline_setup_log.txt'
+try { Start-Transcript -Path $logFile -Force | Out-Null } catch {}
 try {
     Say ''
     Say '  Wrapline MCP for Maya - setup' 'Cyan'
@@ -364,6 +366,13 @@ try {
 } catch {
     Say ''
     Say "Something went wrong: $($_.Exception.Message)" 'Red'
-    Say 'Write to support@wrapline.in with this message and we will help.' 'Red'
+    Say "Where it happened: $($_.InvocationInfo.PositionMessage)" 'DarkGray'
+    try { Stop-Transcript | Out-Null } catch {}
+    try {
+        $desk = [Environment]::GetFolderPath('Desktop')
+        Copy-Item $logFile (Join-Path $desk 'Wrapline_setup_log.txt') -Force
+        Say 'A file called Wrapline_setup_log.txt was saved on your Desktop.' 'Yellow'
+        Say 'Send that file (or a photo of this window) to support@wrapline.in and we will help.' 'Red'
+    } catch { Say 'Write to support@wrapline.in with this message and we will help.' 'Red' }
     exit 1
 }

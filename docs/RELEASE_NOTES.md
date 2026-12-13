@@ -14,6 +14,7 @@ After setup
 3. Say: check Maya
 
 What's new
+- Clearer start on Windows: it checks the download was fully extracted, works on PCs where PowerShell is not on the PATH, and saves a log file on the Desktop if setup fails
 - Setup finds the folder Claude really uses, installs there, checks the result and tells you which folder it used
 - Remove works while Claude, ChatGPT and Maya are open, and cleans every old location
 - Windows setup shows a moving indicator while it works
