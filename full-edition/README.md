@@ -15,5 +15,18 @@ program and downloads nothing. The full edition is built from the same server an
 python3 full-edition/build.py
 ```
 
-Writes `full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip` and `..._Mac.zip`. The build stops if the versions in
-`.claude-plugin/plugin.json`, `server/index.js` and `maya/claude_bridge.py` do not match. Upload both zips to the GitHub release.
+Writes `full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip` and `..._Mac.zip` (not committed). The build stops if the versions in
+`.claude-plugin/plugin.json`, `server/index.js` and `maya/claude_bridge.py` do not match, or if `README.md` has no entry for the version or `docs/RELEASE_NOTES.md` is missing.
+
+## Releasing
+
+1. Bump the version in every place (plug-in, server, manifests, `install_in_maya.py`) and add the entry to the README Changes list and `docs/RELEASE_NOTES.md`.
+2. Run both builds; `full-edition/build.py` rewrites `version.json`.
+3. Push to `main`. The release robot (`.github/workflows/release.yml`) builds both zips and publishes the release; nothing is uploaded by hand.
+
+## What the Windows setup leaves on the computer
+
+- `%LOCALAPPDATA%\Wrapline\MayaMCP`: the tool and its private Node.js
+- `%LOCALAPPDATA%\Wrapline\Setup`: a small copy of the setup with `Update_or_Repair_Wrapline_MCP_for_Maya.bat` (so the download can be deleted)
+- `%LOCALAPPDATA%\Wrapline\Uninstall`: `Remove_Wrapline_MCP_for_Maya.bat`
+

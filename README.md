@@ -139,6 +139,20 @@ Other apps, including Claude Code in a terminal, are refused. Nothing else is in
 
 These two files are built from this repo's own code (`python3 build_claude_only.py`), so they always match the source here.
 
+## Repository layout
+
+| Path | What it is |
+| --- | --- |
+| `maya/`, `server/`, `mcpb/`, `.claude-plugin/`, `skills/` | The plugin itself: Maya plug-in, MCP server, extension manifest, skill |
+| `claude-only/` | Built files for the Claude-only edition (`maya-bridge.mcpb`, `install_in_maya.py`), made by `build_claude_only.py` |
+| `full-edition/` | The one-click setup for Windows and Mac: `templates/` (setup scripts, read-me files) and `build.py` |
+| `version.json` | Current version, download links and "what's new"; the website reads it, and changing it starts the release robot |
+| `.github/workflows/release.yml` | The release robot: builds both zips and publishes the GitHub release |
+| `docs/` | Release notes (used as the release description) and images |
+| `SECURITY.md` | How to report a problem |
+
+The zip files are not stored in the repo; they are built and attached to each [release](https://github.com/imajoy/wrapline-maya-mcp/releases).
+
 ## Changes
 
 - **1.3.4:** The Windows setup keeps a small copy of itself (in `%LOCALAPPDATA%\Wrapline\Setup`), so the extracted download and the zip can be deleted at once, even when Maya, Claude or ChatGPT is not installed yet; install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat`. Running the setup again on a computer where the tool is already installed now asks: **Update** (install over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install again from scratch). The window shows a step counter and a progress bar so it is always clear that it is working.
