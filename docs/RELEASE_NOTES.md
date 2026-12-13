@@ -15,7 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
-- Fix: when a Wrapline tool rebuilds its window after the settings are changed, the AI now finds the window, the settings and the button again right before pressing, so the press no longer fails with "already deleted"
+- Wrapline action tools such as Revert to Last Saved now work: the AI runs the tool, finds the confirm pop-up it opens and presses its button itself (after you said yes in chat), instead of leaving Maya waiting for a click
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

@@ -1,11 +1,11 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.4",
+  "version": "1.4.5",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Fix: when a Wrapline tool rebuilds its window after the settings are changed, the AI now finds the window, the settings and the button again right before pressing, so the press no longer fails with \"already deleted\""
+    "Wrapline action tools such as Revert to Last Saved now work: the AI runs the tool, finds the confirm pop-up it opens and presses its button itself (after you said yes in chat), instead of leaving Maya waiting for a click"
   ]
 }

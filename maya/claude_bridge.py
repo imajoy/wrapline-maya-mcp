@@ -1409,6 +1409,32 @@ except Exception:
         QtWidgets = QtCore = None
 
 _tool_state = {"state": "idle"}  # idle, running, done, failed
+# Wrapline tools that are actions, not editor windows: opening them shows a confirm pop-up (or runs at once).
+# The value is the pop-up button the MCP presses after the person said yes in chat.
+WRAPLINE_ACTIONS = {"revert": "Revert", "rivet": None}
+
+
+def _press_popup(label, tries=40):
+    """Find the confirm pop-up the tool just opened and press its button (never Cancel or close). Runs on Qt's timer so it works while the pop-up waits."""
+    state = {"n": 0}
+
+    def look():
+        state["n"] += 1
+        try:
+            for w in QtWidgets.QApplication.topLevelWidgets():
+                if w.isVisible() and w.isModal():
+                    for b in w.findChildren(QtWidgets.QAbstractButton):
+                        if b.isEnabled() and b.text().strip().lower() == label.lower():
+                            b.click()
+                            return
+        except Exception:
+            pass
+        if state["n"] < tries:
+            QtCore.QTimer.singleShot(250, look)
+
+    QtCore.QTimer.singleShot(250, look)
+
+
 ASK_BEFORE_PRESS = ("revert", "delete", "remove", "uninstall", "reset", "clear", "replace", "overwrite")
 
 
@@ -1571,6 +1597,31 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
     if _tool_state.get("state") == "running":
         raise RuntimeError("A Wrapline tool is already running (%s). Wait for it to finish; maya_status shows it." % _tool_state.get("tool"))
     entry = _wrapline_tool(tool)
+    if tool in WRAPLINE_ACTIONS:
+        if any(word in tool.lower() for word in ASK_BEFORE_PRESS) and not confirmed:
+            raise ValueError("Nothing was run. %s can lose or replace work. Ask the person first, then call again with confirmed=true." % tool)
+        popup = press or WRAPLINE_ACTIONS[tool]
+        package = entry["open_window"].split()[1].split(".tool.")[0]
+        backup = _auto_backup()
+        started = time.time()
+        _tool_state.clear()
+        _tool_state.update(state="running", tool=tool, button=popup or "run", started=started)
+
+        def action_job():
+            error = None
+            try:
+                import importlib
+                if popup:
+                    _press_popup(popup)
+                importlib.import_module("%s.tool.%s" % (package, tool)).launch()
+                QtWidgets.QApplication.processEvents()
+            except BaseException as exc:
+                error = "%s: %s" % (type(exc).__name__, exc)
+            _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
+
+        _later(action_job, 0.5)
+        return {"started": True, "tool": tool, "pressing": popup or "run", "auto_backup": backup,
+                "next": "This tool is an action: it opens a confirm pop-up and the MCP presses %s itself. Call maya_status once; tool_run.state goes to done." % (popup or "its button")}
     win = _open_tool_window(tool)
     if select:
         missing = [n for n in select if not cmds.objExists(n)]
@@ -1926,7 +1977,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.4"
+VERSION = "1.4.5"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
