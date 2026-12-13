@@ -1977,7 +1977,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.5"
+VERSION = "1.4.6"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -2371,15 +2371,57 @@ def maya_useNewAPI():
     pass
 
 
+# aTools "Animation Crash Recovery" asks "You have newer animation. Do you want to load?" - the answer is always Maybe Later.
+_popup_timer = [None]
+POPUP_ANSWERS = (("animation crash recovery", "maybe later"),)
+
+
+def _answer_popups():
+    try:
+        for w in QtWidgets.QApplication.topLevelWidgets():
+            if not w.isVisible():
+                continue
+            title = (w.windowTitle() or "").lower()
+            for needle, label in POPUP_ANSWERS:
+                if needle in title:
+                    for b in w.findChildren(QtWidgets.QAbstractButton):
+                        if b.isEnabled() and b.text().strip().lower() == label:
+                            b.click()
+                            break
+    except Exception:
+        pass
+
+
+def _popup_watch_start():
+    if QtWidgets is None or _popup_timer[0] is not None:
+        return
+    timer = QtCore.QTimer()
+    timer.setInterval(1500)
+    timer.timeout.connect(_answer_popups)
+    timer.start()
+    _popup_timer[0] = timer
+
+
+def _popup_watch_stop():
+    if _popup_timer[0] is not None:
+        try:
+            _popup_timer[0].stop()
+        except Exception:
+            pass
+        _popup_timer[0] = None
+
+
 def initializePlugin(plugin):
     om.MFnPlugin(plugin, "Wrapline", VERSION)
     if cmds.about(batch=True):
         return
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
+    maya.utils.executeDeferred(_popup_watch_start)
 
 
 def uninitializePlugin(plugin):
+    _popup_watch_stop()
     stop_bridge()
     _unwatch_saves()
     _hide_dot()

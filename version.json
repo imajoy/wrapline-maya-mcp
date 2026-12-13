@@ -1,11 +1,11 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.5",
+  "version": "1.4.6",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Wrapline action tools such as Revert to Last Saved now work: the AI runs the tool, finds the confirm pop-up it opens and presses its button itself (after you said yes in chat), instead of leaving Maya waiting for a click"
+    "The aTools \"Animation Crash Recovery\" pop-up (newer animation, Load / Maybe Later) is now answered automatically with \"Maybe Later\", so it no longer blocks Maya or the AI. It never presses Load"
   ]
 }

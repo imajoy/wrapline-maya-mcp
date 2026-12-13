@@ -15,7 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
-- Wrapline action tools such as Revert to Last Saved now work: the AI runs the tool, finds the confirm pop-up it opens and presses its button itself (after you said yes in chat), instead of leaving Maya waiting for a click
+- The aTools "Animation Crash Recovery" pop-up (newer animation, Load / Maybe Later) is now answered automatically with "Maybe Later", so it no longer blocks Maya or the AI. It never presses Load
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
