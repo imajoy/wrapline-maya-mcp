@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Windows: the setup no longer deletes your own copy of the files. It cleans up only a normal download (inside Downloads, Desktop or Temp), and never next to a KEEP_THIS_FOLDER.txt file or a .git folder
-- Windows: when a folder is left in place, the setup says so and tells you where it is
+- Retargeting with the Wrapline AdvancedSkeleton Mocap Retarget tool now runs in small chunks of frames, so Maya's crash guard no longer stops it on a long clip and the AI keeps using your tool instead of switching to another method
+- If the guard stops a chunk, that chunk is undone and run again as two smaller halves; the AI checks the frames at each chunk boundary when it is done
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.4.0:** The Wrapline retarget tool now runs in chunks of about 10 frames (the route from `maya_detect_tools` lists the chunks). Before, one long run hit the crash guard and the guide told the AI to give up on the tool; now a stopped chunk is undone and retried in smaller halves, and the AI checks the chunk boundaries at the end.
 - **1.3.9:** The Windows setup only cleans up a normal download (a folder inside Downloads, Desktop or Temp). It never deletes a folder that has a `KEEP_THIS_FOLDER.txt` file in it or in any folder above it, or that sits inside a `.git` project, and it says so when it leaves a folder in place.
 - **1.3.8:** The hidden cleanup helper now closes itself as soon as the folder is gone (and gives up after about 3 minutes instead of 20), so nothing keeps running after setup.
 - **1.3.7:** Fixes the empty folder that could stay behind after setup: the cleanup helper started inside the folder it was deleting and kept it open itself. It now starts outside, so the extracted folder, its empty folders and the zip are removed. The same fix is applied to Remove.

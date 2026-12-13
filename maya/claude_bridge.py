@@ -1111,8 +1111,10 @@ WRAPLINE_HEADLESS = {
         "function": "retarget",
         "needs": "an AdvancedSkeleton rig and a mocap skeleton with Mixamo-style joint names and animated Hips",
         "run": ("from ajoy_tools.tool.advancedskeleton_mocap_retarget import core\n"
-                "result = core.retarget(arms='FK', legs='IK', spine='FK')   # keys controllers only; "
+                "result = core.retarget(start=START, end=END, arms='FK', legs='IK', spine='FK')   # keys controllers only; "
+                "run one chunk per call (see the route's chunks, replace START and END); "
                 "select the mocap Hips first if the scene has several skeletons"),
+        "chunk_frames": 10,
     },
 }
 OUTSIDE_MODULES = (  # python module name, what to call it
@@ -1230,6 +1232,11 @@ def _detect_tools():
         if chosen:
             route["select_before_running"] = chosen["root"]
             route["frame_range"] = chosen.get("frames")
+            rng = chosen.get("frames")
+            if rng and len(rng) == 2:  # the tool runs in small chunks so the crash guard is never hit
+                size, first, last = WRAPLINE_HEADLESS["advancedskeleton_mocap_retarget"]["chunk_frames"], int(rng[0]), int(rng[1])
+                route["chunks"] = [[a, min(a + size - 1, last)] for a in range(first, last + 1, size)]
+                route["chunk_note"] = "Run the tool once per chunk, in order, with start and end set to the chunk. If the guard stops one, it is undone: split that chunk in half and run it again."
         if choice:
             route["ask_first"] = choice
         if len(as_rigs) > 1:
@@ -1515,7 +1522,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.3.9"
+VERSION = "1.4.0"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
