@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Retargeting with the Wrapline AdvancedSkeleton Mocap Retarget tool now runs in small chunks of frames, so Maya's crash guard no longer stops it on a long clip and the AI keeps using your tool instead of switching to another method
-- If the guard stops a chunk, that chunk is undone and run again as two smaller halves; the AI checks the frames at each chunk boundary when it is done
+- Works without Wrapline Pro: when no Wrapline tool fits a job, the AI now looks for other tools for the same job on your Maya shelves (retarget, IK/FK match, bake) and uses one only if it can run it safely
+- If no other tool is found, or it fails, it does the job the built-in way and tells you which one it used. Nothing is run just to look
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

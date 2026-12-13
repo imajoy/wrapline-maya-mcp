@@ -1199,6 +1199,60 @@ def _detect_rigs():
     return rigs
 
 
+SHELF_JOBS = (  # job, words that show a shelf button is for that job
+    ("retarget", ("retarget", "mocap", "motion capture", "hik", "humanik", "transfer anim", "animation transfer")),
+    ("ik_fk", ("ik fk", "ikfk", "ik/fk", "fk/ik", "fk ik", "ik-fk", "fk-ik", "match ik", "snap ik", "snap fk")),
+    ("bake", ("bake", "rebake")),
+)
+
+
+def _shelf_tools(limit=40):
+    """Read only: other tools on the person's shelves that look like they do a known job (retarget, IK/FK, bake).
+    Wrapline's own buttons and the Claude menu are left out. Nothing is run or changed."""
+    found = []
+    try:
+        if cmds.about(batch=True):
+            return found
+        from maya import mel
+        top = mel.eval("$tmp = $gShelfTopLevel")
+        for tab in cmds.shelfTabLayout(top, query=True, childArray=True) or []:
+            for button in cmds.shelfLayout(tab, query=True, childArray=True) or []:
+                try:
+                    if cmds.objectTypeUI(button) != "shelfButton":
+                        continue
+                    label = cmds.shelfButton(button, query=True, label=True) or ""
+                    note = cmds.shelfButton(button, query=True, annotation=True) or ""
+                    command = cmds.shelfButton(button, query=True, command=True) or ""
+                except Exception:
+                    continue
+                text = ("%s %s %s" % (label, note, command[:600])).lower()
+                if "ajoy_tools" in text or "claude_bridge" in text:
+                    continue
+                for job, words in SHELF_JOBS:
+                    if any(w in text for w in words):
+                        name = label.strip() or (note.strip() if len(note.strip()) < 60 and "\n" not in note.strip() else "")
+                        if not name:  # an unnamed button: use the module it imports, else say so
+                            import re
+                            skip = {"importlib", "sys", "os", "maya", "cmds", "re", "json", "math", "time"}
+                            modules = []
+                            for line in re.findall(r"^\s*(?:from|import)\s+([^\n;#]+)", command, re.M):
+                                for part in re.split(r"[,\s]+", line.split(" import ")[0] if " import " in line else line):
+                                    part = part.strip()
+                                    if part and part not in ("as",) and part.split(".")[0] not in skip and re.match(r"^[A-Za-z_][\w.]*$", part):
+                                        modules.append(part)
+                            name = modules[0] if modules else "unnamed shelf button"
+                        if any(f["name"] == name and f["command"] == command[:240] for f in found):
+                            break
+                        found.append({"job": job, "name": name[:60], "shelf": tab, "command": command[:240],
+                                      "language": cmds.shelfButton(button, query=True, sourceType=True) or ""})
+                        break
+                if len(found) >= limit:
+                    return found
+    except Exception:
+        pass
+    return found
+
+
 def _detect_tools():
     """Read only: Wrapline tools, outside tools, the rigs in the scene and the best retarget route."""
     wrapline = _wrapline_tools()
@@ -1208,6 +1262,8 @@ def _detect_tools():
     except Exception:
         hik_loaded = False
     rigs = _detect_rigs()
+    shelf = _shelf_tools()
+    shelf_retarget = [t for t in shelf if t["job"] == "retarget"]
     has_tool = any(t["id"] == "advancedskeleton_mocap_retarget" for t in wrapline["tools"])
     as_rigs = [r for r in rigs if r["type"] == "AdvancedSkeleton"]
     mocap = [r for r in rigs if r["type"] == "MixamoStyleSkeleton" and r.get("complete")]
@@ -1241,6 +1297,11 @@ def _detect_tools():
             route["ask_first"] = choice
         if len(as_rigs) > 1:
             route["note"] = "More than one AdvancedSkeleton prefix was found (a pasted__ copy is usually a leftover); confirm which character is the target."
+    elif shelf_retarget and len(hik) < 2 and (as_rigs or mocap):
+        route = {"use": "shelf_tool", "tools": shelf_retarget[:5],
+                 "why": "no Wrapline retarget tool is installed, but these retarget tools are on the person's shelves",
+                 "then": "run one only if its command is plain Python or MEL you can read and it keys controllers only; try a short frame range first; "
+                         "if it cannot be run safely, fails or is stopped, use constraint_bake (maya_guide topic retarget) and say so"}
     elif as_rigs and mocap:
         route = {"use": "constraint_bake", "why": "AdvancedSkeleton rig and mocap found, but the Wrapline retarget tool is not installed; use the controller constraint-and-bake method (maya_guide topic retarget)"}
     elif len(hik) >= 2:
@@ -1248,7 +1309,7 @@ def _detect_tools():
     else:
         route = {"use": "constraint_bake", "why": "the rig is not an AdvancedSkeleton rig with a Mixamo-style mocap skeleton; use the rig-independent method (maya_guide topic retarget)"}
     return {"wrapline": wrapline, "outside_tools": outside, "humanik_plugin_loaded": hik_loaded,
-            "rigs": rigs, "retarget_route": route,
+            "rigs": rigs, "shelf_tools": shelf, "retarget_route": route,
             "note": "Names only were read. Nothing in the scene was changed."}
 
 
@@ -1522,7 +1583,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
