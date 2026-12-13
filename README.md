@@ -120,7 +120,7 @@ The user interface design is protected by copyright. You may not copy it or make
 3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
 4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
 
-On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so you can delete the extracted folder and the zip afterwards (the setup offers to). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
+On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so the extracted folder and the zip are not needed afterwards (the setup deletes them for you when it finishes). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
 
 Running the setup again when the tool is already installed asks you to choose **Update** (install this version over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install it again from scratch). To get a newer version, download the new zip and run it.
 
@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.3.5:** The Windows setup now deletes the extracted download and the zip by default (no question), including the extra folder Windows makes when you use Extract All, and keeps trying until this window is closed so nothing is left behind. It keeps its own copy in `%LOCALAPPDATA%\Wrapline\Setup`, even when Maya, Claude or ChatGPT is not installed yet.
 - **1.3.4:** The Windows setup keeps a small copy of itself (in `%LOCALAPPDATA%\Wrapline\Setup`), so the extracted download and the zip can be deleted at once, even when Maya, Claude or ChatGPT is not installed yet; install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat`. Running the setup again on a computer where the tool is already installed now asks: **Update** (install over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install again from scratch). The window shows a step counter and a progress bar so it is always clear that it is working.
 - **1.3.3:** When everything is installed and nothing is left to do, the Windows setup offers to delete the extracted download (and the zip beside it); it keeps a remover in `%LOCALAPPDATA%\Wrapline\Uninstall`. Notes added on which ChatGPT app to use and where to extract.
 - **1.3.2:** The Windows start files now check that the "app" folder is there (and tell you to extract the zip if not), still work when PowerShell is not on the PATH, and a failed setup saves a log file on the Desktop to send to support.

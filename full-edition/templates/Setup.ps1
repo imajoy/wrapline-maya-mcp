@@ -1,5 +1,5 @@
 # Wrapline MCP for Maya - one-click setup (Windows)
-param([switch]$Remove, [switch]$Repair, [switch]$Update, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
+param([switch]$Remove, [switch]$Repair, [switch]$Update, [switch]$KeepDownload, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
       [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -370,6 +370,7 @@ try {
         $keptOk = (Test-Path (Join-Path $keepApp 'Setup.ps1')) -and (Test-Path (Join-Path $keepApp 'server\index.js')) -and (Test-Path (Join-Path $keepApp 'maya\claude_bridge.py')) -and (Test-Path (Join-Path $keepApp 'maya-bridge.mcpb')) -and (Test-Path $keepBat)
     } catch {}
     if ($keptOk) { Say "      A small copy of the setup is kept in $keepDir" 'DarkGray' }
+    $mcpbHint = $(if ($keptOk) { Join-Path $keepApp 'maya-bridge.mcpb' } else { 'app\maya-bridge.mcpb' })
 
     # Step 2 - Maya
     Stage 'Adding the tool to Maya'
@@ -441,7 +442,7 @@ try {
         }
         if ($failed) {
             Say '      Could not install it as a Claude extension, so it was added to Claude another way.' 'Yellow'
-            [void]$notes.Add('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb')
+            [void]$notes.Add("Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  $mcpbHint")
         } else {
             Say '      Installed in Claude as an extension.' 'Green'
         }
@@ -487,31 +488,42 @@ try {
     $i = 1; foreach ($t in $notes) { Say "   $i. $t"; $i++ }
     Say "   $i. In your chat, say:  check Maya"
     Say ''
-    Say '  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb' 'DarkGray'
+    Say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  $mcpbHint" 'DarkGray'
     if ($keptOk) { Say "  To update or repair it later, double-click:  $keepBat" 'DarkGray' }
     Say "  To remove it later, double-click:  $(Join-Path (Split-Path $InstallDir -Parent) 'Uninstall\Remove_Wrapline_MCP_for_Maya.bat')" 'DarkGray'
 
-    # Offer to delete the extracted download. Setup keeps its own small copy, so the download is not needed any more,
-    # even when Maya, Claude or ChatGPT is still missing (the kept copy finishes that later).
+    # Delete the extracted download and the zip by default. Setup keeps its own small copy, so the download is not needed
+    # any more, even when Maya, Claude or ChatGPT is still missing (the kept copy finishes that later).
     $runningFromKept = ($here.TrimEnd('\') -eq $keepApp.TrimEnd('\'))
-    if (-not $failed -and -not $runningFromKept -and ($keptOk -or $todo.Count -eq 0)) {
-        $root = Split-Path $here -Parent
-        $zip = Join-Path (Split-Path $root -Parent) 'Wrapline_MCP_for_Maya_Windows.zip'
+    if (-not $failed -and -not $KeepDownload -and -not $runningFromKept -and ($keptOk -or $todo.Count -eq 0)) {
+        $root = (Split-Path $here -Parent).TrimEnd('\')
         $special = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Downloads')) | ForEach-Object { $_.TrimEnd('\') }
-        $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.TrimEnd('\').Length -gt 3) -and ($special -notcontains $root.TrimEnd('\'))
+        $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.Length -gt 3) -and ($special -notcontains $root)
         if ($looksRight) {
-            Say ''
-            if ($todo.Count -eq 0) { Say '  Everything is installed. You do not need this download folder any more.' 'Cyan' }
-            else { Say '  You do not need this download folder any more: the setup keeps its own small copy,' 'Cyan'; Say "  so you can finish the steps above later by double-clicking  $keepBat" 'Cyan' }
-            Say "  Folder: $root" 'DarkGray'
-            if (Test-Path $zip) { Say "  Zip file: $zip" 'DarkGray' }
-            $ans = Read-Host '  Delete it now to save space? Type Y and press Enter to delete, or just press Enter to keep it'
-            if ($ans -match '^[Yy]') {
-                $cmd = "ping -n 4 127.0.0.1 >nul & rd /s /q `"$root`""
-                if (Test-Path $zip) { $cmd += " & del /f /q `"$zip`"" }
-                Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden
-                Say '  It will be deleted in a few seconds, after this window closes.' 'Green'
+            # Windows "Extract All" puts the files in an extra folder named after the zip. Remove that one too, but only when it holds nothing else.
+            $top = $root
+            $outer = (Split-Path $root -Parent).TrimEnd('\')
+            if ($outer.Length -gt 3 -and ($special -notcontains $outer) -and ((Split-Path $outer -Leaf) -like 'Wrapline_MCP_for_Maya*')) {
+                $inside = @(Get-ChildItem $outer -Force -ErrorAction SilentlyContinue)
+                if ($inside.Count -eq 1 -and $inside[0].FullName.TrimEnd('\') -eq $root) { $top = $outer }
             }
+            # the zip: next to the folder that is deleted, and in Downloads
+            $zips = New-Object System.Collections.ArrayList
+            foreach ($dir in @((Split-Path $top -Parent), (Join-Path $env:USERPROFILE 'Downloads'))) {
+                if ($dir -and (Test-Path $dir)) {
+                    foreach ($z in @(Get-ChildItem $dir -File -Filter 'Wrapline_MCP_for_Maya_Windows*.zip' -ErrorAction SilentlyContinue)) { if ($zips -notcontains $z.FullName) { [void]$zips.Add($z.FullName) } }
+                }
+            }
+            Say ''
+            if ($todo.Count -eq 0) { Say '  Everything is installed. You do not need the download any more.' 'Cyan' }
+            else { Say '  You do not need the download any more: the setup keeps its own small copy,' 'Cyan'; Say "  so you can finish the steps above later by double-clicking  $keepBat" 'Cyan' }
+            Say "  Deleting this folder to save space: $top" 'DarkGray'
+            foreach ($z in $zips) { Say "  Deleting the zip file: $z" 'DarkGray' }
+            Say '  It is removed as soon as you close this window.' 'Green'
+            # a hidden helper keeps trying until the folder is free (this window holds it open until it is closed)
+            $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,600) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
+            foreach ($z in $zips) { $cmd += ' & del /f /q "' + $z + '" 2>nul' }
+            Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden
         }
     }
 } catch {

@@ -23,8 +23,9 @@ SET UP (once, about 2 minutes)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
   4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
-  5. At the end the setup offers to delete this download folder and the zip. Say Y: it keeps its own small copy
-     in %LOCALAPPDATA%\Wrapline\Setup, so nothing is lost, even if Maya, Claude or ChatGPT is not installed yet.
+  5. At the end the setup deletes this download folder and the zip by itself (as soon as you close its window).
+     It keeps its own small copy in %LOCALAPPDATA%\Wrapline\Setup, so nothing is lost, even if Maya, Claude
+     or ChatGPT is not installed yet.
   A step counter and a progress bar show that it is working. Keep the window open until it says finished.
 
 EVERY TIME YOU USE IT
@@ -46,7 +47,7 @@ IF CLAUDE DOES NOT SHOW THE TOOL (install it by hand)
   Claude cannot install a .mcpb file by double-clicking it. Do this instead:
   1. In the Claude desktop app open  Settings > Extensions.
   2. Click  Advanced settings,  then  Install Extension...
-  3. In the window that opens, choose  app\maya-bridge.mcpb  from this folder.
+  3. In the window that opens, choose  maya-bridge.mcpb  from  %LOCALAPPDATA%\Wrapline\Setup\app  (or from the app folder of the download).
   4. Click Install.
   Do this only if the setup did not already add it. Having both can show the tools twice.
 
