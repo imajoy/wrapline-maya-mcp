@@ -225,6 +225,8 @@ try {
         if (Test-Path $rec) {
             if (Get-ChildItem $rec -Recurse -File -ErrorAction SilentlyContinue) { $kept = $true } else { Remove-Item $rec -Recurse -Force -ErrorAction SilentlyContinue }
         }
+        $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
+        if (Test-Path $un) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "ping -n 5 127.0.0.1 >nul & rd /s /q `"$un`"" -WindowStyle Hidden }
         Say ''
         if ($problems.Count -eq 0) {
             Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude and ChatGPT, including its tool folder and small files.' 'Green'
@@ -247,6 +249,14 @@ try {
     Copy-Item (Join-Path $here 'server\index.js') $server -Force
     Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $InstallDir 'maya\claude_bridge.py') -Force
     Say "      $InstallDir" 'DarkGray'
+    # a copy of the remover that does not depend on this download folder
+    try {
+        $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
+        New-Item -ItemType Directory -Force -Path $un | Out-Null
+        Copy-Item (Join-Path $here 'Setup.ps1') (Join-Path $un 'Setup.ps1') -Force
+        $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
+        [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
+    } catch {}
 
     # Step 2 - Maya
     Say '[2/5] Adding the tool to Maya...'
@@ -363,6 +373,28 @@ try {
     Say "   $i. In your chat, say:  check Maya"
     Say ''
     Say '  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb' 'DarkGray'
+    Say "  To remove it later, double-click:  $(Join-Path (Split-Path $InstallDir -Parent) 'Uninstall\Remove_Wrapline_MCP_for_Maya.bat')" 'DarkGray'
+
+    # Offer to delete the extracted download, but only when everything is installed and nothing is left to do.
+    if ($todo.Count -eq 0 -and -not $failed) {
+        $root = Split-Path $here -Parent
+        $zip = Join-Path (Split-Path $root -Parent) 'Wrapline_MCP_for_Maya_Windows.zip'
+        $special = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Downloads')) | ForEach-Object { $_.TrimEnd('\') }
+        $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.TrimEnd('\').Length -gt 3) -and ($special -notcontains $root.TrimEnd('\'))
+        if ($looksRight) {
+            Say ''
+            Say '  Everything is installed. You do not need this download folder any more.' 'Cyan'
+            Say "  Folder: $root" 'DarkGray'
+            if (Test-Path $zip) { Say "  Zip file: $zip" 'DarkGray' }
+            $ans = Read-Host '  Delete it now to save space? Type Y and press Enter to delete, or just press Enter to keep it'
+            if ($ans -match '^[Yy]') {
+                $cmd = "ping -n 4 127.0.0.1 >nul & rd /s /q `"$root`""
+                if (Test-Path $zip) { $cmd += " & del /f /q `"$zip`"" }
+                Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden
+                Say '  It will be deleted in a few seconds, after this window closes.' 'Green'
+            }
+        }
+    }
 } catch {
     Say ''
     Say "Something went wrong: $($_.Exception.Message)" 'Red'

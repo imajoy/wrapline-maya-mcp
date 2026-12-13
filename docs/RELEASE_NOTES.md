@@ -6,7 +6,8 @@ Download
 
 You need
 - Autodesk Maya 2022 or newer
-- The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
+- The Claude desktop app and/or the ChatGPT desktop app, installed and opened once (Microsoft Store: the app named ChatGPT, not ChatGPT Classic or Beta)
+- Extract the zip first (right-click > Extract All) to any normal folder on any drive; Maya can be installed later and the setup run again
 
 After setup
 1. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
@@ -14,6 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
+- When everything is installed, setup offers to delete the download folder (never while something is still to do), and keeps a remover in your user folder
 - Clearer start on Windows: it checks the download was fully extracted, works on PCs where PowerShell is not on the PATH, and saves a log file on the Desktop if setup fails
 - Setup finds the folder Claude really uses, installs there, checks the result and tells you which folder it used
 - Remove works while Claude, ChatGPT and Maya are open, and cleans every old location

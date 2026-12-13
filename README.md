@@ -137,6 +137,7 @@ These two files are built from this repo's own code (`python3 build_claude_only.
 
 ## Changes
 
+- **1.3.3:** When everything is installed and nothing is left to do, the Windows setup offers to delete the extracted download (and the zip beside it); it keeps a remover in `%LOCALAPPDATA%\Wrapline\Uninstall`. Notes added on which ChatGPT app to use and where to extract.
 - **1.3.2:** The Windows start files now check that the "app" folder is there (and tell you to extract the zip if not), still work when PowerShell is not on the PATH, and a failed setup saves a log file on the Desktop to send to support.
 - **1.3.1:** The Mac download is no longer labelled beta.
 - **1.3.0:** Setup finds the folder the Claude app really uses (by looking for Claude's own profile files), installs there, saves the path it found and tells you which folder it used. Remove cleans every old location.
