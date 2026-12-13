@@ -500,7 +500,19 @@ try {
     if (-not $failed -and -not $KeepDownload -and -not $runningFromKept -and ($keptOk -or $todo.Count -eq 0)) {
         $root = (Split-Path $here -Parent).TrimEnd('\')
         $special = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Downloads')) | ForEach-Object { $_.TrimEnd('\') }
-        $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.Length -gt 3) -and ($special -notcontains $root)
+        # Protection: never delete anything that looks like the owner's own copy. A KEEP_THIS_FOLDER.txt file or a .git folder
+        # in this folder or in any folder above it means keep everything.
+        $guarded = $false
+        $walk = $root
+        for ($i = 0; $i -lt 12 -and $walk -and $walk.Length -gt 3; $i++) {
+            if ((Test-Path -LiteralPath (Join-Path $walk 'KEEP_THIS_FOLDER.txt')) -or (Test-Path -LiteralPath (Join-Path $walk '.git'))) { $guarded = $true; break }
+            $walk = (Split-Path $walk -Parent)
+        }
+        # Only a normal download is cleaned up: the folder must be inside Downloads, Desktop or the Temp folder.
+        $okSpots = @((Join-Path $env:USERPROFILE 'Downloads'), [Environment]::GetFolderPath('Desktop'), $env:TEMP) | Where-Object { $_ } | ForEach-Object { $_.TrimEnd('\') }
+        $inSpot = $false
+        foreach ($s in $okSpots) { if ($root.StartsWith($s + '\', [StringComparison]::OrdinalIgnoreCase)) { $inSpot = $true } }
+        $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.Length -gt 3) -and ($special -notcontains $root) -and (-not $guarded) -and $inSpot
         if ($looksRight) {
             # Windows "Extract All" puts the files in an extra folder named after the zip. Remove that one too, but only when it holds nothing else.
             $top = $root
@@ -540,6 +552,11 @@ try {
                 [void]$cl.Add('(goto) 2>nul & del /f /q "%~f0" 2>nul')
                 [System.IO.File]::WriteAllText($cleanupFile, (($cl -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
             } catch {}
+        }
+        elseif (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) {
+            Say ''
+            Say '  This folder was left where it is (it is marked to keep, or it is not in Downloads, Desktop or Temp).' 'DarkGray'
+            Say "  You can delete it yourself when you do not need it: $root" 'DarkGray'
         }
     }
 } catch {

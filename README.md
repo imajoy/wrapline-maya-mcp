@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.3.9:** The Windows setup only cleans up a normal download (a folder inside Downloads, Desktop or Temp). It never deletes a folder that has a `KEEP_THIS_FOLDER.txt` file in it or in any folder above it, or that sits inside a `.git` project, and it says so when it leaves a folder in place.
 - **1.3.8:** The hidden cleanup helper now closes itself as soon as the folder is gone (and gives up after about 3 minutes instead of 20), so nothing keeps running after setup.
 - **1.3.7:** Fixes the empty folder that could stay behind after setup: the cleanup helper started inside the folder it was deleting and kept it open itself. It now starts outside, so the extracted folder, its empty folders and the zip are removed. The same fix is applied to Remove.
 - **1.3.6:** The Windows setup now removes the extracted download, its empty folders and the zip right after you press a key to close the setup window, using a cleanup that runs once nothing is using the folder, so nothing is left behind.

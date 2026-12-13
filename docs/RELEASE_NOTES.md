@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Windows: fixes the empty folder that could stay behind after setup, so the extracted folder, its empty folders and the zip are really removed
-- Windows: the cleanup helper closes itself as soon as it is done, and Remove no longer leaves its own folders behind
+- Windows: the setup no longer deletes your own copy of the files. It cleans up only a normal download (inside Downloads, Desktop or Temp), and never next to a KEEP_THIS_FOLDER.txt file or a .git folder
+- Windows: when a folder is left in place, the setup says so and tells you where it is
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

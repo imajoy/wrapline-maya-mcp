@@ -30,3 +30,9 @@ Writes `full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip` and `..._Mac.zip` (
 - `%LOCALAPPDATA%\Wrapline\Setup`: a small copy of the setup with `Update_or_Repair_Wrapline_MCP_for_Maya.bat` (so the download can be deleted)
 - `%LOCALAPPDATA%\Wrapline\Uninstall`: `Remove_Wrapline_MCP_for_Maya.bat`
 
+
+## When the setup deletes the download
+
+After a successful install the Windows setup deletes the folder it ran from and the Windows zip, but only for a normal download:
+the folder must be inside Downloads, Desktop or Temp. It never deletes anything when a file named `KEEP_THIS_FOLDER.txt` is in
+that folder or in any folder above it, or when a `.git` folder is there. Keep that file in your own release folder (the one you build into).
