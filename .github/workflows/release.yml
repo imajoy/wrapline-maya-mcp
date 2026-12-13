@@ -1,0 +1,37 @@
+name: Publish release
+
+# Runs when version.json changes on main (every new version). Builds both zips and publishes the release,
+# so the "latest" download links always point at the newest files.
+on:
+  push:
+    branches: [main]
+    paths: [version.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build
+        run: |
+          python3 build_claude_only.py
+          python3 full-edition/build.py
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(python3 -c "import json;print(json.load(open('version.json'))['version'])")
+          TAG="v$VER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip --clobber
+          else
+            gh release create "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip \
+              --title "Wrapline MCP for Maya $VER" --notes-file docs/RELEASE_NOTES.md --latest
+          fi

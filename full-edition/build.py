@@ -96,4 +96,27 @@ for edition, files in EDITIONS.items():
         add("app/maya-bridge.mcpb", src=mcpb_path)
     print("built", out)
 os.remove(mcpb_path)
+
+# version.json: the one small file the website reads, so it always shows the newest version and notes
+import datetime
+notes = []
+try:
+    text = read(ROOT, "docs", "RELEASE_NOTES.md")
+    block = text.split("What's new", 1)[1].split("\n\n", 1)[0]
+    notes = [l[2:].strip().replace("**", "") for l in block.splitlines() if l.startswith("- ")]
+except Exception:
+    pass
+REPO = "https://github.com/imajoy/wrapline-maya-mcp"
+meta = {
+    "name": "Wrapline MCP for Maya",
+    "version": version,
+    "updated": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d"),
+    "windows": REPO + "/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
+    "mac": REPO + "/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
+    "release": REPO + "/releases/latest",
+    "whatsNew": notes,
+}
+with open(os.path.join(ROOT, "version.json"), "w", encoding="utf-8", newline="\n") as f:
+    json.dump(meta, f, indent=2, ensure_ascii=False)
+    f.write("\n")
 print("version", version)

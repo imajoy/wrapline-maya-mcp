@@ -1,0 +1,19 @@
+{
+  "name": "Wrapline MCP for Maya",
+  "version": "1.3.3",
+  "updated": "2026-12-13",
+  "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
+  "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
+  "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
+  "whatsNew": [
+    "When everything is installed, setup offers to delete the download folder (never while something is still to do), and keeps a remover in your user folder",
+    "Clearer start on Windows: it checks the download was fully extracted, works on PCs where PowerShell is not on the PATH, and saves a log file on the Desktop if setup fails",
+    "Setup finds the folder Claude really uses, installs there, checks the result and tells you which folder it used",
+    "Remove works while Claude, ChatGPT and Maya are open, and cleans every old location",
+    "Windows setup shows a moving indicator while it works",
+    "Smarter Claude: it detects your Wrapline tools and the rig in the scene, and uses a matching tool only when the rig fits",
+    "Fix all: fixes pops, flips, half-frame keys and static channels in one undo step; joints and skin stay protected",
+    "ChatGPT desktop app supported: if one app hits its limit, carry on in the other (\"Check the Maya plan and continue\")",
+    "Old backups are cleaned up when work is finished"
+  ]
+}
