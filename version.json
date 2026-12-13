@@ -1,13 +1,11 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "The AI now runs Wrapline tools from their own window, like a person: it opens the window, asks you for the settings with options (in Claude or ChatGPT), sets them, presses the button and checks the result. This fixes the retarget being stopped by the crash guard",
-    "It knows all Wrapline tools, free and Pro: what each does, how it is used and what it needs, even those not installed in your Maya",
-    "The free Wrapline tools are now detected too (before, only Wrapline Pro was)"
+    "Fix: when a Wrapline tool rebuilds its window after the settings are changed, the AI now finds the window, the settings and the button again right before pressing, so the press no longer fails with \"already deleted\""
   ]
 }

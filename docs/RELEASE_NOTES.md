@@ -15,9 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
-- The AI now runs Wrapline tools from their own window, like a person: it opens the window, asks you for the settings with options (in Claude or ChatGPT), sets them, presses the button and checks the result. This fixes the retarget being stopped by the crash guard
-- It knows all Wrapline tools, free and Pro: what each does, how it is used and what it needs, even those not installed in your Maya
-- The free Wrapline tools are now detected too (before, only Wrapline Pro was)
+- Fix: when a Wrapline tool rebuilds its window after the settings are changed, the AI now finds the window, the settings and the button again right before pressing, so the press no longer fails with "already deleted"
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

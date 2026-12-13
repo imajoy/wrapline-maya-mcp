@@ -1605,7 +1605,6 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
     started = time.time()
     _tool_state.clear()
     _tool_state.update(state="running", tool=tool, button=target["label"], started=started)
-    button = target["_w"]
 
     def job():
         error = None
@@ -1614,7 +1613,21 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                 _stamp_bump()
                 cmds.undoInfo(openChunk=True, chunkName="Claude tool window")
                 try:
-                    button.click()
+                    # the window may have rebuilt itself since it was read: find it, the settings and the button again
+                    fresh = _open_tool_window(tool)
+                    if select:
+                        cmds.select(select, replace=True)
+                    QtWidgets.QApplication.processEvents()
+                    again, _ = _scan_window(fresh)
+                    for label, value in (options or {}).items():
+                        hit = [c for c in again if c["kind"] != "button" and _squash(c["label"]) == _squash(label)]
+                        if hit and not _set_control(hit[0], value):
+                            raise ValueError("%s could not be set to %s" % (label, value))
+                    again, _ = _scan_window(fresh)
+                    hit = [c for c in again if c["kind"] == "button" and _squash(c["label"]) == _squash(target["label"])]
+                    if not hit:
+                        raise RuntimeError("The %s button was not found again." % target["label"])
+                    hit[0]["_w"].click()
                     QtWidgets.QApplication.processEvents()
                 finally:
                     cmds.undoInfo(closeChunk=True)
@@ -1913,7 +1926,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.3"
+VERSION = "1.4.4"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
