@@ -113,6 +113,8 @@ try:
     notes = [l[2:].strip().replace("**", "") for l in block.splitlines() if l.startswith("- ")]
 except Exception:
     pass
+if len(notes) > 6:
+    sys.exit("build failed: docs/RELEASE_NOTES.md 'What's new' has %d items. Keep only this version's changes (6 or fewer); older ones belong in the README Changes list." % len(notes))
 REPO = "https://github.com/imajoy/wrapline-maya-mcp"
 meta = {
     "name": "Wrapline MCP for Maya",
