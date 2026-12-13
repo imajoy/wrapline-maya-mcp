@@ -1757,9 +1757,68 @@ def _studio_info(library=None):
     return info
 
 
-def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=None, comment="", overwrite=False, library=None):
+def _studio_thumbnail(kind, start=None, end=None, size=250, max_images=48):
+    """Take the preview picture(s) for a Studio Library item from the viewport with the controllers hidden.
+    Pose: one picture of the current frame. Animation: a picture sequence of the frame range.
+    Only the viewport display is changed for a moment and put back; the scene, selection and current frame stay as they were."""
+    import shutil, tempfile, math
+    panel = cmds.getPanel(withFocus=True)
+    if not panel or cmds.getPanel(typeOf=panel) != "modelPanel":
+        shown = [p for p in (cmds.getPanel(type="modelPanel") or []) if cmds.modelEditor(p, query=True, activeView=True)]
+        panel = shown[0] if shown else None
+    if not panel:
+        raise RuntimeError("no 3D viewport is open")
+    flags = ("nurbsCurves", "joints", "ikHandles", "locators", "handles", "manipulators", "selectionHiliteDisplay", "grid", "cameras", "lights", "deformers", "dynamics", "hairSystems", "follicles")
+    before = {}
+    for flag in flags:
+        try:
+            before[flag] = cmds.modelEditor(panel, query=True, **{flag: True})
+        except Exception:
+            pass
+    time0 = cmds.currentTime(query=True)
+    folder = tempfile.mkdtemp(prefix="wrapline_thumb_")
+    try:
+        for flag in before:
+            try:
+                cmds.modelEditor(panel, edit=True, **{flag: False})
+            except Exception:
+                pass
+        if kind == "animation":
+            lo, hi = int(round(start)), int(round(end))
+            step = max(1, int(math.ceil((hi - lo + 1) / float(max_images))))
+            frames = list(range(lo, hi + 1, step))
+        else:
+            frames = [int(round(time0))]
+        cmds.playblast(frame=frames, format="image", compression="jpg", quality=90, widthHeight=[size, size], percent=100,
+                       showOrnaments=False, viewer=False, forceOverwrite=True, filename=os.path.join(folder, "shot").replace("\\", "/"))
+        shots = sorted(f for f in os.listdir(folder) if f.lower().endswith(".jpg"))
+        if not shots:
+            raise RuntimeError("the viewport capture made no pictures")
+        if kind == "animation":
+            out = os.path.join(folder, "sequence")
+            os.makedirs(out)
+            for number, name in enumerate(shots, 1):
+                shutil.move(os.path.join(folder, name), os.path.join(out, "thumbnail.%04d.jpg" % number))
+            return {"path": out, "folder": folder, "images": len(shots), "step": step}
+        target = os.path.join(folder, "thumbnail.jpg")
+        shutil.move(os.path.join(folder, shots[0]), target)
+        return {"path": target, "folder": folder, "images": 1}
+    except Exception:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    finally:
+        for flag, value in before.items():
+            try:
+                cmds.modelEditor(panel, edit=True, **{flag: value})
+            except Exception:
+                pass
+        if cmds.currentTime(query=True) != time0:
+            cmds.currentTime(time0, edit=True)
+
+
+def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=None, comment="", overwrite=False, library=None, thumbnail=True):
     """Save a pose or an animation into the person's Studio Library, like its own Save button. The scene is not changed."""
-    import sys, re, time as _time
+    import sys, re, shutil, time as _time
     src, root = _studio_src(), _studio_root(library)
     if not src:
         raise RuntimeError("Studio Library was not found in this Maya (no shelf button runs it).")
@@ -1793,6 +1852,13 @@ def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=
             raise ValueError("%s already exists in that folder. Ask the person for another name or a yes to replace it, then pass overwrite=true." % os.path.basename(path))
         moved = path + "_replaced_" + _time.strftime("%Y%m%d_%H%M%S")
         os.rename(path, moved)  # the old one is kept, never deleted
+    shot, shot_note = None, "off"
+    if thumbnail:
+        try:
+            shot = _studio_thumbnail(kind, frame_range[0] if kind == "animation" else None, frame_range[1] if kind == "animation" else None)
+            shot_note = "controllers hidden, %d picture(s)" % shot["images"]
+        except Exception as error:
+            shot_note = "not captured: %s" % error
     added = False
     if src not in sys.path:
         sys.path.insert(0, src)
@@ -1801,13 +1867,19 @@ def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=
         from studiolibrarymaya import poseitem, animitem
         if kind == "pose":
             poseitem.PoseItem(path).save(nodes, comment=comment or "")
+            if shot:
+                shutil.copyfile(shot["path"], os.path.join(path, "thumbnail.jpg"))  # copied after the item exists
         else:
-            animitem.AnimItem(path).save(nodes, frameRange=frame_range, fileType="mayaBinary", comment=comment or "", bakeConnected=False)
+            animitem.AnimItem(path).save(nodes, frameRange=frame_range, fileType="mayaBinary", comment=comment or "", bakeConnected=False,
+                                         sequencePath=shot["path"] if shot else "")
     finally:
         if added and src in sys.path:
             sys.path.remove(src)
+        if shot:
+            shutil.rmtree(shot["folder"], ignore_errors=True)
     return {"saved": path.replace("\\", "/"), "kind": kind, "objects": len(nodes), "frames": list(frame_range) if kind == "animation" else None,
-            "kept_old_copy": moved, "note": "Studio Library shows it after its window refreshes. The scene was not changed."}
+            "thumbnail": shot_note, "kept_old_copy": moved,
+            "note": "Studio Library shows it after its window refreshes. The scene was not changed (the viewport display was put back)."}
 
 
 def _perform(request):
