@@ -31,6 +31,7 @@ jobs:
           TAG="v$VER"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip --clobber
+            gh release edit "$TAG" --title "Wrapline MCP for Maya $VER" --notes-file docs/RELEASE_NOTES.md --latest
           else
             gh release create "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip \
               --title "Wrapline MCP for Maya $VER" --notes-file docs/RELEASE_NOTES.md --latest
