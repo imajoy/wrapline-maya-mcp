@@ -40,7 +40,7 @@ def _token():
 
 
 LOCK_VAR = "claudeSafetyLock"
-LOCKED = "The safety lock protects joints and skin weights. Only you can turn it off: Claude menu > Safety lock."
+LOCKED = "The safety lock protects skin weights, the bone hierarchy, and bones, nodes and drivers from being deleted or rewired. Bones can still be selected, moved and keyed. Only you can turn it off: Claude menu > Safety lock."
 
 
 def _lock_on():
@@ -56,21 +56,54 @@ def _protected():
 
 @contextlib.contextmanager
 def _watch_rig():
-    """Collect the protected nodes that get edited, connected or deleted."""
+    """Collect the protected nodes that get a forbidden change while the lock is on.
+    Allowed on bones: select, move, rotate, scale and key them. Not allowed: any change to a skin cluster (weights, binding),
+    changing a bone's parent (the hierarchy), deleting a bone or skin cluster, and connecting or disconnecting anything on a
+    bone other than animation curves (constraints, expressions and other drivers)."""
     touched, callbacks = set(), []
     names = _protected() if _lock_on() else []
+    skins = set(cmds.ls(type="skinCluster", long=True) or [])
     kinds = om.MNodeMessage
     incoming = kinds.kConnectionMade | kinds.kConnectionBroken
 
     def changed(message, plug, other, name):
-        if message & kinds.kAttributeSet or (message & incoming and message & kinds.kIncomingDirection):
+        is_skin = name in skins
+        if message & kinds.kAttributeSet:
+            if is_skin:
+                touched.add(name)
+            return  # moving, rotating, scaling or keying a bone is allowed
+        if message & incoming and message & kinds.kIncomingDirection:
+            if not is_skin:
+                try:
+                    if other.node().hasFn(om.MFn.kAnimCurve):
+                        return  # keys on a bone are allowed
+                except Exception:
+                    pass
             touched.add(name)
+
+    joint_ids = {}  # node id -> name, for the bones whose parent must not change
+
+    def reparented(child, parent, data):
+        try:
+            key = om.MObjectHandle(child.node()).hashCode()
+        except Exception:
+            return
+        if key in joint_ids:
+            touched.add(joint_ids[key])
 
     try:
         for name in names:
             node = om.MSelectionList().add(name).getDependNode(0)
             callbacks.append(kinds.addAttributeChangedCallback(node, changed, name))
             callbacks.append(kinds.addNodePreRemovalCallback(node, lambda n, name: touched.add(name), name))
+            if name not in skins:
+                joint_ids[om.MObjectHandle(node).hashCode()] = name
+        if joint_ids:
+            try:
+                callbacks.append(om.MDagMessage.addParentAddedCallback(reparented))
+                callbacks.append(om.MDagMessage.addParentRemovedCallback(reparented))
+            except Exception:
+                pass  # a Maya without these callbacks: the other checks still run
         yield touched
     finally:
         for callback in callbacks:
@@ -706,7 +739,7 @@ def _set_keyframes(keys):
         raise RuntimeError("Too many keys in one call (%d, limit %d). Nothing was set, so Maya is safe. "
                            "Send a smaller batch, save, then send the next." % (len(keys), MAX_KEYS_PER_CALL))
     problems = []
-    protected = set(_protected()) if _lock_on() else set()
+    protected = set(cmds.ls(type="skinCluster", long=True) or []) if _lock_on() else set()  # bones may be keyed
     for key in keys:
         plug = "%s.%s" % (key["node"], key["attribute"])
         if not cmds.objExists(plug):
@@ -1583,7 +1616,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.1"
+VERSION = "1.4.2"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -1961,7 +1994,7 @@ def _add_menu():
     cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
     cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Safety lock (joints and skin)", checkBox=_lock_on(),
+    cmds.menuItem(label="Safety lock (skin, hierarchy, deleting)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
     cmds.menuItem(label="Auto-save Claude's work", checkBox=_autosave_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(AUTOSAVE_VAR, int(on))))

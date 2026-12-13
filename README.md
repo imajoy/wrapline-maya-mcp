@@ -17,7 +17,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 ## Why choose this Maya MCP
 
 - **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
-- **Careful with your work:** crash recovery copies, scene backups, and a safety lock for joints and skin weights
+- **Careful with your work:** crash recovery copies, scene backups, and a safety lock for skin weights, the bone hierarchy and deleting bones, nodes or drivers
 - **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
 - **Private:** no account, no Wrapline server, no data collected by Wrapline
@@ -29,7 +29,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Claude menu > Review animation > Fix all)
 - **Senior animator guidance:** built-in notes on animation principles, rigs, mocap and Maya workflow, and short suggestions after each piece of work
 - **Knows your tools:** detects Wrapline and Wrapline Pro tools, other useful tools (such as aTools) and the rig in the scene, and uses a matching tool only when the rig fits (for example AdvancedSkeleton Mocap Retarget); otherwise it works the plain way on controllers. This happens in the background, with no extra menu.
-- **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
+- **Rig safety:** finds animation controls; a safety lock blocks changes to skin weights and the bone hierarchy, and deleting or rewiring bones, nodes and drivers (bones can still be moved and keyed)
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
@@ -96,7 +96,7 @@ in a file on your computer, so work can continue in a later chat.
 
 ## Rig safety and checks
 
-- **Safety lock** (on by default): blocks Claude from changing joints and skin weights. Switch it in
+- **Safety lock** (on by default): blocks Claude from changing skin weights or the bone hierarchy, and from deleting or rewiring bones, nodes and drivers. Bones can still be selected, moved and keyed. Switch it in
   the Claude menu. It covers normal Maya commands; keep your backups.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.4.2:** The safety lock now matches how animators work: bones can be selected, moved, rotated, scaled, keyed and retargeted. Still blocked, and undone with a message: any change to a skin cluster, changing a bone's parent, deleting a bone or skin, and connecting or disconnecting a bone to anything other than animation curves (constraints, expressions, drivers). Menu label: Safety lock (skin, hierarchy, deleting).
 - **1.4.1:** Works without Wrapline Pro. `maya_detect_tools` also reads the person's Maya shelves (names and commands only, nothing is run) and lists other retarget, IK/FK and bake tools as `shelf_tools`. The retarget route is now: the Wrapline tool, then a shelf tool that can be run safely, then the built-in constraint bake, which needs no tool. The same order applies to other jobs.
 - **1.4.0:** The Wrapline retarget tool now runs in chunks of about 10 frames (the route from `maya_detect_tools` lists the chunks). Before, one long run hit the crash guard and the guide told the AI to give up on the tool; now a stopped chunk is undone and retried in smaller halves, and the AI checks the chunk boundaries at the end.
 - **1.3.9:** The Windows setup only cleans up a normal download (a folder inside Downloads, Desktop or Temp). It never deletes a folder that has a `KEEP_THIS_FOLDER.txt` file in it or in any folder above it, or that sits inside a `.git` project, and it says so when it leaves a folder in place.

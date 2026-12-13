@@ -7,7 +7,7 @@ description: Use when the person asks Claude to check, inspect, animate or chang
 - For long work (more than three steps), check `maya_plan` for unfinished steps, then save a plan of small steps before changing anything. Do and check one step at a time. If a step fails twice, skip it, carry on where safe, and say so.
 - Prefer the focused tools (`maya_find_nodes`, `maya_get_attributes`, `maya_get_animation`, `maya_set_keyframes`) over writing Python.
 - Carry a clear request through on your own: look, change, then check the result by reading values. Fix what is wrong before reporting.
-- Change only the controls the person named. Do not edit joints or skin weights unless asked.
+- Change only the controls the person named. Prefer controls; move or key bones only when asked. Never change skin weights or the bone hierarchy, or delete bones, nodes or drivers.
 - Save the scene after each piece of work is finished and checked (marking a plan step done saves it). Never save a wrong result; undo or fix it first. Do not save if the person asked you not to.
 - Ask before deleting nodes or overwriting other files.
 - If a change went wrong, use `maya_undo`. Tell the person where any backup was written.

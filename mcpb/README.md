@@ -17,7 +17,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 ## Why choose this Maya MCP
 
 - **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
-- **Careful with your work:** crash recovery copies, scene backups, and a safety lock for joints and skin weights
+- **Careful with your work:** crash recovery copies, scene backups, and a safety lock for skin weights, the bone hierarchy and deleting bones, nodes or drivers
 - **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
 - **Private:** no account, no Wrapline server, no data collected by Wrapline
@@ -27,7 +27,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 - **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
 - **Animation help:** read animation keys and flag likely pops, jumps and rotation flips
-- **Rig safety:** finds animation controls; a safety lock blocks changes to joints and skin weights
+- **Rig safety:** finds animation controls; a safety lock blocks changes to skin weights and the bone hierarchy, and deleting or rewiring bones, nodes and drivers (bones can still be moved and keyed)
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
@@ -92,7 +92,7 @@ in a file on your computer, so work can continue in a later chat.
 
 ## Rig safety and checks
 
-- **Safety lock** (on by default): blocks Claude from changing joints and skin weights. Switch it in
+- **Safety lock** (on by default): blocks Claude from changing skin weights or the bone hierarchy, and from deleting or rewiring bones, nodes and drivers. Bones can still be selected, moved and keyed. Switch it in
   the Claude menu. It covers normal Maya commands; keep your backups.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.

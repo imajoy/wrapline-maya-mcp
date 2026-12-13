@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Works without Wrapline Pro: when no Wrapline tool fits a job, the AI now looks for other tools for the same job on your Maya shelves (retarget, IK/FK match, bake) and uses one only if it can run it safely
-- If no other tool is found, or it fails, it does the job the built-in way and tells you which one it used. Nothing is run just to look
+- Safety lock updated: bones can now be selected, moved, rotated, scaled, keyed and retargeted. The lock still blocks any change to skin weights or the skin binding, changing a bone's parent (the hierarchy), deleting a bone or skin, and rewiring bones with constraints, expressions or other drivers
+- When the lock stops something, the whole command is undone and the message says which node was touched
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
