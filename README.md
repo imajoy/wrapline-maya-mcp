@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.3.8:** The hidden cleanup helper now closes itself as soon as the folder is gone (and gives up after about 3 minutes instead of 20), so nothing keeps running after setup.
 - **1.3.7:** Fixes the empty folder that could stay behind after setup: the cleanup helper started inside the folder it was deleting and kept it open itself. It now starts outside, so the extracted folder, its empty folders and the zip are removed. The same fix is applied to Remove.
 - **1.3.6:** The Windows setup now removes the extracted download, its empty folders and the zip right after you press a key to close the setup window, using a cleanup that runs once nothing is using the folder, so nothing is left behind.
 - **1.3.5:** The Windows setup now deletes the extracted download and the zip by default (no question), including the extra folder Windows makes when you use Extract All, and keeps trying until this window is closed so nothing is left behind. It keeps its own copy in `%LOCALAPPDATA%\Wrapline\Setup`, even when Maya, Claude or ChatGPT is not installed yet.

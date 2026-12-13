@@ -16,7 +16,7 @@ After setup
 
 What's new
 - Windows: fixes the empty folder that could stay behind after setup, so the extracted folder, its empty folders and the zip are really removed
-- Windows: the same fix for Remove, which could leave its own folders behind
+- Windows: the cleanup helper closes itself as soon as it is done, and Remove no longer leaves its own folders behind
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

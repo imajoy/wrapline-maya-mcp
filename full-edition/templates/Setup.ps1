@@ -522,8 +522,8 @@ try {
             Say "  Deleting this folder to save space: $top" 'DarkGray'
             foreach ($z in $zips) { Say "  Deleting the zip file: $z" 'DarkGray' }
             Say '  It is removed right after you press a key to close this window.' 'Green'
-            # a hidden helper keeps trying until the folder is free (this window holds it open until it is closed)
-            $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,600) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
+            # a hidden helper keeps trying until the folder is free, then it closes itself (it gives up after about 3 minutes)
+            $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,90) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
             foreach ($z in $zips) { $cmd += ' & del /f /q "' + $z + '" 2>nul' }
             # the helper must start OUTSIDE the folder it deletes: a program whose working folder is the folder keeps it open
             Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden -WorkingDirectory $env:TEMP
