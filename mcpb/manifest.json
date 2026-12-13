@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -43,6 +43,14 @@
     {
       "name": "maya_detect_tools",
       "description": "Find installed Wrapline and other tools and the rig type, and pick the best retarget route."
+    },
+    {
+      "name": "maya_tool_window",
+      "description": "Open a Wrapline tool window and read its settings."
+    },
+    {
+      "name": "maya_run_tool_window",
+      "description": "Set a Wrapline tool window like a person would and press its button."
     },
     {
       "name": "maya_plan",

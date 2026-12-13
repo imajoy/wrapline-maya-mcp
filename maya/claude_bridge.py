@@ -928,7 +928,7 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-CHANGING = ("python", "set_keyframes", "undo", "fix")
+CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run")
 _recovered = {}  # scene -> (time, file)
 
 
@@ -1103,12 +1103,12 @@ def _handle(request):
             raise RuntimeError("Could not save the backup as a new version, so nothing was changed: %s" % exc)
     with _journal(action):
         reply = _perform(request)
-    if action in CHANGING and action != "undo":
+    if action in CHANGING and action not in ("undo", "tool_run"):  # a tool run is marked done when it finishes
         _mark_done()
     if promoted and isinstance(reply, dict):
         reply["now_working_in"] = promoted
         reply["note"] = "The open file was a backup copy, so it was saved as a new version first."
-    if action in CHANGING and action != "undo" and _autosave_on() and cmds.file(query=True, sceneName=True):
+    if action in CHANGING and action not in ("undo", "tool_run") and _autosave_on() and cmds.file(query=True, sceneName=True):
         _schedule_save()
     return reply
 
@@ -1139,15 +1139,59 @@ def _schedule_save():
 
 # ---------------------------------------------------------------- tools and rig detection (read only)
 # Wrapline tools that can run without opening a window. Everything else found is listed with how to open it.
-WRAPLINE_HEADLESS = {
+WRAPLINE_PACKAGES = (("ajoy_tools", "pro"), ("wrapline", "free"))  # Python package, edition
+# Every Wrapline tool, free and Pro, so the AI knows what exists even when it is not installed in this Maya.
+# id: (edition, title, category, what it does, how it is used, what it needs)
+WRAPLINE_CATALOG = {
+    "ik_fk_snap": ("free", "IK / FK Snap", "Animation", "Match arm IK and FK controls with saved rig presets.",
+                   "Assign controls, choose the elbow axis and validate. Snap matches the pose; it does not automatically key or change the rig IK/FK switch.",
+                   "Five writable arm controls: shoulder, elbow, wrist, IK wrist and pole vector."),
+    "multi_swapper": ("free", "Multi Swapper", "Animation", "Moves your animation onto locators and back, keying only the frames you already keyed.", "", ""),
+    "layer_prefix": ("free", "Layer Prefix Remover", "Scene Utilities", "Remove or replace a prefix on display and legacy render layers.",
+                     "Enter the exact starting prefix and optional replacement. Default, locked and referenced layers are skipped. Render Setup collections are not included.",
+                     "Display layers or legacy render layers in the open scene."),
+    "udim_preview": ("free", "UDIM Preview", "Scene Utilities", "Generate texture tile previews at your chosen quality.",
+                     "Choose quality and generate previews for every UDIM file node in the scene. This regenerates previews; it does not convert textures to UDIM.",
+                     "File texture nodes with UV tiling already enabled."),
+    "advancedskeleton_mocap_retarget": ("pro", "AdvancedSkeleton Mocap Retarget", "Animation",
+                     "Retarget mocap onto AdvancedSkeleton rigs with matched IK and FK, locked feet and clean fingers.",
+                     "Select the mocap Hips, choose FK or IK for arms, legs and spine, then click Retarget. Only animation controllers are keyed; joints, constraints and skinning are never changed.",
+                     "An AdvancedSkeleton rig and a mocap skeleton with animated Hips in the scene."),
+    "advanced_ik_fk_switch": ("pro", "Advanced IK FK Switch", "Animation", "Switch between IK and FK Controls", "", ""),
+    "rebake_ik_space": ("pro", "Rebake IK Space", "Animation", "Move an IK control into a new space and keep its animation.",
+                     "Select the control(s), choose a mode (follow a new parent, finalize to the real parent, or bake to world) and run. The animation is baked through a locator so the motion stays the same.",
+                     "Animated IK controls, ideally with an offset group above each control."),
+    "fbx_exporter": ("pro", "FBX Exporter", "Export & Review", "Export rig assets, deformation joints and cameras by shot.",
+                     "Choose project path and shot, refresh assets, then select the rigs to export. Output: Shot_###/Fbx. Existing filenames may be overwritten.",
+                     "Maya fbxmaya plug-in (loaded on export)."),
+    "alembic_exporter": ("pro", "Alembic Exporter", "Export & Review", "Export geometry and cameras with UVs, visibility and face sets.",
+                     "Set project and shot, assign asset categories, choose cameras and overwrite policy. Face sets carry assignment names, not full shader networks.",
+                     "Maya AbcExport plug-in (loaded on export)."),
+    "playblast": ("pro", "Playblast", "Export & Review", "Capture camera previews with resolution presets and audio.",
+                     "Choose a shot camera, range, output folder and codec. Camera pan/zoom is restored after capture. Existing output can be overwritten.",
+                     "Maya viewport and available codecs. FFmpeg/FFprobe optional for audio verification."),
+    "audio_exporter": ("pro", "Audio Exporter", "Export & Review", "Extract WAV audio from video shots and optionally import it into Maya.",
+                     "Drag in videos and choose output naming. Produces 48 kHz stereo PCM WAV. Import into Maya sets scene timing to 30 fps. Existing WAV outputs are overwritten.",
+                     "FFmpeg required; browse to ffmpeg.exe or set FFMPEG_PATH."),
+    "rivet": ("pro", "Rivet", "Rigging", "Attach a locator to a polygon or NURBS surface.",
+                     "Run on the selected components. Creates a locator and supporting surface nodes in one Maya undo chunk.",
+                     "Select two edges on one mesh, or one NURBS surface point."),
+    "drag_drop": ("pro", "Drag & Drop", "Scene Utilities", "Drop files into Maya and choose what happens: import, reference, open, or collect in the Bucket.",
+                     "Starts by itself with Maya. Drop .ma .mb .fbx .abc .obj or .usd files into Maya to get the drop panel. This button opens the Bucket and Recent files window. Hold Ctrl (Cmd on a Mac) while dropping to always show the panel.",
+                     "Maya 2023 or newer."),
+    "hotkey_manager": ("pro", "Hotkey Manager", "Scene Utilities", "Inspect, export, import and apply custom Maya hotkeys.",
+                     "Preview imported JSON before applying. This changes active hotkeys. Revert reapplies a snapshot; it is not a full undo of newly introduced commands.",
+                     "Maya runtime commands and an editable hotkey set."),
+    "revert": ("pro", "Revert to Last Saved", "Scene Utilities", "Reload the last saved scene with a backup of unsaved work.",
+                     "Runs a scene operation, not an editor window. Unsaved changes require confirmation. Revert is cancelled if a required safety backup cannot be written.",
+                     "A scene that has already been saved to disk."),
+}
+WRAPLINE_WINDOWS = {  # what is known about a Wrapline tool's window: the button that starts the job and sensible settings
     "advancedskeleton_mocap_retarget": {
-        "function": "retarget",
+        "press": "Retarget",
         "needs": "an AdvancedSkeleton rig and a mocap skeleton with Mixamo-style joint names and animated Hips",
-        "run": ("from ajoy_tools.tool.advancedskeleton_mocap_retarget import core\n"
-                "result = core.retarget(start=START, end=END, arms='FK', legs='IK', spine='FK')   # keys controllers only; "
-                "run one chunk per call (see the route's chunks, replace START and END); "
-                "select the mocap Hips first if the scene has several skeletons"),
-        "chunk_frames": 10,
+        "recommended": {"Arms": "FK", "Legs": "IK", "Spine": "FK"},
+        "select_first": "the mocap Hips joint (the retarget route names it); keys controllers only",
     },
 }
 OUTSIDE_MODULES = (  # python module name, what to call it
@@ -1167,37 +1211,48 @@ def _has_module(name):
 
 
 def _wrapline_tools():
-    """Wrapline or Wrapline Pro, if installed in this Maya: what it is and every tool it holds."""
+    """Wrapline (free) and Wrapline Pro, whichever are installed in this Maya: every tool each holds, and the known ones that are not here."""
     import importlib
     import pkgutil
-    result = {"installed": False, "product": None, "edition": None, "version": None, "tools": []}
-    try:
-        base = importlib.import_module("ajoy_tools")
-        consts = importlib.import_module("ajoy_tools.constants")
-        package = importlib.import_module("ajoy_tools.tool")
-    except Exception:
-        base = consts = package = None
-    if package is not None:
-        result.update(installed=True, product=getattr(consts, "PRODUCT_NAME", "Wrapline"),
-                      edition="pro" if getattr(consts, "PRO", False) else "free", version=getattr(base, "VERSION", None))
+    result = {"installed": False, "product": None, "edition": None, "version": None, "editions": [], "tools": []}
+    products = []
+    for package_name, edition in WRAPLINE_PACKAGES:
+        try:
+            base = importlib.import_module(package_name)
+            consts = importlib.import_module(package_name + ".constants")
+            package = importlib.import_module(package_name + ".tool")
+        except Exception:
+            continue
+        result["installed"] = True
+        result["editions"].append(edition)
+        products.append(getattr(consts, "PRODUCT_NAME", package_name))
+        if result["version"] is None:
+            result["version"] = getattr(base, "VERSION", None)
         for mod in pkgutil.iter_modules(package.__path__):
             meta = {}
             try:
-                meta = getattr(importlib.import_module("ajoy_tools.tool.%s.constants" % mod.name), "TOOL_INFO", {}) or {}
+                meta = getattr(importlib.import_module("%s.tool.%s.constants" % (package_name, mod.name)), "TOOL_INFO", {}) or {}
             except Exception:
                 pass
-            entry = {"id": mod.name, "title": meta.get("label") or mod.name, "does": meta.get("description"),
-                     "needs": meta.get("requirements"),
-                     "open_window": "import ajoy_tools.tool.%s as t; t.launch()" % mod.name}
-            if mod.name in WRAPLINE_HEADLESS:
-                entry["run_without_window"] = WRAPLINE_HEADLESS[mod.name]
+            known = WRAPLINE_CATALOG.get(mod.name)
+            entry = {"id": mod.name, "edition": edition, "title": meta.get("label") or (known[1] if known else mod.name),
+                     "category": meta.get("category") or (known[2] if known else None),
+                     "does": meta.get("description") or (known[3] if known else None),
+                     "usage": meta.get("usage") or (known[4] if known else None),
+                     "needs": meta.get("requirements") or (known[5] if known else None),
+                     "open_window": "import %s.tool.%s as t; t.launch()" % (package_name, mod.name)}
+            entry["use_window"] = dict(WRAPLINE_WINDOWS.get(mod.name, {}), how="maya_tool_window shows its window and settings, then maya_run_tool_window sets them and presses the button")
             result["tools"].append(entry)
+    result["product"] = " + ".join(products) or None
+    result["edition"] = "pro" if "pro" in result["editions"] else ("free" if result["editions"] else None)
     have = {t["id"] for t in result["tools"]}
-    for name, spec in WRAPLINE_HEADLESS.items():  # the same tool installed as a plain script
+    for name in WRAPLINE_WINDOWS:  # the same tool installed as a plain script: it can be opened, but not driven
         if name not in have and _has_module(name):
-            result["tools"].append({"id": name, "title": name, "source": "script", "run_without_window": {
-                "needs": spec["needs"], "run": spec["run"].replace("from ajoy_tools.tool.%s import core" % name, "import %s as core" % name)}})
+            result["tools"].append({"id": name, "title": name, "source": "script", "open_window": "import %s as t; t.show()" % name})
             result["installed"] = True
+    result["known_not_installed"] = [
+        {"id": key, "edition": v[0], "title": v[1], "category": v[2], "does": v[3], "usage": v[4], "needs": v[5]}
+        for key, v in WRAPLINE_CATALOG.items() if key not in have]
     return result
 
 
@@ -1297,7 +1352,7 @@ def _detect_tools():
     rigs = _detect_rigs()
     shelf = _shelf_tools()
     shelf_retarget = [t for t in shelf if t["job"] == "retarget"]
-    has_tool = any(t["id"] == "advancedskeleton_mocap_retarget" for t in wrapline["tools"])
+    has_tool = any(t["id"] == "advancedskeleton_mocap_retarget" and t.get("source") != "script" for t in wrapline["tools"])
     as_rigs = [r for r in rigs if r["type"] == "AdvancedSkeleton"]
     mocap = [r for r in rigs if r["type"] == "MixamoStyleSkeleton" and r.get("complete")]
     hik = [r for r in rigs if r["type"] == "HumanIK"]
@@ -1321,11 +1376,9 @@ def _detect_tools():
         if chosen:
             route["select_before_running"] = chosen["root"]
             route["frame_range"] = chosen.get("frames")
-            rng = chosen.get("frames")
-            if rng and len(rng) == 2:  # the tool runs in small chunks so the crash guard is never hit
-                size, first, last = WRAPLINE_HEADLESS["advancedskeleton_mocap_retarget"]["chunk_frames"], int(rng[0]), int(rng[1])
-                route["chunks"] = [[a, min(a + size - 1, last)] for a in range(first, last + 1, size)]
-                route["chunk_note"] = "Run the tool once per chunk, in order, with start and end set to the chunk. If the guard stops one, it is undone: split that chunk in half and run it again."
+            route["method"] = ("maya_tool_window (tool advancedskeleton_mocap_retarget) to read the window and its settings, ask the person "
+                               "for the settings, then maya_run_tool_window with select = the Hips above. The tool runs from its own window "
+                               "like a person pressing Retarget; it cannot run inside maya_execute_python (the crash guard stops it).")
         if choice:
             route["ask_first"] = choice
         if len(as_rigs) > 1:
@@ -1344,6 +1397,242 @@ def _detect_tools():
     return {"wrapline": wrapline, "outside_tools": outside, "humanik_plugin_loaded": hik_loaded,
             "rigs": rigs, "shelf_tools": shelf, "retarget_route": route,
             "note": "Names only were read. Nothing in the scene was changed."}
+
+
+# ---------------------------------------------------------------- Wrapline tool windows: read the window, set it, press its button
+try:
+    from PySide2 import QtWidgets, QtCore
+except Exception:
+    try:
+        from PySide6 import QtWidgets, QtCore
+    except Exception:
+        QtWidgets = QtCore = None
+
+_tool_state = {"state": "idle"}  # idle, running, done, failed
+ASK_BEFORE_PRESS = ("revert", "delete", "remove", "uninstall", "reset", "clear", "replace", "overwrite")
+
+
+def _squash(text):
+    return re.sub(r"[^a-z0-9]", "", str(text).lower())
+
+
+def _wrapline_tool(tool_id):
+    found = [t for t in _wrapline_tools()["tools"] if t["id"] == tool_id and t.get("source") != "script"]
+    if not found:
+        names = ", ".join(t["id"] for t in _wrapline_tools()["tools"] if t.get("source") != "script")
+        raise ValueError("%s is not a Wrapline tool installed in this Maya. Installed: %s" % (tool_id, names or "none"))
+    return found[0]
+
+
+def _open_tool_window(tool_id):
+    """Open the tool's own window (the same as its menu item) and return it."""
+    import importlib
+    if QtWidgets is None:
+        raise RuntimeError("This Maya has no Qt for Python, so tool windows cannot be read.")
+    entry = _wrapline_tool(tool_id)
+    package = entry["open_window"].split()[1].split(".tool.")[0]
+    before = {(type(w).__name__, w.objectName()) for w in QtWidgets.QApplication.topLevelWidgets() if w.isVisible()}
+    importlib.import_module("%s.tool.%s" % (package, tool_id)).launch()
+    QtWidgets.QApplication.processEvents()
+    shown = [w for w in QtWidgets.QApplication.topLevelWidgets() if w.isVisible()]
+    for w in shown:
+        if _squash(w.objectName()) == _squash(tool_id):
+            return w
+    fresh = [w for w in shown if (type(w).__name__, w.objectName()) not in before]
+    if fresh:
+        return fresh[0]
+    raise RuntimeError("The window of %s did not open (it may be an action without a window)." % tool_id)
+
+
+def _in_segment(widget):
+    parent = widget.parent()
+    while parent is not None:
+        if "segment" in type(parent).__name__.lower():
+            return True
+        parent = parent.parent()
+    return False
+
+
+def _scan_window(win):
+    """Every setting and button in a tool window: choices, switches, lists, numbers, text and buttons."""
+    everything = win.findChildren(QtWidgets.QWidget)
+    labels = [w for w in everything if isinstance(w, QtWidgets.QLabel) and w.text().strip() and w.isVisible()]
+
+    def top(w):
+        return w.mapTo(win, QtCore.QPoint(0, 0))
+
+    def label_of(w):
+        best, gap = None, 1e9
+        for lab in labels:
+            if abs((top(lab).y() + lab.height() / 2.0) - (top(w).y() + w.height() / 2.0)) <= 22 and top(lab).x() < top(w).x():
+                if top(w).x() - top(lab).x() < gap:
+                    best, gap = lab.text().strip(), top(w).x() - top(lab).x()
+        return best
+
+    found = []
+    for w in everything:
+        if not w.isVisible() or not w.isEnabled():
+            continue
+        name = type(w).__name__
+        if "segment" in name.lower():
+            buttons = [b for b in w.findChildren(QtWidgets.QAbstractButton) if b.text().strip()]
+            found.append({"kind": "choice", "label": label_of(w) or w.objectName() or "choice", "options": [b.text().strip() for b in buttons],
+                          "current": next((b.text().strip() for b in buttons if b.isChecked()), None), "_w": buttons, "_y": top(w).y(), "_x": top(w).x()})
+        elif _in_segment(w):
+            continue
+        elif isinstance(w, QtWidgets.QComboBox):
+            found.append({"kind": "list", "label": label_of(w) or w.objectName() or "list", "options": [w.itemText(i) for i in range(w.count())],
+                          "current": w.currentText(), "_w": w, "_y": top(w).y(), "_x": top(w).x()})
+        elif isinstance(w, (QtWidgets.QSpinBox, QtWidgets.QDoubleSpinBox)):
+            found.append({"kind": "number", "label": label_of(w) or w.objectName() or "number", "current": w.value(),
+                          "min": w.minimum(), "max": w.maximum(), "_w": w, "_y": top(w).y(), "_x": top(w).x()})
+        elif isinstance(w, QtWidgets.QLineEdit):
+            found.append({"kind": "text", "label": label_of(w) or w.objectName() or "text", "current": w.text(), "_w": w, "_y": top(w).y(), "_x": top(w).x()})
+        elif isinstance(w, QtWidgets.QAbstractButton):
+            text = w.text().strip()
+            if not text or text in ("\u2715", "\u00d7", "x", "X"):
+                continue
+            if w.isCheckable():
+                found.append({"kind": "switch", "label": text, "current": bool(w.isChecked()), "_w": w, "_y": top(w).y(), "_x": top(w).x()})
+            else:
+                found.append({"kind": "button", "label": text, "_w": w, "_y": top(w).y(), "_x": top(w).x()})
+    found.sort(key=lambda c: (c["_y"], c["_x"]))
+    hint = next((lab.text().strip() for lab in labels if lab.objectName().lower() == "hint"), None)
+    return found, hint
+
+
+def _public(controls):
+    return [{k: v for k, v in c.items() if not k.startswith("_")} for c in controls]
+
+
+def _tool_window(tool):
+    """Open a Wrapline tool's window and describe it, so the person can be asked for the settings. Nothing is run."""
+    entry = _wrapline_tool(tool)
+    win = _open_tool_window(tool)
+    controls, hint = _scan_window(win)
+    spec = WRAPLINE_WINDOWS.get(tool, {})
+    recommended = dict(spec.get("recommended", {}))
+    settings = [c for c in controls if c["kind"] in ("choice", "list", "number", "text")]
+    switches = [c for c in controls if c["kind"] == "switch"]
+    buttons = [c["label"] for c in controls if c["kind"] == "button"]
+    questions = []
+    for c in settings:
+        question = {"setting": c["label"], "current": c["current"]}
+        if c.get("options"):
+            question["options"] = c["options"]
+        if c["label"] in recommended:
+            question["recommended"] = recommended[c["label"]]
+        questions.append(question)
+    return {
+        "tool": tool, "title": entry["title"], "what_it_does": entry.get("does"), "how_it_is_used": entry.get("usage"), "needs": entry.get("needs"),
+        "window_hint": hint, "press_to_start": spec.get("press") or (buttons[0] if len(buttons) == 1 else None), "buttons": buttons,
+        "settings_to_ask": questions, "switches": [{"setting": c["label"], "on": c["current"]} for c in switches],
+        "select_first": spec.get("select_first"),
+        "ask_the_person": ("Ask for the settings_to_ask in one go before running, unless the person already named them: one question per setting, "
+                           "its options as the choices, the recommended one first and marked. In Claude use a multiple-choice question; in ChatGPT "
+                           "or anywhere else write one short message with numbered options and wait. Mention the switches in a single line "
+                           "(their current state) and change one only if the person wants. Then call maya_run_tool_window."),
+        "note": "The window is now open in Maya. Nothing was run and nothing in the scene was changed.",
+    }
+
+
+def _set_control(control, value):
+    kind, w = control["kind"], control["_w"]
+    want = str(value).strip()
+    if kind == "choice":
+        for button in w:
+            if button.text().strip().lower() == want.lower():
+                if not button.isChecked():
+                    button.click()
+                return button.isChecked()
+        return False
+    if kind == "list":
+        index = w.findText(want, QtCore.Qt.MatchFixedString)
+        if index < 0:
+            return False
+        w.setCurrentIndex(index)
+        return True
+    if kind == "number":
+        w.setValue(float(value))
+        return True
+    if kind == "text":
+        w.setText(want)
+        return True
+    if kind == "switch":
+        on = want.lower() in ("1", "true", "on", "yes")
+        if bool(w.isChecked()) != on:
+            w.click()
+        return bool(w.isChecked()) == on
+    return False
+
+
+def _run_tool_window(tool, options=None, press=None, select=None, confirmed=False):
+    """Set a Wrapline tool's window like a person would and press its button. The tool's own code then runs, the same as a click."""
+    if _tool_state.get("state") == "running":
+        raise RuntimeError("A Wrapline tool is already running (%s). Wait for it to finish; maya_status shows it." % _tool_state.get("tool"))
+    entry = _wrapline_tool(tool)
+    win = _open_tool_window(tool)
+    if select:
+        missing = [n for n in select if not cmds.objExists(n)]
+        if missing:
+            raise ValueError("Cannot select, these do not exist: %s" % ", ".join(missing))
+        cmds.select(select, replace=True)
+        QtWidgets.QApplication.processEvents()
+    controls, _ = _scan_window(win)
+    problems, applied = [], {}
+    for label, value in (options or {}).items():
+        match = [c for c in controls if c["kind"] != "button" and _squash(c["label"]) == _squash(label)]
+        if not match:
+            problems.append("no setting called %s" % label)
+        elif _set_control(match[0], value):
+            applied[label] = value
+        else:
+            problems.append("%s cannot be set to %s (options: %s)" % (label, value, ", ".join(match[0].get("options", [])) or "-"))
+    if problems:
+        raise ValueError("Nothing was run. " + "; ".join(problems))
+    controls, _ = _scan_window(win)
+    wanted = press or WRAPLINE_WINDOWS.get(tool, {}).get("press")
+    buttons = [c for c in controls if c["kind"] == "button"]
+    if not wanted and len(buttons) == 1:
+        wanted = buttons[0]["label"]
+    target = next((c for c in buttons if wanted and _squash(c["label"]) == _squash(wanted)), None)
+    if target is None:
+        raise ValueError("Nothing was run. Say which button to press (press=...). Buttons: %s" % ", ".join(c["label"] for c in buttons))
+    if any(word in target["label"].lower() for word in ASK_BEFORE_PRESS) and not confirmed:
+        raise ValueError("Nothing was run. %s can lose or replace work. Ask the person first, then call again with confirmed=true." % target["label"])
+    backup = _auto_backup()
+    shown = {c["label"]: c.get("current") for c in controls if c["kind"] in ("choice", "list", "number", "text", "switch")}
+    started = time.time()
+    _tool_state.clear()
+    _tool_state.update(state="running", tool=tool, button=target["label"], started=started)
+    button = target["_w"]
+
+    def job():
+        error = None
+        try:
+            with _journal("python"):
+                _stamp_bump()
+                cmds.undoInfo(openChunk=True, chunkName="Claude tool window")
+                try:
+                    button.click()
+                    QtWidgets.QApplication.processEvents()
+                finally:
+                    cmds.undoInfo(closeChunk=True)
+            _mark_done()
+        except BaseException as exc:
+            error = "%s: %s" % (type(exc).__name__, exc)
+        _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
+        try:
+            if _autosave_on() and cmds.file(query=True, sceneName=True):
+                _schedule_save()
+        except Exception:
+            pass
+
+    _later(job, 0.5)  # runs after this command has finished, like a person clicking: the crash guard does not cover it
+    return {"started": True, "tool": tool, "pressing": target["label"], "settings_now": shown, "auto_backup": backup,
+            "next": ("The tool is running inside Maya and Maya may look frozen until it finishes. Call maya_status once in a while (it answers while Maya is busy): "
+                     "tool_run.state goes from running to done. Then check the result with maya_check_animation and maya_get_animation. "
+                     "Maya's crash guard does not cover this run, and the safety lock does not watch it; the tool is Wrapline's own. maya_undo reverts it.")}
 
 
 def _perform(request):
@@ -1372,6 +1661,8 @@ def _perform(request):
         "suggest": _suggest,
         "fix": _fix_animation,
         "detect": _detect_tools,
+        "tool_window": _tool_window,
+        "tool_run": _run_tool_window,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -1395,14 +1686,20 @@ def _status():
     """Answered without Maya's main thread, so it works while Maya is busy."""
     with _guard:
         running, since, last = _state["running"], _state["since"], _state["last"]
+    tool_run = {k: v for k, v in _tool_state.items() if k in ("state", "tool", "button", "seconds", "error")}
+    if _tool_state.get("state") == "running":
+        tool_run["seconds"] = int(time.time() - _tool_state.get("started", time.time()))
     return {"bridge_version": VERSION, "running": running,
             "running_seconds": int(time.time() - since) if running else 0,
-            "last_finished": last}
+            "last_finished": last, "tool_run": tool_run}
 
 
 def _run_guarded(request):
     """Run on Maya's main thread, but never leave Claude waiting on a stuck Maya."""
     action = request.get("action")
+    if _tool_state.get("state") == "running":
+        return {"ok": False, "error": "A Wrapline tool (%s) is still running inside Maya, so nothing new was sent. "
+                "Call maya_status and wait until tool_run.state is done." % _tool_state.get("tool")}
     started, done = threading.Event(), threading.Event()
     job = {"cancelled": False, "reply": None}
     with _guard:
@@ -1616,7 +1913,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.2"
+VERSION = "1.4.3"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

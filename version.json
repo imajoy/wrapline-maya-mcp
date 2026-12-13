@@ -1,12 +1,13 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.2",
+  "version": "1.4.3",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Safety lock updated: bones can now be selected, moved, rotated, scaled, keyed and retargeted. The lock still blocks any change to skin weights or the skin binding, changing a bone's parent (the hierarchy), deleting a bone or skin, and rewiring bones with constraints, expressions or other drivers",
-    "When the lock stops something, the whole command is undone and the message says which node was touched"
+    "The AI now runs Wrapline tools from their own window, like a person: it opens the window, asks you for the settings with options (in Claude or ChatGPT), sets them, presses the button and checks the result. This fixes the retarget being stopped by the crash guard",
+    "It knows all Wrapline tools, free and Pro: what each does, how it is used and what it needs, even those not installed in your Maya",
+    "The free Wrapline tools are now detected too (before, only Wrapline Pro was)"
   ]
 }
