@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.4.7:** When a tool is run from its window, the nodes are selected first, the MCP waits about a second so the tool notices them, checks the selection and only then presses the button. Before, the press came in the same instant and the Retarget stopped after a few frames. The guide now says screen control is a last resort, used for one click the bridge cannot do and then given back.
 - **1.4.6:** The aTools "Animation Crash Recovery" pop-up is answered with "Maybe Later" automatically (it never presses Load). The check runs every 1.5 seconds from the moment the plug-in loads, whether or not the bridge is on, and only looks for that one pop-up.
 - **1.4.5:** Action tools (Revert to Last Saved) work through `maya_run_tool_window`: their confirm pop-up is found and its button pressed by the MCP, after the person said yes in chat. Before, the pop-up waited for a click and Maya looked stuck.
 - **1.4.4:** Fix for running a tool from its window: the window can rebuild itself after the settings are set, which made the Retarget press fail with "Internal C++ object already deleted". The window, settings and button are now found again right before the press.

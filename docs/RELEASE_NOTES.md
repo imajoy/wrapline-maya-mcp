@@ -15,7 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- The aTools "Animation Crash Recovery" pop-up (newer animation, Load / Maybe Later) is now answered automatically with "Maybe Later", so it no longer blocks Maya or the AI. It never presses Load
+- Running a tool from its window now selects the nodes first, waits a moment so the tool sees them, checks the selection and only then presses the button (the Retarget stopped after a few frames when pressed too fast)
+- The AI uses screen control only as a last resort, for one click the bridge cannot do, and goes straight back to the bridge
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

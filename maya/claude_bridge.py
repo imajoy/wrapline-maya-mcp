@@ -1668,6 +1668,14 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                     fresh = _open_tool_window(tool)
                     if select:
                         cmds.select(select, replace=True)
+                        # give the tool time to notice the selection, like a person who selects and then clicks
+                        for _ in range(15):
+                            QtWidgets.QApplication.processEvents()
+                            time.sleep(0.1)
+                        chosen = [n.split("|")[-1] for n in (cmds.ls(selection=True, long=True) or [])]
+                        wanted = [n.split("|")[-1] for n in select]
+                        if chosen != wanted:
+                            raise RuntimeError("The selection changed before the press: %s" % chosen)
                     QtWidgets.QApplication.processEvents()
                     again, _ = _scan_window(fresh)
                     for label, value in (options or {}).items():
@@ -1977,7 +1985,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.6"
+VERSION = "1.4.7"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

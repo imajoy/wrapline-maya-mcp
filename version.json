@@ -1,11 +1,12 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "The aTools \"Animation Crash Recovery\" pop-up (newer animation, Load / Maybe Later) is now answered automatically with \"Maybe Later\", so it no longer blocks Maya or the AI. It never presses Load"
+    "Running a tool from its window now selects the nodes first, waits a moment so the tool sees them, checks the selection and only then presses the button (the Retarget stopped after a few frames when pressed too fast)",
+    "The AI uses screen control only as a last resort, for one click the bridge cannot do, and goes straight back to the bridge"
   ]
 }
