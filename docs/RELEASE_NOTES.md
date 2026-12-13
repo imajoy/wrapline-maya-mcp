@@ -15,9 +15,9 @@ After setup
 3. Say: check Maya
 
 What's new
-- Studio Library: the AI can now save a pose or an animation into your Studio Library under the name you give, after asking you for the type, name, folder, controllers and frame range. It never replaces an existing name without your yes
-- Tools run from their window now select the Hips first and open the window afterwards, so the Retarget no longer fails with "Window already deleted"
-- The AI always asks you for a tool's options before running it, and uses screen control only as a last resort for one click
+- Studio Library previews: a saved animation gets a picture sequence and a saved pose gets a picture, both taken with the controllers hidden (your viewport is put back afterwards)
+- Auto-save now waits until Maya is idle (no step or tool running, not playing, left alone for 5 seconds), and your work is saved before each step that changes the scene, so a crash loses at most one step
+- When a job depends on how something should look (finger poses, expressions), the AI reads the character first and, if Pinterest is connected in Claude or ChatGPT, collects references before building the pose
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
