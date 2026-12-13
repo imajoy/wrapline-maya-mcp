@@ -15,7 +15,10 @@ After setup
 3. Say: check Maya
 
 What's new
-- When everything is installed, setup offers to delete the download folder (never while something is still to do), and keeps a remover in your user folder
+- Windows: setup keeps its own small copy, so you can delete the extracted folder and the zip right away, even if Maya, Claude or ChatGPT is not installed yet
+- Windows: run setup again any time and choose Update or Repair (Repair removes the tool from Maya, Claude and ChatGPT first, then installs it again)
+- Windows: a step counter and progress bar show that setup is still working
+- Setup offers to delete the download folder and keeps a remover in your user folder
 - Clearer start on Windows: it checks the download was fully extracted, works on PCs where PowerShell is not on the PATH, and saves a log file on the Desktop if setup fails
 - Setup finds the folder Claude really uses, installs there, checks the result and tells you which folder it used
 - Remove works while Claude, ChatGPT and Maya are open, and cleans every old location

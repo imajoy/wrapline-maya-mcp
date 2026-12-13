@@ -12,7 +12,8 @@ WHAT YOU NEED
     ChatGPT:  https://openai.com/chatgpt/download
     (Microsoft Store: choose the app named "ChatGPT", the one with ChatGPT Work and Codex.
      Not "ChatGPT Classic" and not the Beta.)
-  Maya can be installed later: the setup tells you, and you run it again after opening Maya once.
+  Maya can be installed later: the setup tells you. After you install Maya and open it once, double-click
+  %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat  (the download is not needed for this).
   You do NOT need to install Node.js. The setup fetches a small private copy if needed.
 
 SET UP (once, about 2 minutes)
@@ -22,8 +23,9 @@ SET UP (once, about 2 minutes)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
   4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
-  5. When everything is installed, the setup offers to delete this download folder.
-     It never asks while something is still to do. You can also delete it yourself.
+  5. At the end the setup offers to delete this download folder and the zip. Say Y: it keeps its own small copy
+     in %LOCALAPPDATA%\Wrapline\Setup, so nothing is lost, even if Maya, Claude or ChatGPT is not installed yet.
+  A step counter and a progress bar show that it is working. Keep the window open until it says finished.
 
 EVERY TIME YOU USE IT
   1. Open Maya. Click  Claude > Start bridge  (the dot beside the menu blinks green).
@@ -51,7 +53,13 @@ IF CLAUDE DOES NOT SHOW THE TOOL (install it by hand)
 IF MAYA SHOWS NO "Claude" MENU
   Open Maya's Script Editor, or simply drag  app\install_in_maya.py  into the Maya window.
 
-UPDATE: download the new version and run the setup again. It replaces the old files.
+RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, after you deleted the download,
+  %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat).
+  When the tool is already installed it asks:
+    1 Update - installs this version over the old one (quick, nothing removed first)
+    2 Repair - removes it from Maya, Claude and ChatGPT first, then installs it again from scratch
+    3 Cancel
+  To update to a newer version, download the new zip and run its 1_START_HERE_Windows.bat.
 REMOVE: double-click  Remove_Windows.bat (or, if you deleted the download, %LOCALAPPDATA%\Wrapline\Uninstall\Remove_Wrapline_MCP_for_Maya.bat). It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
 Safety: your joints and skin weights are protected by a safety lock, your scene is backed up before

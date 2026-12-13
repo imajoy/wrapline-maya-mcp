@@ -1,5 +1,5 @@
 # Wrapline MCP for Maya - one-click setup (Windows)
-param([switch]$Remove, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
+param([switch]$Remove, [switch]$Repair, [switch]$Update, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
       [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -29,6 +29,26 @@ function Pulse([string]$label, [int]$ms = 900) {
     Write-Host ("`r" + (' ' * 70) + "`r") -NoNewline
 }
 function Write-Utf8([string]$path, [string]$text) { [System.IO.File]::WriteAllText($path, $text, (New-Object System.Text.UTF8Encoding($false))) }
+$script:stageNo = 0
+$script:stageTotal = 5
+function Bar([int]$done, [int]$total) {
+    $w = 30; $f = [int][math]::Round($w * $done / [math]::Max($total, 1))
+    return ('[' + ('#' * $f) + ('-' * ($w - $f)) + ']  ' + [int](100 * $done / [math]::Max($total, 1)) + '%')
+}
+function Stage([string]$title) {
+    $script:stageNo++
+    Say ''
+    Say ("[{0}/{1}] {2}" -f $script:stageNo, $script:stageTotal, $title)
+    Say ('      ' + (Bar ($script:stageNo - 1) $script:stageTotal)) 'DarkCyan'
+}
+function Set-Title([string]$t) { try { $Host.UI.RawUI.WindowTitle = $t } catch {} }
+function Get-ToolVersion([string]$py) {
+    try {
+        $m = [regex]::Match([System.IO.File]::ReadAllText($py), 'VERSION\s*=\s*"([0-9][^"]*)"')
+        if ($m.Success) { return $m.Groups[1].Value }
+    } catch {}
+    return ''
+}
 $MarkA = '# >>> Wrapline MCP for Maya (do not edit) >>>'
 $MarkB = '# <<< Wrapline MCP for Maya <<<'
 
@@ -161,6 +181,18 @@ function Set-MayaAutoload([System.IO.DirectoryInfo]$ver, [bool]$add) {
     Write-Utf8 $file $text
 }
 
+function Get-Existing {
+    $f = New-Object System.Collections.ArrayList
+    if (Test-Path (Join-Path $InstallDir 'server\index.js')) { [void]$f.Add('the tool folder') }
+    foreach ($d in (Claude-ConfigDirs)) { if (Test-Path (Join-Path $d 'Claude Extensions\maya-bridge\manifest.json')) { [void]$f.Add('Claude'); break } }
+    try {
+        $t = Join-Path $CodexDir 'config.toml'
+        if ((Test-Path $t) -and ([System.IO.File]::ReadAllText($t) -match 'mcp_servers\.wrapline_maya')) { [void]$f.Add('ChatGPT') }
+    } catch {}
+    foreach ($v in (Maya-Folders)) { if (Test-Path (Join-Path $v.FullName 'plug-ins\claude_bridge.py')) { [void]$f.Add("Maya $($v.Name)") } }
+    return ,$f
+}
+
 $logFile = Join-Path $env:TEMP 'Wrapline_setup_log.txt'
 try { Start-Transcript -Path $logFile -Force | Out-Null } catch {}
 try {
@@ -170,9 +202,12 @@ try {
     Say ''
     $server = Join-Path $InstallDir 'server\index.js'
     $node = Join-Path $InstallDir 'node\node.exe'
+    $keepDir = Join-Path (Split-Path $InstallDir -Parent) 'Setup'      # small copy of the setup that stays on this computer
+    $keepApp = Join-Path $keepDir 'app'
+    $keepBat = Join-Path $keepDir 'Update_or_Repair_Wrapline_MCP_for_Maya.bat'
+    Set-Title 'Wrapline MCP for Maya - working, please wait...'
 
-    if ($Remove) {
-        Say '  Removing. Please keep this window open until it says finished.' 'Cyan'
+    function Invoke-Removal([bool]$ForRepair) {
         $problems = New-Object System.Collections.ArrayList
         function Step([string]$what, [scriptblock]$do) {
             Pulse $what 500
@@ -206,9 +241,16 @@ try {
         }
         Step 'Deleting the tool folder' {
             if (Test-Path $InstallDir) {
+                # when repairing, the private Node.js is kept (it is checked first), so nothing big has to be downloaded again
+                $keepNode = $false
+                if ($ForRepair -and (Test-Path $node)) { try { & $node --version | Out-Null; $keepNode = ($LASTEXITCODE -eq 0) } catch {} }
                 $tries = 0
                 while ($true) {
-                    try { Remove-Item $InstallDir -Recurse -Force -ErrorAction Stop; break }
+                    try {
+                        if ($keepNode) { Get-ChildItem $InstallDir -Force | Where-Object { $_.Name -ne 'node' } | ForEach-Object { Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop } }
+                        else { Remove-Item $InstallDir -Recurse -Force -ErrorAction Stop }
+                        break
+                    }
                     catch { $tries++; if ($tries -ge 4) { throw }; Start-Sleep -Milliseconds 800 }
                 }
             }
@@ -225,25 +267,75 @@ try {
         if (Test-Path $rec) {
             if (Get-ChildItem $rec -Recurse -File -ErrorAction SilentlyContinue) { $kept = $true } else { Remove-Item $rec -Recurse -Force -ErrorAction SilentlyContinue }
         }
-        $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
-        if (Test-Path $un) { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "ping -n 5 127.0.0.1 >nul & rd /s /q `"$un`"" -WindowStyle Hidden }
+        if (-not $ForRepair) {
+            $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
+            $cmd = "ping -n 5 127.0.0.1 >nul"
+            if (Test-Path $un) { $cmd += " & rd /s /q `"$un`"" }
+            if (Test-Path $keepDir) { $cmd += " & rd /s /q `"$keepDir`"" }
+            if ($cmd -ne 'ping -n 5 127.0.0.1 >nul') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden }
+        }
+        $script:rm = @{ Problems = $problems.Count; Kept = $kept; Rec = $rec }
+    }
+
+    if ($Remove) {
+        Say '  Removing. Please keep this window open until it says finished.' 'Cyan'
+        Invoke-Removal $false
         Say ''
-        if ($problems.Count -eq 0) {
+        if ($script:rm.Problems -eq 0) {
             Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude and ChatGPT, including its tool folder and small files.' 'Green'
         } else {
             Say '  Finished, but some parts could not be removed (see the yellow lines above). Close Maya, Claude and ChatGPT completely, then run this again.' 'Yellow'
         }
         Say '  Next: quit Claude completely (right-click its icon near the clock > Quit) and restart Maya and ChatGPT. Your scenes and backups were not touched.'
-        if ($kept) { Say "  One folder was kept because it still holds recovery copies of your scenes: $rec  Delete it yourself once you do not need them." 'Yellow' }
+        if ($script:rm.Kept) { Say "  One folder was kept because it still holds recovery copies of your scenes: $($script:rm.Rec)  Delete it yourself once you do not need them." 'Yellow' }
+        Set-Title 'Wrapline MCP for Maya - removed'
         return
     }
 
     if (-not (Test-Path (Join-Path $here 'server\index.js'))) { throw 'The "app" folder is incomplete. Unzip the whole download first, then run this again.' }
 
-    # Step 1 - the tool's own folder
-    Say '  This takes about a minute. Please keep this window open until it says finished.' 'Cyan'
+    # Already installed? Offer Update or Repair.
+    $mode = 'install'
+    $newVer = Get-ToolVersion (Join-Path $here 'maya\claude_bridge.py')
+    $existing = Get-Existing
+    if ($Repair) { $mode = 'repair' }
+    elseif ($Update) { $mode = 'update' }
+    elseif ($existing.Count -gt 0) {
+        $oldVer = Get-ToolVersion (Join-Path $InstallDir 'maya\claude_bridge.py')
+        Say '  Wrapline MCP for Maya is already installed on this computer.' 'Yellow'
+        Say "  Found in: $($existing -join ', ')" 'DarkGray'
+        if ($oldVer -or $newVer) { Say ("  Installed version: {0}      This setup: {1}" -f $(if ($oldVer) { $oldVer } else { 'unknown' }), $(if ($newVer) { $newVer } else { 'unknown' })) 'DarkGray' }
+        Say ''
+        Say '  What would you like to do?'
+        Say '    1  Update  - put this version over the old one. Quick. Nothing is removed first.' 'Cyan'
+        Say '    2  Repair  - remove it from Maya, Claude and ChatGPT first, then install it again from scratch.' 'Cyan'
+        Say '                 Use this if something does not work.' 'DarkGray'
+        Say '    3  Cancel  - do nothing.' 'Cyan'
+        Say ''
+        while ($true) {
+            $a = ([string](Read-Host '  Type 1, 2 or 3 and press Enter (just Enter = 1)')).Trim()
+            if ($a -eq '' -or $a -eq '1' -or $a -match '^[Uu]') { $mode = 'update'; break }
+            if ($a -eq '2' -or $a -match '^[Rr]') { $mode = 'repair'; break }
+            if ($a -eq '3' -or $a -match '^[Cc]') { Say '  Cancelled. Nothing was changed.' 'Green'; Set-Title 'Wrapline MCP for Maya'; return }
+            Say '  Please type 1, 2 or 3.' 'Yellow'
+        }
+    }
+    $failed = $false
+    $script:stageTotal = $(if ($mode -eq 'repair') { 6 } else { 5 })
     Say ''
-    Say '[1/5] Putting the tool in its own folder...'
+    if ($mode -eq 'repair') { Say '  Repairing. This takes about two minutes. Please keep this window open until it says finished.' 'Cyan' }
+    elseif ($mode -eq 'update') { Say '  Updating. This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
+    else { Say '  This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
+    Say '  A moving line and a progress bar show that it is still working.' 'DarkGray'
+
+    if ($mode -eq 'repair') {
+        Stage 'Removing the old install first (Maya, Claude, ChatGPT and the tool folder)'
+        Invoke-Removal $true
+        if ($script:rm.Problems -gt 0) { Say '      Some old parts could not be removed (yellow lines above). Close Maya, Claude and ChatGPT if you can; the setup carries on and replaces them.' 'Yellow' }
+    }
+
+    # Step 1 - the tool's own folder
+    Stage 'Putting the tool in its own folder'
     Pulse 'Working'
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server'), (Join-Path $InstallDir 'maya') | Out-Null
     Copy-Item (Join-Path $here 'server\index.js') $server -Force
@@ -257,13 +349,34 @@ try {
         $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
         [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
     } catch {}
+    # a small copy of the setup that stays on this computer: this download can then be deleted,
+    # and the setup (update, repair, or finishing Maya / Claude / ChatGPT later) still runs from here
+    $keptOk = $false
+    try {
+        if ($here.TrimEnd('\') -ne $keepApp.TrimEnd('\')) {
+            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js')) {
+                $src = Join-Path $here $rel
+                if (Test-Path $src) {
+                    $dst = Join-Path $keepApp $rel
+                    New-Item -ItemType Directory -Force -Path (Split-Path $dst) | Out-Null
+                    Copy-Item $src $dst -Force
+                }
+            }
+        }
+        $batLines = @('@echo off', 'title Wrapline MCP for Maya - update or repair', 'set "WLPS=powershell"',
+            'where powershell >nul 2>&1 || set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+            '"%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"', 'echo.', 'pause')
+        [System.IO.File]::WriteAllText($keepBat, (($batLines -join "`r`n") + "`r`n"))
+        $keptOk = (Test-Path (Join-Path $keepApp 'Setup.ps1')) -and (Test-Path (Join-Path $keepApp 'server\index.js')) -and (Test-Path (Join-Path $keepApp 'maya\claude_bridge.py')) -and (Test-Path (Join-Path $keepApp 'maya-bridge.mcpb')) -and (Test-Path $keepBat)
+    } catch {}
+    if ($keptOk) { Say "      A small copy of the setup is kept in $keepDir" 'DarkGray' }
 
     # Step 2 - Maya
-    Say '[2/5] Adding the tool to Maya...'
+    Stage 'Adding the tool to Maya'
     Pulse 'Working'
     $mayas = Maya-Folders
     if ($mayas.Count -eq 0) {
-        [void]$todo.Add('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)')
+        [void]$todo.Add($(if ($keptOk) { "Maya was not found. When you install Maya later: open it once, close it, then double-click  $keepBat  and press Enter (choose 1, Update)." } else { 'Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)' }))
         Say '      Maya (2022 or newer) was not found on this computer.' 'Yellow'
     } else {
         foreach ($v in $mayas) {
@@ -277,7 +390,7 @@ try {
     }
 
     # Step 3 - private Node.js (only needed for the settings-file route)
-    Say '[3/5] Getting the small helper program the tool runs on...'
+    Stage 'Getting the small helper program the tool runs on'
     if (-not (Test-Path $node)) {
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -306,7 +419,7 @@ try {
     Say "      Ready ($(& $node --version))" 'Green'
 
     # Step 4 - Claude desktop app
-    Say '[4/5] Connecting the Claude desktop app...'
+    Stage 'Connecting the Claude desktop app'
     Pulse 'Working'
     $extFound = $false
     foreach ($d in (Claude-ConfigDirs)) {
@@ -315,8 +428,8 @@ try {
     }
     if (Claude-ConfigDirs) {
         foreach ($d in (Claude-ConfigDirs)) { Say "      Claude's data folder: $d" 'DarkGray' }
+        Say '      Installing the extension. This can take 10 to 20 seconds...' 'DarkGray'
         $mcpb = Join-Path $here 'maya-bridge.mcpb'
-        $failed = $false
         foreach ($d in (Claude-ConfigDirs)) {
             try {
                 Set-ClaudeExtension $d $mcpb $node $true
@@ -350,7 +463,7 @@ try {
     }
 
     # Step 5 - ChatGPT desktop app
-    Say '[5/5] Connecting the ChatGPT desktop app...'
+    Stage 'Connecting the ChatGPT desktop app'
     Pulse 'Working'
     if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
         Set-CodexConfig $node $server $true
@@ -363,7 +476,9 @@ try {
     }
 
     Say ''
-    Say '  Setup finished.' 'Green'
+    Say ('      ' + (Bar 1 1)) 'Green'
+    Say $(if ($mode -eq 'repair') { '  Repair finished.' } elseif ($mode -eq 'update') { '  Update finished.' } else { '  Setup finished.' }) 'Green'
+    Set-Title 'Wrapline MCP for Maya - finished'
     if ($todo.Count) {
         Say ''; Say '  STILL TO DO:' 'Yellow'
         $i = 1; foreach ($t in $todo) { Say "   $i. $t" 'Yellow'; $i++ }
@@ -373,17 +488,21 @@ try {
     Say "   $i. In your chat, say:  check Maya"
     Say ''
     Say '  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  app\maya-bridge.mcpb' 'DarkGray'
+    if ($keptOk) { Say "  To update or repair it later, double-click:  $keepBat" 'DarkGray' }
     Say "  To remove it later, double-click:  $(Join-Path (Split-Path $InstallDir -Parent) 'Uninstall\Remove_Wrapline_MCP_for_Maya.bat')" 'DarkGray'
 
-    # Offer to delete the extracted download, but only when everything is installed and nothing is left to do.
-    if ($todo.Count -eq 0 -and -not $failed) {
+    # Offer to delete the extracted download. Setup keeps its own small copy, so the download is not needed any more,
+    # even when Maya, Claude or ChatGPT is still missing (the kept copy finishes that later).
+    $runningFromKept = ($here.TrimEnd('\') -eq $keepApp.TrimEnd('\'))
+    if (-not $failed -and -not $runningFromKept -and ($keptOk -or $todo.Count -eq 0)) {
         $root = Split-Path $here -Parent
         $zip = Join-Path (Split-Path $root -Parent) 'Wrapline_MCP_for_Maya_Windows.zip'
         $special = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('MyDocuments'), $env:USERPROFILE, (Join-Path $env:USERPROFILE 'Downloads')) | ForEach-Object { $_.TrimEnd('\') }
         $looksRight = (Test-Path (Join-Path $root '1_START_HERE_Windows.bat')) -and (Test-Path (Join-Path $here 'Setup.ps1')) -and ($root.TrimEnd('\').Length -gt 3) -and ($special -notcontains $root.TrimEnd('\'))
         if ($looksRight) {
             Say ''
-            Say '  Everything is installed. You do not need this download folder any more.' 'Cyan'
+            if ($todo.Count -eq 0) { Say '  Everything is installed. You do not need this download folder any more.' 'Cyan' }
+            else { Say '  You do not need this download folder any more: the setup keeps its own small copy,' 'Cyan'; Say "  so you can finish the steps above later by double-clicking  $keepBat" 'Cyan' }
             Say "  Folder: $root" 'DarkGray'
             if (Test-Path $zip) { Say "  Zip file: $zip" 'DarkGray' }
             $ans = Read-Host '  Delete it now to save space? Type Y and press Enter to delete, or just press Enter to keep it'

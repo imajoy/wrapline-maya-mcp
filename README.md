@@ -120,7 +120,11 @@ The user interface design is protected by copyright. You may not copy it or make
 3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
 4. In Maya choose **Claude > Start bridge** (the dot blinks green), then say "check Maya".
 
-To update, download the new zip and run the setup again. To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
+On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so you can delete the extracted folder and the zip afterwards (the setup offers to). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
+
+Running the setup again when the tool is already installed asks you to choose **Update** (install this version over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install it again from scratch). To get a newer version, download the new zip and run it.
+
+To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
 The setup is built from [`full-edition/`](full-edition/) in this repo.
 
 **Claude only, straight from this repo (no setup program, no downloads).** The files in the [`claude-only/`](claude-only/) folder work only in the Claude desktop app.
@@ -137,6 +141,7 @@ These two files are built from this repo's own code (`python3 build_claude_only.
 
 ## Changes
 
+- **1.3.4:** The Windows setup keeps a small copy of itself (in `%LOCALAPPDATA%\Wrapline\Setup`), so the extracted download and the zip can be deleted at once, even when Maya, Claude or ChatGPT is not installed yet; install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat`. Running the setup again on a computer where the tool is already installed now asks: **Update** (install over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install again from scratch). The window shows a step counter and a progress bar so it is always clear that it is working.
 - **1.3.3:** When everything is installed and nothing is left to do, the Windows setup offers to delete the extracted download (and the zip beside it); it keeps a remover in `%LOCALAPPDATA%\Wrapline\Uninstall`. Notes added on which ChatGPT app to use and where to extract.
 - **1.3.2:** The Windows start files now check that the "app" folder is there (and tell you to extract the zip if not), still work when PowerShell is not on the PATH, and a failed setup saves a log file on the Desktop to send to support.
 - **1.3.1:** The Mac download is no longer labelled beta.
