@@ -23,7 +23,7 @@ SET UP (once, about 2 minutes)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
   4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
-  5. At the end the setup deletes this download folder and the zip by itself (as soon as you close its window).
+  5. At the end the setup deletes this download folder and the zip by itself (right after you press a key to close its window).
      It keeps its own small copy in %LOCALAPPDATA%\Wrapline\Setup, so nothing is lost, even if Maya, Claude
      or ChatGPT is not installed yet.
   A step counter and a progress bar show that it is working. Keep the window open until it says finished.

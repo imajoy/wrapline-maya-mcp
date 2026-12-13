@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Windows: setup deletes the extracted folder and the zip by itself when it finishes (no question), including the extra folder Windows makes when you use Extract All
-- Windows: it keeps its own small copy, so Maya, Claude or ChatGPT can be added later by double-clicking Update_or_Repair_Wrapline_MCP_for_Maya.bat
+- Windows: the download folder, its empty folders and the zip are removed right after you press a key at the end of setup, so nothing is left behind
+- Windows: setup still keeps its own small copy, so Maya, Claude or ChatGPT can be added later
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

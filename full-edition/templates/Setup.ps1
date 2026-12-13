@@ -205,6 +205,8 @@ try {
     $keepDir = Join-Path (Split-Path $InstallDir -Parent) 'Setup'      # small copy of the setup that stays on this computer
     $keepApp = Join-Path $keepDir 'app'
     $keepBat = Join-Path $keepDir 'Update_or_Repair_Wrapline_MCP_for_Maya.bat'
+    $cleanupFile = Join-Path $env:TEMP 'Wrapline_cleanup.cmd'        # written at the end of setup, run by the start .bat after you press a key
+    Remove-Item $cleanupFile -Force -ErrorAction SilentlyContinue
     Set-Title 'Wrapline MCP for Maya - working, please wait...'
 
     function Invoke-Removal([bool]$ForRepair) {
@@ -519,11 +521,24 @@ try {
             else { Say '  You do not need the download any more: the setup keeps its own small copy,' 'Cyan'; Say "  so you can finish the steps above later by double-clicking  $keepBat" 'Cyan' }
             Say "  Deleting this folder to save space: $top" 'DarkGray'
             foreach ($z in $zips) { Say "  Deleting the zip file: $z" 'DarkGray' }
-            Say '  It is removed as soon as you close this window.' 'Green'
+            Say '  It is removed right after you press a key to close this window.' 'Green'
             # a hidden helper keeps trying until the folder is free (this window holds it open until it is closed)
             $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,600) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
             foreach ($z in $zips) { $cmd += ' & del /f /q "' + $z + '" 2>nul' }
             Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden
+            # most reliable part: a cleanup script that the start .bat runs right after you press a key,
+            # when nothing is using the folder any more
+            try {
+                $esc = { param($t) ([string]$t).Replace('%', '%%') }
+                $t2 = & $esc $top
+                $cl = New-Object System.Collections.ArrayList
+                foreach ($line in @('@echo off', 'chcp 65001 >nul', 'cd /d "%TEMP%"', 'set "n=0"', ':again',
+                        ('if not exist "' + $t2 + '" goto zips'), ('rd /s /q "' + $t2 + '" 2>nul'), ('if not exist "' + $t2 + '" goto zips'),
+                        'set /a n+=1', 'if %n% GEQ 40 goto zips', 'ping -n 3 127.0.0.1 >nul', 'goto again', ':zips')) { [void]$cl.Add($line) }
+                foreach ($z in $zips) { [void]$cl.Add('del /f /q "' + (& $esc $z) + '" 2>nul') }
+                [void]$cl.Add('(goto) 2>nul & del /f /q "%~f0" 2>nul')
+                [System.IO.File]::WriteAllText($cleanupFile, (($cl -join "`r`n") + "`r`n"), (New-Object System.Text.UTF8Encoding($false)))
+            } catch {}
         }
     }
 } catch {

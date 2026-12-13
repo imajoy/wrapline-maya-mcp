@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.3.6:** The Windows setup now removes the extracted download, its empty folders and the zip right after you press a key to close the setup window, using a cleanup that runs once nothing is using the folder, so nothing is left behind.
 - **1.3.5:** The Windows setup now deletes the extracted download and the zip by default (no question), including the extra folder Windows makes when you use Extract All, and keeps trying until this window is closed so nothing is left behind. It keeps its own copy in `%LOCALAPPDATA%\Wrapline\Setup`, even when Maya, Claude or ChatGPT is not installed yet.
 - **1.3.4:** The Windows setup keeps a small copy of itself (in `%LOCALAPPDATA%\Wrapline\Setup`), so the extracted download and the zip can be deleted at once, even when Maya, Claude or ChatGPT is not installed yet; install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat`. Running the setup again on a computer where the tool is already installed now asks: **Update** (install over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install again from scratch). The window shows a step counter and a progress bar so it is always clear that it is working.
 - **1.3.3:** When everything is installed and nothing is left to do, the Windows setup offers to delete the extracted download (and the zip beside it); it keeps a remover in `%LOCALAPPDATA%\Wrapline\Uninstall`. Notes added on which ChatGPT app to use and where to extract.

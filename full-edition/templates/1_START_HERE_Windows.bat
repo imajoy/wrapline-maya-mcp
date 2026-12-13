@@ -13,3 +13,9 @@ if not exist "%~dp0app\Setup.ps1" (
 "%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"
 echo.
 pause
+if exist "%TEMP%\Wrapline_cleanup.cmd" goto wl_clean
+exit /b 0
+:wl_clean
+cd /d "%TEMP%"
+echo Removing the download folder and the zip...
+(goto) 2>nul & call "%TEMP%\Wrapline_cleanup.cmd"
