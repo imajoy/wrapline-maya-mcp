@@ -32,6 +32,13 @@ plugin = read(ROOT, "maya", "claude_bridge.py")
 if 'version: "%s"' % version not in server or 'VERSION = "%s"' % version not in plugin:
     sys.exit("build failed: versions in plugin.json, server and plug-in do not match (%s)" % version)
 
+# Keep the README and release notes up to date: the build stops if they do not mention this version.
+_readme = read(ROOT, "README.md")
+if "**%s:**" % version not in _readme:
+    sys.exit("build failed: README.md has no change entry for version %s. Add it under Changes first." % version)
+if not os.path.exists(os.path.join(ROOT, "docs", "RELEASE_NOTES.md")):
+    sys.exit("build failed: docs/RELEASE_NOTES.md is missing.")
+
 # The full edition's server: also allowed when the setup program wrote the app's settings.
 full_server = once(server, "const INSTRUCTIONS = ",
                    'const CHATGPT = process.env.WRAPLINE_CLIENT === "chatgpt";\n'
