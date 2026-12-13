@@ -15,8 +15,9 @@ After setup
 3. Say: check Maya
 
 What's new
-- Running a tool from its window now selects the nodes first, waits a moment so the tool sees them, checks the selection and only then presses the button (the Retarget stopped after a few frames when pressed too fast)
-- The AI uses screen control only as a last resort, for one click the bridge cannot do, and goes straight back to the bridge
+- Studio Library: the AI can now save a pose or an animation into your Studio Library under the name you give, after asking you for the type, name, folder, controllers and frame range. It never replaces an existing name without your yes
+- Tools run from their window now select the Hips first and open the window afterwards, so the Retarget no longer fails with "Window already deleted"
+- The AI always asks you for a tool's options before running it, and uses screen control only as a last resort for one click
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

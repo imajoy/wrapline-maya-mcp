@@ -155,6 +155,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.4.8:** Studio Library: new `maya_studio_library` (read only: library folder, subfolders, saved items) and `maya_studio_library_save` (saves a pose or animation by name; animations are saved as Maya binary; an existing name is only replaced after a yes and the old copy is kept). Tools run from their window now select the nodes first and open the window afterwards, which fixes the Retarget failing with "Window already deleted". The AI always asks for a tool's options before running it, and screen control is a last resort for one click the bridge cannot do.
 - **1.4.7:** When a tool is run from its window, the nodes are selected first, the MCP waits about a second so the tool notices them, checks the selection and only then presses the button. Before, the press came in the same instant and the Retarget stopped after a few frames. The guide now says screen control is a last resort, used for one click the bridge cannot do and then given back.
 - **1.4.6:** The aTools "Animation Crash Recovery" pop-up is answered with "Maybe Later" automatically (it never presses Load). The check runs every 1.5 seconds from the moment the plug-in loads, whether or not the bridge is on, and only looks for that one pop-up.
 - **1.4.5:** Action tools (Revert to Last Saved) work through `maya_run_tool_window`: their confirm pop-up is found and its button pressed by the MCP, after the person said yes in chat. Before, the pop-up waited for a click and Maya looked stuck.

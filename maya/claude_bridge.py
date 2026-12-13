@@ -1664,11 +1664,9 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                 _stamp_bump()
                 cmds.undoInfo(openChunk=True, chunkName="Claude tool window")
                 try:
-                    # the window may have rebuilt itself since it was read: find it, the settings and the button again
-                    fresh = _open_tool_window(tool)
+                    # selecting can make a tool rebuild its window: select first, let it settle, then open and read the window
                     if select:
                         cmds.select(select, replace=True)
-                        # give the tool time to notice the selection, like a person who selects and then clicks
                         for _ in range(15):
                             QtWidgets.QApplication.processEvents()
                             time.sleep(0.1)
@@ -1676,6 +1674,7 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                         wanted = [n.split("|")[-1] for n in select]
                         if chosen != wanted:
                             raise RuntimeError("The selection changed before the press: %s" % chosen)
+                    fresh = _open_tool_window(tool)
                     QtWidgets.QApplication.processEvents()
                     again, _ = _scan_window(fresh)
                     for label, value in (options or {}).items():
@@ -1707,6 +1706,110 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                      "Maya's crash guard does not cover this run, and the safety lock does not watch it; the tool is Wrapline's own. maya_undo reverts it.")}
 
 
+# ---------------------------------------------------------------- Studio Library: save poses and animations by name
+def _studio_src():
+    """The src folder of the person's Studio Library, read from their shelf button (nothing is run)."""
+    import re
+    for button in (cmds.lsUI(type="shelfButton") or []):
+        try:
+            command = cmds.shelfButton(button, query=True, command=True) or ""
+        except Exception:
+            continue
+        for found in re.findall(r"[A-Za-z]:[\\/][^'\"\n]*?studiolibrary[^'\"\n]*?[\\/]src", command, flags=re.I):
+            if os.path.isdir(found):
+                return found
+    return None
+
+
+def _studio_root(library=None):
+    if library:
+        return library
+    import json
+    settings = os.path.join(os.path.expanduser("~"), "AppData", "Roaming", "StudioLibrary", "LibraryWidget.json")
+    try:
+        text = json.dumps(json.load(open(settings, encoding="utf-8")))
+    except Exception:
+        return None
+    import re
+    paths = sorted(set(p.replace("\\\\", "/") for p in re.findall(r'[A-Za-z]:[\\/][^"]{3,200}', text)), key=len)
+    return paths[0] if paths else None
+
+
+def _studio_info(library=None):
+    """Read only: where the person's Studio Library is and what it holds."""
+    src, root = _studio_src(), _studio_root(library)
+    info = {"installed": bool(src), "src": src, "library": root, "folders": [], "items": []}
+    if root and os.path.isdir(root):
+        for dirpath, dirnames, _ in os.walk(root):
+            rel = os.path.relpath(dirpath, root).replace("\\", "/")
+            depth = 0 if rel == "." else rel.count("/") + 1
+            keep = []
+            for d in sorted(dirnames):
+                if d.endswith((".pose", ".anim", ".mirror", ".set")):
+                    info["items"].append((rel + "/" + d if rel != "." else d)[:120])
+                else:
+                    keep.append(d)
+                    info["folders"].append((rel + "/" + d if rel != "." else d)[:120])
+            dirnames[:] = keep if depth < 3 else []
+        info["folders"], info["items"] = info["folders"][:60], info["items"][:80]
+    info["how"] = ("Ask the person: pose or animation, the name, the folder in the library (one of folders, or a new one), the controllers (default: the selection) "
+                   "and, for an animation, the frame range. Then call maya_studio_library_save. An existing name is never overwritten without overwrite=true after a yes.")
+    return info
+
+
+def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=None, comment="", overwrite=False, library=None):
+    """Save a pose or an animation into the person's Studio Library, like its own Save button. The scene is not changed."""
+    import sys, re, time as _time
+    src, root = _studio_src(), _studio_root(library)
+    if not src:
+        raise RuntimeError("Studio Library was not found in this Maya (no shelf button runs it).")
+    if not root or not os.path.isdir(root):
+        raise RuntimeError("The Studio Library folder was not found: %s" % root)
+    kind = (kind or "pose").lower()
+    if kind not in ("pose", "animation"):
+        raise ValueError("kind must be pose or animation")
+    clean = re.sub(r'[\\/:*?"<>|]+', "_", (name or "").strip())
+    if not clean:
+        raise ValueError("Give the item a name.")
+    folder = (folder or "").replace("\\", "/").strip("/")
+    if ".." in folder.split("/"):
+        raise ValueError("The folder must stay inside the library.")
+    target = os.path.join(root, *folder.split("/")) if folder else root
+    path = os.path.join(target, clean + (".pose" if kind == "pose" else ".anim"))
+    nodes = list(objects or cmds.ls(selection=True, long=True) or [])
+    missing = [n for n in nodes if not cmds.objExists(n)]
+    if missing:
+        raise ValueError("These do not exist: %s" % ", ".join(missing))
+    if not nodes:
+        raise ValueError("Select the controllers to save, or pass objects.")
+    if kind == "animation":
+        lo = cmds.playbackOptions(query=True, minTime=True) if start is None else start
+        hi = cmds.playbackOptions(query=True, maxTime=True) if end is None else end
+        frame_range = (float(lo), float(hi))
+    os.makedirs(target, exist_ok=True)
+    moved = None
+    if os.path.exists(path):
+        if not overwrite:
+            raise ValueError("%s already exists in that folder. Ask the person for another name or a yes to replace it, then pass overwrite=true." % os.path.basename(path))
+        moved = path + "_replaced_" + _time.strftime("%Y%m%d_%H%M%S")
+        os.rename(path, moved)  # the old one is kept, never deleted
+    added = False
+    if src not in sys.path:
+        sys.path.insert(0, src)
+        added = True
+    try:
+        from studiolibrarymaya import poseitem, animitem
+        if kind == "pose":
+            poseitem.PoseItem(path).save(nodes, comment=comment or "")
+        else:
+            animitem.AnimItem(path).save(nodes, frameRange=frame_range, fileType="mayaBinary", comment=comment or "", bakeConnected=False)
+    finally:
+        if added and src in sys.path:
+            sys.path.remove(src)
+    return {"saved": path.replace("\\", "/"), "kind": kind, "objects": len(nodes), "frames": list(frame_range) if kind == "animation" else None,
+            "kept_old_copy": moved, "note": "Studio Library shows it after its window refreshes. The scene was not changed."}
+
+
 def _perform(request):
     args = {k: v for k, v in request.items() if k not in ("action", "token")}
     action = request.get("action")
@@ -1735,6 +1838,8 @@ def _perform(request):
         "detect": _detect_tools,
         "tool_window": _tool_window,
         "tool_run": _run_tool_window,
+        "studio_info": _studio_info,
+        "studio_save": _studio_save,
     }
     if action not in actions:
         raise ValueError("Unknown action: %s" % action)
@@ -1985,7 +2090,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
-VERSION = "1.4.7"
+VERSION = "1.4.8"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
