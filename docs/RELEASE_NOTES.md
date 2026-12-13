@@ -15,8 +15,8 @@ After setup
 3. Say: check Maya
 
 What's new
-- Windows: the download folder, its empty folders and the zip are removed right after you press a key at the end of setup, so nothing is left behind
-- Windows: setup still keeps its own small copy, so Maya, Claude or ChatGPT can be added later
+- Windows: fixes the empty folder that could stay behind after setup, so the extracted folder, its empty folders and the zip are really removed
+- Windows: the same fix for Remove, which could leave its own folders behind
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

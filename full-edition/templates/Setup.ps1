@@ -274,7 +274,7 @@ try {
             $cmd = "ping -n 5 127.0.0.1 >nul"
             if (Test-Path $un) { $cmd += " & rd /s /q `"$un`"" }
             if (Test-Path $keepDir) { $cmd += " & rd /s /q `"$keepDir`"" }
-            if ($cmd -ne 'ping -n 5 127.0.0.1 >nul') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden }
+            if ($cmd -ne 'ping -n 5 127.0.0.1 >nul') { Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden -WorkingDirectory $env:TEMP }
         }
         $script:rm = @{ Problems = $problems.Count; Kept = $kept; Rec = $rec }
     }
@@ -525,7 +525,8 @@ try {
             # a hidden helper keeps trying until the folder is free (this window holds it open until it is closed)
             $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,600) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
             foreach ($z in $zips) { $cmd += ' & del /f /q "' + $z + '" 2>nul' }
-            Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden
+            # the helper must start OUTSIDE the folder it deletes: a program whose working folder is the folder keeps it open
+            Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden -WorkingDirectory $env:TEMP
             # most reliable part: a cleanup script that the start .bat runs right after you press a key,
             # when nothing is using the folder any more
             try {

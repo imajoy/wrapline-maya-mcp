@@ -1,12 +1,12 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "updated": "2026-12-13",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Windows: the download folder, its empty folders and the zip are removed right after you press a key at the end of setup, so nothing is left behind",
-    "Windows: setup still keeps its own small copy, so Maya, Claude or ChatGPT can be added later"
+    "Windows: fixes the empty folder that could stay behind after setup, so the extracted folder, its empty folders and the zip are really removed",
+    "Windows: the same fix for Remove, which could leave its own folders behind"
   ]
 }
