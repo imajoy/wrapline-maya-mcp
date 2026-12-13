@@ -1081,10 +1081,39 @@ def _autosave_on():
     return not cmds.optionVar(exists=AUTOSAVE_VAR) or bool(cmds.optionVar(query=AUTOSAVE_VAR))
 
 
+_activity = [0.0]  # when Claude's last step started or ended
+QUIET_BEFORE_SAVE = 5.0  # seconds Maya must have been left alone before an automatic save
+
+
+def _maya_is_idle():
+    """True only when no Claude step or Wrapline tool run is going, the timeline is not playing and Maya was left alone for a few seconds."""
+    if _state["running"] or _tool_state.get("state") == "running":
+        return False
+    try:
+        if cmds.play(query=True, state=True):
+            return False
+    except Exception:
+        pass
+    return time.time() - _activity[0] >= QUIET_BEFORE_SAVE
+
+
+def _save_before_batch(action):
+    """Before a step that changes the scene, keep the work so far: save it if it has unsaved changes. A failed save never blocks the work."""
+    if action in ("undo",) or not _autosave_on():
+        return None
+    try:
+        if cmds.file(query=True, sceneName=True) and cmds.file(query=True, modified=True):
+            _safe_save()
+            return True
+    except Exception:
+        traceback.print_exc()
+    return False
+
+
 def _deferred_save():
     """Runs when Maya is idle, after Claude's step has fully finished: never during work."""
-    if _state["running"]:
-        _later(_deferred_save, 2)
+    if not _maya_is_idle():
+        _later(_deferred_save, 3)
         return
     try:
         if cmds.file(query=True, modified=True) and cmds.file(query=True, sceneName=True):
@@ -1101,8 +1130,15 @@ def _handle(request):
             promoted = _promote_backup()
         except Exception as exc:
             raise RuntimeError("Could not save the backup as a new version, so nothing was changed: %s" % exc)
-    with _journal(action):
-        reply = _perform(request)
+    _activity[0] = time.time()
+    if action in CHANGING:
+        _save_before_batch(action)
+        _activity[0] = time.time()
+    try:
+        with _journal(action):
+            reply = _perform(request)
+    finally:
+        _activity[0] = time.time()
     if action in CHANGING and action not in ("undo", "tool_run"):  # a tool run is marked done when it finishes
         _mark_done()
     if promoted and isinstance(reply, dict):
@@ -1134,7 +1170,7 @@ def _schedule_save():
         _save_pending[0] = False
         _deferred_save()
 
-    _later(fire, max(wait, 0.5))
+    _later(fire, max(wait, QUIET_BEFORE_SAVE))
 
 
 # ---------------------------------------------------------------- tools and rig detection (read only)
@@ -1693,6 +1729,7 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
         except BaseException as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
         _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
+        _activity[0] = time.time()
         try:
             if _autosave_on() and cmds.file(query=True, sceneName=True):
                 _schedule_save()
