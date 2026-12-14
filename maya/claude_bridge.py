@@ -491,7 +491,29 @@ def _heavy_guard():
             pass
 
 
+_CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked before any script runs
+    (r"\bcmds\.quit\b|\bos\._exit\b|\bsys\.exit\b|mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
+    (r"\bflushUndo\b|undoInfo\([^)]*state\s*=\s*(False|0)", "switches off or empties Maya's undo, which the safety net needs"),
+    (r"\bunloadPlugin\b", "unloads a plug-in while Maya is running"),
+    (r"\bctypes\b", "touches Maya's memory directly"),
+    (r"\bthreading\b|\bQThread\b|\bmultiprocessing\b", "changes the scene from another thread, a common cause of crashes"),
+    (r"\btime\.sleep\b", "freezes Maya while it waits"),
+)
+
+
+def _crash_risk(code):
+    """Name the first risky pattern in a script, or None. Plain text check, never runs the code."""
+    for pattern, why in _CRASH_PATTERNS:
+        if re.search(pattern, code):
+            return why
+    return None
+
+
 def _run_python(code):
+    risk = _crash_risk(code)
+    if risk:
+        return {"stdout": "", "result": None, "error": "Not run, to protect Maya and the file: the script %s. "
+                "Do the job with normal scene commands in smaller steps, without this." % risk}
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
     error = None
