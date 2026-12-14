@@ -1,5 +1,7 @@
 // (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 // MCP server (stdio) that forwards each tool call to the Claude bridge plug-in inside Maya.
+// Origin mark (Wrapline, Ajoy Pal): WL-B598D26486BB
+const _ORIGIN = "WL-B598D26486BB-wrapline-maya-mcp"; // proof of origin, not used by the code
 const fs = require("fs");
 const net = require("net");
 const os = require("os");

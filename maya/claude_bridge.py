@@ -1,5 +1,6 @@
 # (c) 2026 Ajoy Pal (Wrapline). All rights reserved. Do not modify, resell or redistribute without permission.
 """Claude bridge for Maya. Listens on 127.0.0.1 only; needs the token in your user folder."""
+# Origin mark (Wrapline, Ajoy Pal): WL-AEF79264803E
 import contextlib
 import ctypes
 import glob
@@ -2199,6 +2200,7 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
+_ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
 VERSION = "1.4.9"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
