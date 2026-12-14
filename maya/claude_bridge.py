@@ -1976,7 +1976,7 @@ def _status():
     tool_run = {k: v for k, v in _tool_state.items() if k in ("state", "tool", "button", "seconds", "error")}
     if _tool_state.get("state") == "running":
         tool_run["seconds"] = int(time.time() - _tool_state.get("started", time.time()))
-    return {"bridge_version": VERSION, "running": running,
+    return {"bridge_version": VERSION, "update_available": _latest[0], "running": running,
             "running_seconds": int(time.time() - since) if running else 0,
             "last_finished": last, "tool_run": tool_run}
 
@@ -2509,6 +2509,63 @@ def _report_problem():
              ("Contact", True, lambda: webbrowser.open(CONTACT_URL))])
 
 
+# --- Update notice: reads one small public version file from GitHub, once a day, sends nothing about the person ---
+UPDATE_VAR = "wraplineUpdateCheck"
+UPDATE_URL = "https://raw.githubusercontent.com/imajoy/wrapline-maya-mcp/main/version.json"
+RELEASE_URL = "https://wrapline.in/maya-mcp"  # the MCP page on the Wrapline site
+UPDATE_ITEM = "wraplineUpdateItem"
+_latest = [None]  # newer version number found, or None
+
+
+def _update_check_on():
+    return not cmds.optionVar(exists=UPDATE_VAR) or bool(cmds.optionVar(query=UPDATE_VAR))
+
+
+def _version_tuple(text):
+    return tuple(int(x) for x in re.findall(r"\d+", str(text))[:3])
+
+
+def _show_update(found):
+    """On Maya's main thread: show the menu item and, once per version, a pop-up."""
+    try:
+        _latest[0] = found
+        if cmds.menuItem(UPDATE_ITEM, exists=True):
+            cmds.menuItem(UPDATE_ITEM, edit=True, label="Update available: %s ..." % found, visible=True)
+        if not (cmds.optionVar(exists="wraplineUpdateShown") and cmds.optionVar(query="wraplineUpdateShown") == found):
+            cmds.optionVar(stringValue=("wraplineUpdateShown", found))
+            _dialog("Update available",
+                    "Wrapline MCP for Maya %s is out. You have %s.\n\nDownload it, then run the installer again." % (found, VERSION),
+                    [("Later", False, None), ("Download", True, lambda: webbrowser.open(RELEASE_URL))])
+    except Exception:
+        traceback.print_exc()
+
+
+def _update_worker():
+    try:
+        import urllib.request
+        request = urllib.request.Request(UPDATE_URL, headers={"User-Agent": "Wrapline-MCP-update-check"})
+        with urllib.request.urlopen(request, timeout=6) as reply:
+            found = str(json.loads(reply.read().decode("utf-8")).get("version", ""))
+        if found and _version_tuple(found) > _version_tuple(VERSION):
+            _later(lambda: _show_update(found), 0.2)
+    except Exception:
+        pass  # offline or blocked: stay quiet
+
+
+def _check_update(force=False):
+    """At most once a day, in the background. Never blocks Maya and never fails loudly."""
+    try:
+        if not _update_check_on():
+            return
+        now = time.time()
+        if not force and cmds.optionVar(exists="wraplineUpdateAt") and now - cmds.optionVar(query="wraplineUpdateAt") < 86400:
+            return
+        cmds.optionVar(floatValue=("wraplineUpdateAt", now))
+        threading.Thread(target=_update_worker, daemon=True).start()
+    except Exception:
+        pass
+
+
 def _about():
     _dialog("Version %s" % VERSION,
             "Connects Maya to your AI assistant, Claude or ChatGPT.\n\nFor Maya 2022 or newer. Not made by Autodesk.",
@@ -2583,6 +2640,9 @@ def _add_menu():
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
     cmds.menuItem(label="Auto-save AI work", checkBox=_autosave_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(AUTOSAVE_VAR, int(on))))
+    cmds.menuItem(label="Check for updates", checkBox=_update_check_on(),
+                  command=lambda on, *_: (cmds.optionVar(intValue=(UPDATE_VAR, int(on))), on and _check_update(True)))
+    cmds.menuItem(UPDATE_ITEM, label="Update available", visible=bool(_latest[0]), command=lambda *_: webbrowser.open(RELEASE_URL))
     cmds.menuItem(label="Review animation", command=lambda *_: _review_menu())
     cmds.menuItem(label="About", command=lambda *_: _about())
     cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
@@ -2642,6 +2702,7 @@ def initializePlugin(plugin):
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
+    _later(_check_update, 20.0)  # well after start-up, so it never slows Maya opening
 
 
 def uninitializePlugin(plugin):

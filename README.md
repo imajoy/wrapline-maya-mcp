@@ -33,7 +33,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
-- **Runs locally:** Wrapline collects no data
+- **Runs locally:** Wrapline collects no data. Once a day Maya reads one public version file from GitHub to tell you about updates (menu: Check for updates, can be switched off)
 - **Windows and macOS**, Maya 2022 or newer
 
 ## Maya versions
@@ -53,6 +53,7 @@ no account and no Wrapline server. The bridge listens only on your own computer
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
+The update notice only downloads a small public version file from GitHub and sends nothing about you. Switch it off in the Wrapline MCP menu.
 Contact: support@wrapline.in
 
 ## What it can do
