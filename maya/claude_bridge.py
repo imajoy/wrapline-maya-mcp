@@ -1442,6 +1442,44 @@ def _shelf_tools(limit=40):
     return found
 
 
+def _hotkeys(contains="", custom_only=True, limit=40):
+    """Read-only: the named commands that have a key in this Maya's current hotkey set. Never presses or changes a key."""
+    word = str(contains or "").lower()
+    rows, total = [], 0
+    try:
+        count = cmds.assignCommand(query=True, numElements=True)
+    except Exception:
+        count = 0
+    for index in range(1, count + 1):
+        try:
+            keys = cmds.assignCommand(index, query=True, keyArray=True) or []
+            if not keys:
+                continue
+            name = cmds.assignCommand(index, query=True, name=True) or ""
+            command = (cmds.assignCommand(index, query=True, command=True) or "").strip()
+            base = name[:-11] if name.endswith("NameCommand") else name
+            custom, note, group, body = False, "", "", ""
+            try:
+                if cmds.runTimeCommand(base, exists=True):
+                    custom = not cmds.runTimeCommand(base, query=True, default=True)
+                    note = cmds.runTimeCommand(base, query=True, annotation=True) or ""
+                    group = cmds.runTimeCommand(base, query=True, category=True) or ""
+                    body = (cmds.runTimeCommand(base, query=True, command=True) or "").strip()
+            except Exception:
+                pass
+            if custom_only and not custom:
+                continue
+            if word and word not in (name + " " + note + " " + command + " " + group + " " + body).lower():
+                continue
+            total += 1
+            if len(rows) < max(1, min(int(limit), 100)):
+                rows.append({"name": name, "key": str(keys[0]), "run": command[:160], "does": body[:200], "note": note[:60], "group": group, "custom": custom})
+        except Exception:
+            continue
+    return {"hotkey_set": cmds.hotkeySet(query=True, current=True), "found": total, "shown": len(rows), "hotkeys": rows,
+            "how_to_use": "Do not press keys. Run the command text in 'run' with maya.mel.eval inside maya_execute_python, only when its name or note clearly matches the job. An uppercase letter means Shift is held. Never run a command that closes, deletes or replaces the scene."}
+
+
 def _detect_tools():
     """Read only: Wrapline tools, outside tools, the rigs in the scene and the best retarget route."""
     wrapline = _wrapline_tools()
@@ -2010,6 +2048,7 @@ def _perform(request):
         "suggest": _suggest,
         "fix": _fix_animation,
         "detect": _detect_tools,
+        "hotkeys": _hotkeys,
         "tool_window": _tool_window,
         "tool_run": _run_tool_window,
         "studio_info": _studio_info,
