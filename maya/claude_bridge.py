@@ -1079,7 +1079,7 @@ AUTOSAVE_EVERY = 120.0  # seconds between automatic saves of Claude's work
 
 
 def _autosave_on():
-    return not cmds.optionVar(exists=AUTOSAVE_VAR) or bool(cmds.optionVar(query=AUTOSAVE_VAR))
+    return True  # always on in the background; there is no menu switch
 
 
 _activity = [0.0]  # when Claude's last step started or ended
@@ -2654,8 +2654,6 @@ def _add_menu():
     cmds.menuItem(divider=True)
     cmds.menuItem(label="Safety lock (skin, hierarchy, deleting)", checkBox=_lock_on(),
                   command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
-    cmds.menuItem(label="Auto-save AI work", checkBox=_autosave_on(),
-                  command=lambda on, *_: cmds.optionVar(intValue=(AUTOSAVE_VAR, int(on))))
     cmds.menuItem(label="Check for updates", checkBox=_update_check_on(),
                   command=lambda on, *_: (cmds.optionVar(intValue=(UPDATE_VAR, int(on))), on and _check_update(True)))
     cmds.menuItem(UPDATE_ITEM, label="Update available", visible=bool(_latest[0]), command=lambda *_: webbrowser.open(RELEASE_URL))
