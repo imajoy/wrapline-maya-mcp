@@ -1139,10 +1139,36 @@ def _drop_backup_if_done():
     _clean_copies(finished=True)
 
 
+_maya_autosave_checked = [False]
+MAYA_AUTOSAVE_SECONDS = 180  # 3 minutes
+MAYA_AUTOSAVE_FACTORY = 600  # Maya's own default, 10 minutes
+
+
+def _ensure_maya_autosave():
+    """Once per Maya session, before the first change: Maya's own autosave must be on.
+    Off -> turned on. The interval becomes 3 minutes only when it is still Maya's factory 10 minutes
+    (a value the person chose is kept). Already on -> nothing is touched."""
+    if _maya_autosave_checked[0]:
+        return None
+    _maya_autosave_checked[0] = True
+    try:
+        if cmds.autoSave(query=True, enable=True):
+            return None
+        interval = cmds.autoSave(query=True, interval=True)
+        cmds.autoSave(enable=True)
+        if int(interval) == MAYA_AUTOSAVE_FACTORY:
+            cmds.autoSave(interval=MAYA_AUTOSAVE_SECONDS)
+        return "Maya's own autosave was off; it is now on (every %d minutes)." % (int(cmds.autoSave(query=True, interval=True)) // 60)
+    except Exception:
+        traceback.print_exc()
+        return None
+
+
 def _handle(request):
     action = request.get("action")
     promoted = None
     if action in CHANGING:
+        _ensure_maya_autosave()
         try:
             promoted = _promote_backup()
         except Exception as exc:
