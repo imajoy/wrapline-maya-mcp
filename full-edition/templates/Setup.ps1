@@ -389,7 +389,7 @@ try {
             Set-MayaAutoload $v $true
             Say "      Maya $($v.Name): ready" 'Green'
         }
-        [void]$notes.Add('Restart Maya if it is open. A "Claude" menu appears. Click  Claude > Start bridge  each time you open Maya.')
+        [void]$notes.Add('Restart Maya if it is open. A "Maya MCP" menu appears. Click  Maya MCP > Start bridge  each time you open Maya.')
     }
 
     # Step 3 - private Node.js (only needed for the settings-file route)
