@@ -1275,7 +1275,7 @@ WRAPLINE_WINDOWS = {  # what is known about a Wrapline tool's window: the button
 }
 OUTSIDE_MODULES = (  # python module name, what to call it
     ("aTools", "aTools"), ("studiolibrary", "Studio Library"), ("animBot", "animBot"), ("mgear", "mGear"),
-    ("tweenMachine", "Tween Machine"), ("ngSkinTools2", "ngSkinTools"), ("dwpicker", "DW Picker"),
+    ("tweenMachine", "Tween Machine"), ("Animo_Launcher", "Animo (read maya_guide topic animo)"), ("ngSkinTools2", "ngSkinTools"), ("dwpicker", "DW Picker"),
 )
 MOCAP_JOINTS = ["Hips", "Spine", "Spine1", "Neck"] + [side + b for side in ("Left", "Right") for b in (
     "Shoulder", "Arm", "ForeArm", "Hand", "UpLeg", "Leg", "Foot", "ToeBase")]
