@@ -21,7 +21,7 @@ SET UP (once, about 2 minutes)
   4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
 
 EVERY TIME YOU USE IT
-  1. Open Maya. Click  Claude > Start bridge  (the dot beside the menu blinks green).
+  1. Open Maya. Click  Maya MCP > Start bridge  (the dot beside the menu blinks green).
   2. In Claude or ChatGPT, say:  check Maya
   To carry on where the other app stopped, say:  Check the Maya plan and continue.
 

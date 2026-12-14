@@ -10,9 +10,9 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ![Claude making a bouncing cube animation in Maya](docs/demo.gif)
 
-## The Claude menu in Maya
+## The Maya MCP menu in Maya
 
-![Claude menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+![Maya MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
 
 ## Why choose this Maya MCP
 
@@ -93,7 +93,7 @@ in a file on your computer, so work can continue in a later chat.
 ## Rig safety and checks
 
 - **Safety lock** (on by default): blocks Claude from changing skin weights or the bone hierarchy, and from deleting or rewiring bones, nodes and drivers. Bones can still be selected, moved and keyed. Switch it in
-  the Claude menu. It covers normal Maya commands; keep your backups.
+  the Maya MCP menu. It covers normal Maya commands; keep your backups.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
 
@@ -113,8 +113,8 @@ not in ordinary chat.
 
 1. Install this plugin in Claude.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
-3. A "Claude" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
-   choose **Claude > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+3. A "Maya MCP" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
+   choose **Maya MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
 
 ## Links
 
@@ -126,7 +126,7 @@ not in ordinary chat.
 
 ## Report a problem
 
-- In Maya: Claude menu, then Report a problem
+- In Maya: Maya MCP menu, then Report a problem
 - Contact page: https://wrapline.in/contact
 - GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues
 
@@ -135,6 +135,6 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 
 ## Turn off or remove
 
-- Maya: Claude menu, then Stop bridge.
-- To remove from Maya: **Claude menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
+- Maya: Maya MCP menu, then Stop bridge.
+- To remove from Maya: **Maya MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
 - To remove from Claude: uninstall the extension or plugin in the Claude desktop app.
