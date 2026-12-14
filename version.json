@@ -1,13 +1,15 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.4.9",
+  "version": "1.5.0",
   "updated": "2026-12-14",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Studio Library previews: a saved animation gets a picture sequence and a saved pose gets a picture, both taken with the controllers hidden (your viewport is put back afterwards)",
-    "Auto-save now waits until Maya is idle (no step or tool running, not playing, left alone for 5 seconds), and your work is saved before each step that changes the scene, so a crash loses at most one step",
-    "When a job depends on how something should look (finger poses, expressions), the AI reads the character first and, if Pinterest is connected in Claude or ChatGPT, collects references before building the pose"
+    "The Maya menu is now called Wrapline MCP, because the tool works with both Claude and ChatGPT",
+    "Update notice: once a day Maya checks for a newer version and shows an Update available item and a pop-up with a link to the download page (switch it off with Check for updates in the menu)",
+    "Safer work: Maya's own autosave is turned on (every 3 minutes) if it was off, our auto-save is always on with no switch, backup copies are removed once the finished work is saved, and scripts that could crash Maya are refused before they run",
+    "The AI learns from your corrections and does not repeat a mistake (lessons kept on your computer), decides the right tool by itself, and uses your own hotkey commands when one does the job",
+    "New know-how for the AI: graph cleanup on any rig or a single channel, Maya's own tools, Animo, Agora Community Motion Trail first, Pinterest references and how to use a skill, video, PDF or page you give it"
   ]
 }
