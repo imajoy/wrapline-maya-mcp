@@ -33,6 +33,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
+- **Learns from corrections:** when you say a step was wrong, the AI saves a short lesson in a file on your computer (`.wrapline` folder in your user folder) and does not repeat the mistake, in Claude or ChatGPT
 - **Runs locally:** Wrapline collects no data. Once a day Maya reads one public version file from GitHub to tell you about updates (menu: Check for updates, can be switched off)
 - **Windows and macOS**, Maya 2022 or newer
 
