@@ -1119,8 +1119,24 @@ def _deferred_save():
     try:
         if cmds.file(query=True, modified=True) and cmds.file(query=True, sceneName=True):
             _safe_save()
+        _drop_backup_if_done()
     except Exception:
         traceback.print_exc()
+
+
+def _drop_backup_if_done():
+    """Work saved, nothing left to do: delete this tool's backup and recovery copies of the scene.
+    A scene with an unfinished plan keeps them. The next change makes a fresh backup first."""
+    scene = cmds.file(query=True, sceneName=True)
+    if not scene or cmds.file(query=True, modified=True) or not (scene in _backed_up or scene in _recovered):
+        return
+    try:
+        with open(PLAN_FILE, encoding="utf-8") as handle:
+            if any(p.get("status") == "pending" for p in json.load(handle).get(scene, [])):
+                return
+    except (OSError, ValueError):
+        pass
+    _clean_copies(finished=True)
 
 
 def _handle(request):
