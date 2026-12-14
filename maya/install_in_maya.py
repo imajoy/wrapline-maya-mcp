@@ -35,4 +35,4 @@ def onMayaDroppedPythonFile(*_):
     except Exception as exc:
         popup(source, "Install failed:\n%s" % exc, "Close")
         raise
-    popup(source, "Installed. To use it: Maya MCP menu > Start bridge.", "Done")
+    popup(source, "Installed. To use it: Wrapline MCP menu > Start bridge.", "Done")

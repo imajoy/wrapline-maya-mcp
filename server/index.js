@@ -136,7 +136,7 @@ const fromClaudeDesktop = () => /^(claude-ai\b|local-agent-mode-)/.test(client.n
 
 function askMaya(request) {
   return new Promise((resolve) => {
-    const unreachable = (why) => fail(`Cannot reach Maya (${why}). Open Maya and check that Maya MCP > Start bridge has run.`);
+    const unreachable = (why) => fail(`Cannot reach Maya (${why}). Open Maya and check that Wrapline MCP > Start bridge has run.`);
     let token;
     try {
       token = fs.readFileSync(TOKEN_FILE, "utf8").trim();

@@ -11,7 +11,7 @@ You need
 
 After setup
 1. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
-2. In Maya choose Maya MCP > Start bridge (the dot blinks green).
+2. In Maya choose Wrapline MCP > Start bridge (the dot blinks green).
 3. Say: check Maya
 
 What's new

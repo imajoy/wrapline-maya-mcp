@@ -1,20 +1,20 @@
 # Wrapline MCP for Maya
 
-**Maya MCP for Claude: a Model Context Protocol (MCP) server for Autodesk Maya.** Unofficial, free to use.
+**Wrapline MCP for Claude: a Model Context Protocol (MCP) server for Autodesk Maya.** Unofficial, free to use.
 
 **Download and setup guide: [wrapline.in/maya-mcp](https://wrapline.in/maya-mcp)**
 
-[![Website: Maya MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
+[![Website: Wrapline MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
 ![Claude making a bouncing cube animation in Maya](docs/demo.gif)
 
-## The Maya MCP menu in Maya
+## The Wrapline MCP menu in Maya
 
-![Maya MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+![Wrapline MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
 
-## Why choose this Maya MCP
+## Why choose this Wrapline MCP
 
 - **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
 - **Careful with your work:** crash recovery copies, scene backups, and a safety lock for skin weights, the bone hierarchy and deleting bones, nodes or drivers
@@ -26,7 +26,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 ## Features
 
 - **Control Maya from Claude:** read the scene, find nodes, run Python and set keyframes
-- **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Maya MCP menu > Review animation > Fix all)
+- **Animation help:** read animation keys, flag likely pops, jumps and rotation flips, and fix them in one undo step (Wrapline MCP menu > Review animation > Fix all)
 - **Senior animator guidance:** built-in notes on animation principles, rigs, mocap and Maya workflow, and short suggestions after each piece of work
 - **Knows your tools:** knows every Wrapline tool, free and Pro (what it does, how it is used, what it needs), detects the ones installed in your Maya, and runs them from their own window like a person would (it asks you for the settings first), plus other useful tools (such as aTools) and the rig in the scene, and uses a matching tool only when the rig fits (for example AdvancedSkeleton Mocap Retarget); otherwise it works the plain way on controllers. This happens in the background, with no extra menu.
 - **Rig safety:** finds animation controls; a safety lock blocks changes to skin weights and the bone hierarchy, and deleting or rewiring bones, nodes and drivers (bones can still be moved and keyed)
@@ -97,7 +97,7 @@ in a file on your computer, so work can continue in a later chat.
 ## Rig safety and checks
 
 - **Safety lock** (on by default): blocks Claude from changing skin weights or the bone hierarchy, and from deleting or rewiring bones, nodes and drivers. Bones can still be selected, moved and keyed. Switch it in
-  the Maya MCP menu. It covers normal Maya commands; keep your backups.
+  the Wrapline MCP menu. It covers normal Maya commands; keep your backups.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
 
@@ -118,7 +118,7 @@ The user interface design is protected by copyright. You may not copy it or make
 2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
 3. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
-4. In Maya choose **Maya MCP > Start bridge** (the dot blinks green), then say "check Maya".
+4. In Maya choose **Wrapline MCP > Start bridge** (the dot blinks green), then say "check Maya".
 
 On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so the extracted folder and the zip are not needed afterwards (the setup deletes them for you when it finishes). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
 
@@ -133,9 +133,9 @@ Other apps, including Claude Code in a terminal, are refused. Nothing else is in
 1. Download `claude-only/maya-bridge.mcpb` and `claude-only/install_in_maya.py` (open each file on GitHub and click the download button).
 2. In the Claude desktop app: Settings > Extensions > Advanced settings > Install Extension..., then pick `maya-bridge.mcpb`.
    (A `.mcpb` file cannot be installed by double-clicking.) You do not need Node.js; Claude has its own.
-3. Drag `install_in_maya.py` into the Maya viewport. A "Maya MCP" menu appears with a red dot.
+3. Drag `install_in_maya.py` into the Maya viewport. A "Wrapline MCP" menu appears with a red dot.
 4. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
-   choose **Maya MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+   choose **Wrapline MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
 
 These two files are built from this repo's own code (`python3 build_claude_only.py`), so they always match the source here.
 
@@ -193,7 +193,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Links
 
-- [Wrapline MCP for Maya: download and install guide](https://wrapline.in/maya-mcp) (Maya MCP for Claude, free)
+- [Wrapline MCP for Maya: download and install guide](https://wrapline.in/maya-mcp) (Wrapline MCP for Claude, free)
 - [Wrapline: tools for 3D artists](https://wrapline.in)
 - [Wrapline Free tools for Maya](https://wrapline.in/wrapline-free)
 - [Support and contact](https://wrapline.in/contact)
@@ -201,7 +201,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Report a problem
 
-- In Maya: Maya MCP menu, then Report a problem
+- In Maya: Wrapline MCP menu, then Report a problem
 - Contact page: https://wrapline.in/contact
 - GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues
 
@@ -210,6 +210,6 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 
 ## Turn off or remove
 
-- Maya: Maya MCP menu, then Stop bridge.
-- To remove from Maya: **Maya MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
+- Maya: Wrapline MCP menu, then Stop bridge.
+- To remove from Maya: **Wrapline MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
 - To remove from Claude: uninstall the extension or plugin in the Claude desktop app.

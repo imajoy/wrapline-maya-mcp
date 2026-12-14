@@ -40,7 +40,7 @@ def _token():
 
 
 LOCK_VAR = "claudeSafetyLock"
-LOCKED = "The safety lock protects skin weights, the bone hierarchy, and bones, nodes and drivers from being deleted or rewired. Bones can still be selected, moved and keyed. Only you can turn it off: Maya MCP menu > Safety lock."
+LOCKED = "The safety lock protects skin weights, the bone hierarchy, and bones, nodes and drivers from being deleted or rewired. Bones can still be selected, moved and keyed. Only you can turn it off: Wrapline MCP menu > Safety lock."
 
 
 def _lock_on():
@@ -405,12 +405,12 @@ def _fix_animation(nodes=None):
             "left_alone_joints_or_locked": skipped, "keys_left_alone": skipped_keys,
             "message": (("Fixed: " + ", ".join("%s %d" % (k, n) for k, n in fixed.items())) if fixed else "Nothing needed fixing on the animation controls.")
                        + ("" if not skipped_keys else " %d key(s) could not be moved by Maya (a neighbouring key was in the way, or the curve is locked or referenced) and were left as they are." % skipped_keys)
-                       + ("" if not skipped else " %d channel(s) on joints or locked attributes were skipped by the safety lock; turn the lock off in the Maya MCP menu only if you want those cleaned." % skipped),
+                       + ("" if not skipped else " %d channel(s) on joints or locked attributes were skipped by the safety lock; turn the lock off in the Wrapline MCP menu only if you want those cleaned." % skipped),
             "undo": "One maya_undo undoes all of it (step name: Claude fix animation)."}
 
 
 def _review_menu():
-    """Maya MCP menu > Review animation: quick tips, with a Fix all button."""
+    """Wrapline MCP menu > Review animation: quick tips, with a Fix all button."""
     try:
         found = _suggest(cmds.ls(selection=True) or None, 8)["suggestions"]
     except Exception as exc:
@@ -432,7 +432,7 @@ def _fix_from_menu():
             _schedule_save()
         message = result["message"] + "\n\nJoints and skin were not touched. Holds and overlap are left to you."
     except Exception as exc:
-        message = "Fix stopped: %s\n\nAnything already fixed before this can be undone with Maya MCP > Undo." % exc
+        message = "Fix stopped: %s\n\nAnything already fixed before this can be undone with Wrapline MCP > Undo." % exc
         _dialog("Animation review", message, [("Close", True, None)])
         return
     _dialog("Animation review", message, [("Undo", False, lambda: _undo(1)), ("Close", True, None)])
@@ -1332,7 +1332,7 @@ SHELF_JOBS = (  # job, words that show a shelf button is for that job
 
 def _shelf_tools(limit=40):
     """Read only: other tools on the person's shelves that look like they do a known job (retarget, IK/FK, bake).
-    Wrapline's own buttons and the Maya MCP menu are left out. Nothing is run or changed."""
+    Wrapline's own buttons and the Wrapline MCP menu are left out. Nothing is run or changed."""
     found = []
     try:
         if cmds.about(batch=True):
@@ -2053,7 +2053,7 @@ def _client(conn, token):
             elif _slept():
                 maya.utils.executeDeferred(stop_bridge)
                 reply = {"ok": False, "error": "The computer slept, so the bridge stopped. "
-                                               "Ask the person to choose Maya MCP > Start bridge."}
+                                               "Ask the person to choose Wrapline MCP > Start bridge."}
             elif request.get("action") == "status":
                 reply = {"ok": True, "data": _status()}
             else:
@@ -2087,15 +2087,15 @@ def _hide_dot():
 
 
 def _menu_bar(window, QtWidgets):
-    """Maya's menu bar that holds the Maya MCP menu, or None while the menu is not there yet."""
+    """Maya's menu bar that holds the Wrapline MCP menu, or None while the menu is not there yet."""
     for bar in window.findChildren(QtWidgets.QMenuBar):
-        if any(action.text().split()[:2] == ["Maya", "MCP"] for action in bar.actions()):
+        if any(action.text().split()[:2] == ["Wrapline", "MCP"] for action in bar.actions()):
             return bar
     return None
 
 
 def _show_dot(running):
-    """Dot beside the Maya MCP menu: blinking green when on, steady red when off."""
+    """Dot beside the Wrapline MCP menu: blinking green when on, steady red when off."""
     _hide_dot()
     try:
         if cmds.about(batch=True):
@@ -2114,7 +2114,7 @@ def _show_dot(running):
         found = [None]
         dot.setFixedSize(8, 8)
         dot.setToolTip("Wrapline MCP for Maya is running" if running
-                       else "Wrapline MCP for Maya is off. Use Maya MCP > Start bridge.")
+                       else "Wrapline MCP for Maya is off. Use Wrapline MCP > Start bridge.")
         timer = QtCore.QTimer(dot)
         bright = [False]
         title = [None]
@@ -2130,11 +2130,11 @@ def _show_dot(running):
                 bar = found[0] or _menu_bar(window, QtWidgets)  # searched once, then remembered
                 found[0] = bar
                 for action in bar.actions() if bar else []:  # follow the menu across menu sets
-                    if action.text().split()[:2] == ["Maya", "MCP"]:
+                    if action.text().split()[:2] == ["Wrapline", "MCP"]:
                         if bar.isNativeMenuBar() is True:  # macOS top bar: mark goes in the title
                             mark = (u"\U0001F7E2" if bright[0] else u"\u26AA") if running else u"\U0001F534"
                             if title[0] != mark:
-                                cmds.menu(MENU, edit=True, label=u"Maya MCP " + mark)
+                                cmds.menu(MENU, edit=True, label=u"Wrapline MCP " + mark)
                                 title[0] = mark
                             dot.hide()
                             return
@@ -2274,7 +2274,7 @@ def _style_menu():
         QtCore, QtGui, QtWidgets, window = _qt()
         bar = _menu_bar(window, QtWidgets)
         for action in bar.actions() if bar else []:
-            menu = action.menu() if action.text().split()[:2] == ["Maya", "MCP"] else None
+            menu = action.menu() if action.text().split()[:2] == ["Wrapline", "MCP"] else None
             if menu:
                 menu.setWindowFlags(menu.windowFlags() | QtCore.Qt.FramelessWindowHint
                                     | QtCore.Qt.NoDropShadowWindowHint)
@@ -2516,7 +2516,7 @@ def _about():
 def _uninstall():
     """Ask first, then take the bridge out of this Maya."""
     _dialog("Remove from Maya",
-            "Remove the Maya MCP menu and bridge from Maya %s?\n\n"
+            "Remove the Wrapline MCP menu and bridge from Maya %s?\n\n"
             "Your scenes and backups stay." % cmds.about(version=True),
             [("Cancel", False, None), ("Remove", True, lambda: maya.utils.executeDeferred(_start_removal))])
 
@@ -2573,7 +2573,7 @@ def _add_menu():
     _remove_menu()
     window = maya.mel.eval("$claudeTmp = $gMainWindow")
     # the spaces leave room for the status dot inside the menu title, clear of the next menu
-    cmds.menu(MENU, label="Maya MCP    ", parent=window, tearOff=False)
+    cmds.menu(MENU, label="Wrapline MCP    ", parent=window, tearOff=False)
     cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
     cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
     cmds.menuItem(divider=True)

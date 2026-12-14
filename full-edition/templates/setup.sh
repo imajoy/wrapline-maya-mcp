@@ -85,7 +85,7 @@ for v in $(maya_versions); do
   { echo "$MARK_A"; echo "import maya.cmds as _c, maya.utils as _u"; echo "_u.executeDeferred(lambda: _c.loadPlugin('claude_bridge.py', quiet=True))"; echo "$MARK_B"; } >> "$v/scripts/userSetup.py"
   say "      Maya $(basename "$v"): ready"
 done
-if [ $FOUND = 1 ]; then NOTES+=('Restart Maya if it is open. A "Maya MCP" menu appears. Click  Maya MCP > Start bridge  each time you open Maya.')
+if [ $FOUND = 1 ]; then NOTES+=('Restart Maya if it is open. A "Wrapline MCP" menu appears. Click  Wrapline MCP > Start bridge  each time you open Maya.')
 else TODO+=('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app/install_in_maya.py into the Maya window.)'); say "      Maya (2022 or newer) was not found."; fi
 
 say "[3/5] Getting the small helper program the tool runs on..."
@@ -110,11 +110,11 @@ if [ -d "$CLAUDE_DIR" ]; then
   if claude_ext add; then
     claude_json remove  # no second copy in the settings file
     say "      Installed in Claude as an extension."
-    NOTES+=('Claude: quit Claude completely (Maya MCP menu > Quit Claude), then open it again.')
+    NOTES+=('Claude: quit Claude completely (Wrapline MCP menu > Quit Claude), then open it again.')
     [ $OLDEXT = 1 ] && NOTES+=('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.')
   else
     claude_json add; rc=$?
-    if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; NOTES+=('Claude: quit Claude completely (Maya MCP menu > Quit Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb')
+    if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; NOTES+=('Claude: quit Claude completely (Wrapline MCP menu > Quit Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb')
     else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"); fi
   fi
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')

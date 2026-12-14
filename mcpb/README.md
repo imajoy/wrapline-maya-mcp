@@ -1,20 +1,20 @@
 # Wrapline MCP for Maya
 
-**Maya MCP for Claude: a Model Context Protocol (MCP) server for Autodesk Maya.** Unofficial, free to use.
+**Wrapline MCP for Claude: a Model Context Protocol (MCP) server for Autodesk Maya.** Unofficial, free to use.
 
 **Download and setup guide: [wrapline.in/maya-mcp](https://wrapline.in/maya-mcp)**
 
-[![Website: Maya MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
+[![Website: Wrapline MCP for Claude](https://img.shields.io/badge/website-wrapline.in%2Fmaya--mcp-2563EB)](https://wrapline.in/maya-mcp) [![Free](https://img.shields.io/badge/price-free-1FA463)](https://wrapline.in/maya-mcp) ![Maya 2022+](https://img.shields.io/badge/Maya-2022%2B-0E1220) ![Windows and macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-supported-555)
 
 Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and control a Maya running on the same computer.
 
 ![Claude making a bouncing cube animation in Maya](docs/demo.gif)
 
-## The Maya MCP menu in Maya
+## The Wrapline MCP menu in Maya
 
-![Maya MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+![Wrapline MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
 
-## Why choose this Maya MCP
+## Why choose this Wrapline MCP
 
 - **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
 - **Careful with your work:** crash recovery copies, scene backups, and a safety lock for skin weights, the bone hierarchy and deleting bones, nodes or drivers
@@ -93,7 +93,7 @@ in a file on your computer, so work can continue in a later chat.
 ## Rig safety and checks
 
 - **Safety lock** (on by default): blocks Claude from changing skin weights or the bone hierarchy, and from deleting or rewiring bones, nodes and drivers. Bones can still be selected, moved and keyed. Switch it in
-  the Maya MCP menu. It covers normal Maya commands; keep your backups.
+  the Wrapline MCP menu. It covers normal Maya commands; keep your backups.
 - Finds the rig's animation controls.
 - Flags likely pops, sudden jumps and rotation flips.
 
@@ -113,12 +113,12 @@ not in ordinary chat.
 
 1. Install this plugin in Claude.
 2. Download the `maya` folder, then drag `install_in_maya.py` into the Maya viewport. Keep `claude_bridge.py` next to it.
-3. A "Maya MCP" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
-   choose **Maya MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
+3. A "Wrapline MCP" menu appears in Maya with a red dot. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
+   choose **Wrapline MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
 
 ## Links
 
-- [Wrapline MCP for Maya: download and install guide](https://wrapline.in/maya-mcp) (Maya MCP for Claude, free)
+- [Wrapline MCP for Maya: download and install guide](https://wrapline.in/maya-mcp) (Wrapline MCP for Claude, free)
 - [Wrapline: tools for 3D artists](https://wrapline.in)
 - [Wrapline Free tools for Maya](https://wrapline.in/wrapline-free)
 - [Support and contact](https://wrapline.in/contact)
@@ -126,7 +126,7 @@ not in ordinary chat.
 
 ## Report a problem
 
-- In Maya: Maya MCP menu, then Report a problem
+- In Maya: Wrapline MCP menu, then Report a problem
 - Contact page: https://wrapline.in/contact
 - GitHub: https://github.com/imajoy/wrapline-maya-mcp/issues
 
@@ -135,6 +135,6 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 
 ## Turn off or remove
 
-- Maya: Maya MCP menu, then Stop bridge.
-- To remove from Maya: **Maya MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
+- Maya: Wrapline MCP menu, then Stop bridge.
+- To remove from Maya: **Wrapline MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
 - To remove from Claude: uninstall the extension or plugin in the Claude desktop app.
