@@ -491,19 +491,50 @@ def _heavy_guard():
             pass
 
 
-_CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked before any script runs
-    (r"\bcmds\.quit\b|\bos\._exit\b|\bsys\.exit\b|mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
+_CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked on the real code before any script runs
+    (r"\bcmds\.quit\b|\bos\._exit\b|\bsys\.exit\b", "closes Maya"),
     (r"\bflushUndo\b|undoInfo\([^)]*state\s*=\s*(False|0)", "switches off or empties Maya's undo, which the safety net needs"),
     (r"\bunloadPlugin\b", "unloads a plug-in while Maya is running"),
     (r"\bctypes\b", "touches Maya's memory directly"),
     (r"\bthreading\b|\bQThread\b|\bmultiprocessing\b", "changes the scene from another thread, a common cause of crashes"),
     (r"\btime\.sleep\b", "freezes Maya while it waits"),
 )
+_CRASH_TEXT_PATTERNS = (  # these live inside a string by nature, so they are checked on the whole script
+    (r"mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
+)
+
+
+def _code_only(code):
+    """The script with comments and the inside of strings blanked, so a risky word that is only text
+    (a note, a print, a list of words to look for) is not mistaken for a risky call."""
+    try:
+        import tokenize
+        lines = code.splitlines(keepends=True)
+        starts = [0]
+        for line in lines:
+            starts.append(starts[-1] + len(line))
+        chars = list(code)
+        for tok in tokenize.generate_tokens(io.StringIO(code).readline):
+            if tok.type in (tokenize.STRING, tokenize.COMMENT):
+                begin = starts[tok.start[0] - 1] + tok.start[1]
+                end = starts[tok.end[0] - 1] + tok.end[1]
+                for i in range(begin, min(end, len(chars))):
+                    if chars[i] != "\n":
+                        chars[i] = " "
+        return "".join(chars)
+    except Exception:
+        return code  # cannot read it as Python: check everything, the safe way
 
 
 def _crash_risk(code):
     """Name the first risky pattern in a script, or None. Plain text check, never runs the code."""
+    clean = _code_only(code)
+    if re.search(r"\b(exec|eval|compile|__import__|getattr|globals|locals)\s*\(|\bimportlib\b|\bbuiltins\b", clean):
+        clean = code  # code that builds or runs text as code: the words inside the strings count too
     for pattern, why in _CRASH_PATTERNS:
+        if re.search(pattern, clean):
+            return why
+    for pattern, why in _CRASH_TEXT_PATTERNS:
         if re.search(pattern, code):
             return why
     return None
@@ -527,6 +558,7 @@ def _run_python(code):
             callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: replaced.append(True)))
         except Exception:
             pass
+    windows_before = set(_windows_now())
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
         with _watch_rig() as touched, contextlib.redirect_stdout(out), \
@@ -538,7 +570,14 @@ def _run_python(code):
         error = traceback.format_exc()
     finally:
         cmds.undoInfo(closeChunk=True)
+    for callback in callbacks:
+        try:
+            om.MMessage.removeCallback(callback)
+        except Exception:
+            pass
+    callbacks = []
     if heavy:  # take the half-done work back so the scene is as it was
+        _close_new_windows(windows_before)
         if cmds.undoInfo(query=True, undoName=True) == chunk:
             cmds.undo()
             heavy += " Nothing was changed: the partial work was undone."
@@ -557,7 +596,12 @@ def _run_python(code):
         names = ", ".join(sorted(n.split("|")[-1] for n in touched)[:8])
         error = "%s Touched: %s. %s" % (LOCKED, names, "The whole command was undone." if undone
                                         else "Maya could NOT undo it; check these nodes or use the backup.")
-    return {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
+    reply = {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
+    opened = _note_new_windows(windows_before)
+    if opened:
+        reply["windows_opened"] = opened
+        reply["close_them"] = "This script opened a window. When you are done with it, close it with maya_close_windows."
+    return reply
 
 
 def _scene_info():
@@ -951,7 +995,7 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run")
+CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run", "animo")
 _recovered = {}  # scene -> (time, file)
 
 
@@ -1480,6 +1524,68 @@ def _hotkeys(contains="", custom_only=True, limit=40):
             "how_to_use": "Do not press keys. Run the command text in 'run' with maya.mel.eval inside maya_execute_python, only when its name or note clearly matches the job. An uppercase letter means Shift is held. Never run a command that closes, deletes or replaces the scene."}
 
 
+# ---------------------------------------------------------------- Animo (third-party): run a few tested tools from the person's own install
+ANIMO_TOOLS = {  # id: (script inside the Animo_Data scripts folder, what it does)
+    "step_tangents": ("Animo_Keys_Tangent/step_tangent_all.py", "Set step tangents on all keys of the selected controls"),
+    "linear_tangents": ("Animo_Keys_Tangent/linear_tangent_all.py", "Set linear tangents on all keys of the selected controls"),
+    "auto_tangents": ("Animo_Keys_Tangent/auto_tangent_all.py", "Set auto (spline) tangents on all keys of the selected controls"),
+    "reset_pose": ("Animo_Reset/reset_pose.py", "Reset the selected controls to their default values"),
+}
+
+
+def _animo_root():
+    for folder in sys.path:
+        try:
+            if os.path.isdir(os.path.join(folder, "Animo_Keys_Tangent")):
+                return folder
+            if os.path.isdir(os.path.join(folder, "Animo_Data", "Animo_Keys_Tangent")):
+                return os.path.join(folder, "Animo_Data")
+        except Exception:
+            continue
+    guess = os.path.join(cmds.internalVar(userScriptDir=True), "Animo_Data")
+    return guess if os.path.isdir(os.path.join(guess, "Animo_Keys_Tangent")) else None
+
+
+def _animo(do="list", tool=None):
+    """List or run the Animo tools that were tested through the MCP. Runs only the person's own installed copy,
+    on the selected controls, as one undo step; any window it opens is closed again."""
+    import runpy
+    root = _animo_root()
+    if do == "list":
+        return {"installed": bool(root),
+                "tools": [{"id": k, "does": v[1]} for k, v in ANIMO_TOOLS.items()] if root else [],
+                "note": "Only these Animo tools are run by the MCP. Every other Animo job: read maya_guide topic animo."}
+    if not root:
+        raise ValueError("Animo is not installed in this Maya, so nothing was run.")
+    if tool not in ANIMO_TOOLS:
+        raise ValueError("Unknown Animo tool %r. Choose one of: %s" % (tool, ", ".join(ANIMO_TOOLS)))
+    chosen = cmds.ls(selection=True, long=True) or []
+    if not chosen:
+        raise ValueError("Nothing was run: select the controls to work on first. Animo acts on the selection.")
+    path = os.path.join(root, *ANIMO_TOOLS[tool][0].split("/"))
+    before = set(_windows_now())
+    _stamp_bump()
+    chunk = "Claude Animo %d" % time.time_ns()
+    cmds.undoInfo(openChunk=True, chunkName=chunk)
+    touched = set()
+    try:
+        with _watch_rig() as touched:
+            runpy.run_path(path)
+    except SystemExit:
+        pass
+    finally:
+        cmds.undoInfo(closeChunk=True)
+        _close_new_windows(before)
+    if touched:
+        undone = cmds.undoInfo(query=True, undoName=True) == chunk
+        if undone:
+            cmds.undo()
+        raise ValueError("%s Touched: %s. %s" % (LOCKED, ", ".join(sorted(n.split("|")[-1] for n in touched)[:8]),
+                                                 "The Animo run was undone." if undone else "Check these nodes or use the backup."))
+    return {"ran": tool, "does": ANIMO_TOOLS[tool][1], "on": [n.split("|")[-1] for n in chosen][:12],
+            "note": "Ran Animo from this computer's own install. maya_undo reverts it."}
+
+
 def _detect_tools():
     """Read only: Wrapline tools, outside tools, the rigs in the scene and the best retarget route."""
     wrapline = _wrapline_tools()
@@ -1546,6 +1652,78 @@ except Exception:
         from PySide6 import QtWidgets, QtCore
     except Exception:
         QtWidgets = QtCore = None
+
+def _windows_now():
+    """Visible top-level windows (tool windows, dialogs), keyed by (class, object name, title). Maya's main window,
+    pop-up menus and tool tips are left out."""
+    found = {}
+    if QtWidgets is None:
+        return found
+    for w in QtWidgets.QApplication.topLevelWidgets():
+        try:
+            if not w.isVisible() or w.objectName() == "MayaWindow":
+                continue
+            if w.windowType() in (QtCore.Qt.Popup, QtCore.Qt.ToolTip, QtCore.Qt.SplashScreen):
+                continue
+            found[(type(w).__name__, w.objectName(), w.windowTitle())] = w
+        except Exception:
+            continue
+    return found
+
+
+_opened_by_script = {}  # windows a script or tool opened that nobody has closed yet: key -> title
+
+
+def _close_keys(keys):
+    now, closed = _windows_now(), []
+    for key in keys:
+        w = now.get(key)
+        if w is None:
+            continue
+        try:
+            w.close()
+            if w.isVisible():
+                w.hide()
+            closed.append(key[2] or key[1] or key[0])
+        except Exception:
+            pass
+        _opened_by_script.pop(key, None)
+    if QtWidgets is not None:
+        QtWidgets.QApplication.processEvents()
+    return closed
+
+
+def _close_new_windows(before):
+    """Close every window that appeared since `before` (a set of keys from _windows_now)."""
+    return _close_keys([k for k in _windows_now() if k not in before])
+
+
+def _note_new_windows(before):
+    """Remember the windows a script opened and return their titles, so they can be closed when the job is done."""
+    names = []
+    for key in _windows_now():
+        if key not in before:
+            _opened_by_script[key] = key[2] or key[1] or key[0]
+            names.append(key[2] or key[1] or key[0])
+    return names
+
+
+def _close_windows(titles=None, remove_trail_helpers=False):
+    """Close windows that the MCP opened (or the named ones) and optionally remove Agora's helper group."""
+    wanted = [str(t).strip().lower() for t in (titles or []) if str(t).strip()]
+    keys = []
+    for key in _windows_now():
+        names = [key[1].lower(), key[2].lower()]
+        if (wanted and any(n and n in wanted for n in names)) or (not wanted and key in _opened_by_script):
+            keys.append(key)
+    closed = _close_keys(keys)
+    removed = []
+    if remove_trail_helpers and cmds.objExists("AGORA_COMMUNITY"):
+        cmds.delete("AGORA_COMMUNITY")
+        removed.append("AGORA_COMMUNITY")
+    return {"closed": closed, "removed_nodes": removed,
+            "still_open": [k[2] or k[1] or k[0] for k in _windows_now() if k in _opened_by_script]}
+
 
 _tool_state = {"state": "idle"}  # idle, running, done, failed
 # Wrapline tools that are actions, not editor windows: opening them shows a confirm pop-up (or runs at once).
@@ -1632,6 +1810,15 @@ def _scan_window(win):
             if abs((top(lab).y() + lab.height() / 2.0) - (top(w).y() + w.height() / 2.0)) <= 22 and top(lab).x() < top(w).x():
                 if top(w).x() - top(lab).x() < gap:
                     best, gap = lab.text().strip(), top(w).x() - top(lab).x()
+        if best is None:  # no label on the same row: use the one just above the field
+            below = 1e9
+            for lab in labels:
+                lab_bottom = top(lab).y() + lab.height()
+                if 0 <= top(w).y() - lab_bottom <= 26 and top(lab).x() <= top(w).x() + w.width() and top(lab).x() + lab.width() >= top(w).x():
+                    if top(w).y() - lab_bottom < below:
+                        best, below = lab.text().strip(), top(w).y() - lab_bottom
+        if best is None:  # the field's own hint text or tool tip
+            best = (getattr(w, "placeholderText", lambda: "")() or w.toolTip() or "").strip() or None
         return best
 
     found = []
@@ -1662,6 +1849,17 @@ def _scan_window(win):
             else:
                 found.append({"kind": "button", "label": text, "_w": w, "_y": top(w).y(), "_x": top(w).x()})
     found.sort(key=lambda c: (c["_y"], c["_x"]))
+    seen = {}
+    for c in found:
+        if c["kind"] in ("choice", "list", "number", "text"):
+            generic = bool(re.match(r"^(text|choice|list|number|textfield\d*|lineedit\d*|segmentedcontrol\d*|combobox\d*|spinbox\d*)$", _squash(c["label"]) or ""))
+            if generic:
+                c["unclear"] = True
+            key = c["label"].strip().lower()
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > 1:  # two fields with one name: make each one reachable by its own name
+                c["label"] = "%s (%d)" % (c["label"], seen[key])
+                c["unclear"] = True
     hint = next((lab.text().strip() for lab in labels if lab.objectName().lower() == "hint"), None)
     return found, hint
 
@@ -1673,8 +1871,12 @@ def _public(controls):
 def _tool_window(tool):
     """Open a Wrapline tool's window and describe it, so the person can be asked for the settings. Nothing is run."""
     entry = _wrapline_tool(tool)
+    before = set(_windows_now())
     win = _open_tool_window(tool)
-    controls, hint = _scan_window(win)
+    try:
+        controls, hint = _scan_window(win)
+    finally:
+        _close_new_windows(before)  # read it, then close it: no windows are left on the person's screen
     spec = WRAPLINE_WINDOWS.get(tool, {})
     recommended = dict(spec.get("recommended", {}))
     settings = [c for c in controls if c["kind"] in ("choice", "list", "number", "text")]
@@ -1685,19 +1887,25 @@ def _tool_window(tool):
         question = {"setting": c["label"], "current": c["current"]}
         if c.get("options"):
             question["options"] = c["options"]
+        if c.get("unclear"):
+            question["name_unclear"] = True
         if c["label"] in recommended:
             question["recommended"] = recommended[c["label"]]
         questions.append(question)
     return {
         "tool": tool, "title": entry["title"], "what_it_does": entry.get("does"), "how_it_is_used": entry.get("usage"), "needs": entry.get("needs"),
         "window_hint": hint, "press_to_start": spec.get("press") or (buttons[0] if len(buttons) == 1 else None), "buttons": buttons,
-        "settings_to_ask": questions, "switches": [{"setting": c["label"], "on": c["current"]} for c in switches],
+        "settings_to_ask": questions,
+        "unclear_settings": ([q["setting"] for q in questions if q.get("name_unclear")] or None),
+        "switches": [{"setting": c["label"], "on": c["current"]} for c in switches],
         "select_first": spec.get("select_first"),
         "ask_the_person": ("Ask for the settings_to_ask in one go before running, unless the person already named them: one question per setting, "
                            "its options as the choices, the recommended one first and marked. In Claude use a multiple-choice question; in ChatGPT "
                            "or anywhere else write one short message with numbered options and wait. Mention the switches in a single line "
                            "(their current state) and change one only if the person wants. Then call maya_run_tool_window."),
-        "note": "The window is now open in Maya. Nothing was run and nothing in the scene was changed.",
+        "note": "The window was read and closed again. Nothing was run and nothing in the scene was changed. "
+                "If unclear_settings is listed, the window gives no readable name for those fields: do not guess what they do; "
+                "tell the person the current value and ask what they want, or leave them unchanged.",
     }
 
 
@@ -1761,6 +1969,7 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
         _later(action_job, 0.5)
         return {"started": True, "tool": tool, "pressing": popup or "run", "auto_backup": backup,
                 "next": "This tool is an action: it opens a confirm pop-up and the MCP presses %s itself. Call maya_status once; tool_run.state goes to done." % (popup or "its button")}
+    pre_windows = set(_windows_now())
     win = _open_tool_window(tool)
     if select:
         missing = [n for n in select if not cmds.objExists(n)]
@@ -1768,7 +1977,11 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
             raise ValueError("Cannot select, these do not exist: %s" % ", ".join(missing))
         cmds.select(select, replace=True)
         QtWidgets.QApplication.processEvents()
-    controls, _ = _scan_window(win)
+    try:
+        controls, _ = _scan_window(win)
+    except Exception:
+        _close_new_windows(pre_windows)
+        raise
     problems, applied = [], {}
     for label, value in (options or {}).items():
         match = [c for c in controls if c["kind"] != "button" and _squash(c["label"]) == _squash(label)]
@@ -1779,6 +1992,7 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
         else:
             problems.append("%s cannot be set to %s (options: %s)" % (label, value, ", ".join(match[0].get("options", [])) or "-"))
     if problems:
+        _close_new_windows(pre_windows)
         raise ValueError("Nothing was run. " + "; ".join(problems))
     controls, _ = _scan_window(win)
     wanted = press or WRAPLINE_WINDOWS.get(tool, {}).get("press")
@@ -1787,8 +2001,10 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
         wanted = buttons[0]["label"]
     target = next((c for c in buttons if wanted and _squash(c["label"]) == _squash(wanted)), None)
     if target is None:
+        _close_new_windows(pre_windows)
         raise ValueError("Nothing was run. Say which button to press (press=...). Buttons: %s" % ", ".join(c["label"] for c in buttons))
     if any(word in target["label"].lower() for word in ASK_BEFORE_PRESS) and not confirmed:
+        _close_new_windows(pre_windows)
         raise ValueError("Nothing was run. %s can lose or replace work. Ask the person first, then call again with confirmed=true." % target["label"])
     backup = _auto_backup()
     shown = {c["label"]: c.get("current") for c in controls if c["kind"] in ("choice", "list", "number", "text", "switch")}
@@ -1798,6 +2014,7 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
 
     def job():
         error = None
+        before_windows = pre_windows
         try:
             with _journal("python"):
                 _stamp_bump()
@@ -1831,6 +2048,10 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
             _mark_done()
         except BaseException as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
+        try:
+            _close_new_windows(before_windows)  # the job is over: close what it opened
+        except Exception:
+            pass
         _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
         _activity[0] = time.time()
         try:
@@ -2049,6 +2270,8 @@ def _perform(request):
         "fix": _fix_animation,
         "detect": _detect_tools,
         "hotkeys": _hotkeys,
+        "animo": _animo,
+        "close_windows": _close_windows,
         "tool_window": _tool_window,
         "tool_run": _run_tool_window,
         "studio_info": _studio_info,
@@ -2304,7 +2527,7 @@ def start_bridge():
 
 MENU = "claudeBridgeMenu"
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -2643,20 +2866,10 @@ def _show_update(found):
         traceback.print_exc()
 
 
-def _update_worker():
-    try:
-        import urllib.request
-        request = urllib.request.Request(UPDATE_URL, headers={"User-Agent": "Wrapline-MCP-update-check"})
-        with urllib.request.urlopen(request, timeout=6) as reply:
-            found = str(json.loads(reply.read().decode("utf-8")).get("version", ""))
-        if found and _version_tuple(found) > _version_tuple(VERSION):
-            _later(lambda: _show_update(found), 0.2)
-    except Exception:
-        pass  # offline or blocked: stay quiet
-
-
 def _check_update(force=False):
-    """At most once a day, in the background. Never blocks Maya and never fails loudly."""
+    """At most once a day. Asks the system's own curl program (a separate process, not a Python thread) and polls it
+    with a Qt timer on Maya's main thread. Nothing blocks and nothing runs in the background inside Maya; it never
+    fails loudly: offline, blocked or no curl means no notice."""
     try:
         if not _update_check_on():
             return
@@ -2664,7 +2877,37 @@ def _check_update(force=False):
         if not force and cmds.optionVar(exists="wraplineUpdateAt") and now - cmds.optionVar(query="wraplineUpdateAt") < 86400:
             return
         cmds.optionVar(floatValue=("wraplineUpdateAt", now))
-        threading.Thread(target=_update_worker, daemon=True).start()
+        curl = shutil.which("curl") or shutil.which("curl.exe")
+        if not curl:
+            return
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        proc = subprocess.Popen([curl, "-s", "-L", "-m", "12", UPDATE_URL], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, creationflags=flags)
+        try:
+            from PySide2 import QtCore
+        except Exception:
+            from PySide6 import QtCore
+        started = time.time()
+
+        def poll():
+            try:
+                if proc.poll() is None:
+                    if time.time() - started > 15:
+                        proc.kill()
+                        return
+                    QtCore.QTimer.singleShot(700, poll)
+                    return
+                found = ""
+                try:
+                    found = str(json.loads(proc.stdout.read().decode("utf-8")).get("version", ""))
+                except Exception:
+                    found = ""
+                if found and _version_tuple(found) > _version_tuple(VERSION):
+                    _show_update(found)
+            except Exception:
+                pass
+
+        QtCore.QTimer.singleShot(700, poll)
     except Exception:
         pass
 

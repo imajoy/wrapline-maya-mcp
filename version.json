@@ -1,11 +1,16 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "updated": "2026-12-19",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "One download for Windows and one for Mac, for both Claude and ChatGPT. The separate Claude-only edition is gone"
+    "Windows the MCP opens are closed again by themselves, and a new tool closes the rest and cleans up Agora's helper group",
+    "Safe scripts are no longer refused just because they mention a risky word in text",
+    "Unclear setting names in tool windows are flagged, so the AI asks instead of guessing",
+    "The daily update check no longer uses a background thread inside Maya",
+    "New tool to run tested Animo tangent and reset tools, and a fixed order for choosing tools (Wrapline, Animo, plain Maya)",
+    "Big jobs run in small checked steps and stop with a clear report when a guard says STOP"
   ]
 }
