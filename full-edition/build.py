@@ -43,9 +43,10 @@ if not os.path.exists(os.path.join(ROOT, "docs", "RELEASE_NOTES.md")):
 full_server = once(server, "const INSTRUCTIONS = ",
                    'const CHATGPT = process.env.WRAPLINE_CLIENT === "chatgpt";\n'
                    'const SET_UP_BY_WRAPLINE = CHATGPT || process.env.WRAPLINE_CLIENT === "claude";\n'
+                   'const FROM_CHATGPT = () => CHATGPT || /^(codex|chatgpt|openai)/i.test(client.name || "");\n'
                    'const INSTRUCTIONS = ')
-full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE) return text(")
-full_server = once(full_server, "instructions: INSTRUCTIONS }", "instructions: CHATGPT ? INSTRUCTIONS.replace(\"check Settings > Usage\", \"keep an eye on their ChatGPT usage limit\") : INSTRUCTIONS }")
+full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE && !FROM_CHATGPT()) return text(")
+full_server = once(full_server, "instructions: INSTRUCTIONS }", "instructions: FROM_CHATGPT() ? INSTRUCTIONS.replace(\"check Settings > Usage\", \"keep an eye on their ChatGPT usage limit\") : INSTRUCTIONS }")
 
 # The .mcpb for Claude uses the strict Claude-only server.
 mcpb_tmp = os.path.join(DIST, "_mcpb")

@@ -15,11 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
-- The Maya menu is now called Wrapline MCP, because the tool works with both Claude and ChatGPT
-- Update notice: once a day Maya checks for a newer version and shows an Update available item and a pop-up with a link to the download page (switch it off with Check for updates in the menu)
-- Safer work: Maya's own autosave is turned on (every 3 minutes) if it was off, our auto-save is always on with no switch, backup copies are removed once the finished work is saved, and scripts that could crash Maya are refused before they run
-- The AI learns from your corrections and does not repeat a mistake (lessons kept on your computer), decides the right tool by itself, and uses your own hotkey commands when one does the job
-- New know-how for the AI: graph cleanup on any rig or a single channel, Maya's own tools, Animo, Agora Community Motion Trail first, Pinterest references and how to use a skill, video, PDF or page you give it
+- ChatGPT and Codex now connect in the full edition even when the app does not pass its setting to the tool (the tool recognises them by name). The Claude-only edition is unchanged.
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
