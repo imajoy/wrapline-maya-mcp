@@ -2304,7 +2304,7 @@ def start_bridge():
 
 MENU = "claudeBridgeMenu"
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.1"
+VERSION = "1.5.2"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 

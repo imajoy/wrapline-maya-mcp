@@ -21,7 +21,6 @@ jobs:
           python-version: "3.12"
       - name: Build
         run: |
-          python3 build_claude_only.py
           python3 full-edition/build.py
       - name: Publish release
         env:

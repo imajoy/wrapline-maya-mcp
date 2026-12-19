@@ -129,24 +129,11 @@ Running the setup again when the tool is already installed asks you to choose **
 To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
 The setup is built from [`full-edition/`](full-edition/) in this repo.
 
-**Claude only, straight from this repo (no setup program, no downloads).** The files in the [`claude-only/`](claude-only/) folder work only in the Claude desktop app.
-Other apps, including Claude Code in a terminal, are refused. Nothing else is installed on your computer.
-
-1. Download `claude-only/maya-bridge.mcpb` and `claude-only/install_in_maya.py` (open each file on GitHub and click the download button).
-2. In the Claude desktop app: Settings > Extensions > Advanced settings > Install Extension..., then pick `maya-bridge.mcpb`.
-   (A `.mcpb` file cannot be installed by double-clicking.) You do not need Node.js; Claude has its own.
-3. Drag `install_in_maya.py` into the Maya viewport. A "Wrapline MCP" menu appears with a red dot.
-4. The bridge is off each time Maya opens, and stops after the computer sleeps or hibernates:
-   choose **Wrapline MCP > Start bridge** (the dot blinks green), then ask Claude to "check Maya".
-
-These two files are built from this repo's own code (`python3 build_claude_only.py`), so they always match the source here.
-
 ## Repository layout
 
 | Path | What it is |
 | --- | --- |
 | `maya/`, `server/`, `mcpb/`, `.claude-plugin/`, `skills/` | The plugin itself: Maya plug-in, MCP server, extension manifest, skill |
-| `claude-only/` | Built files for the Claude-only edition (`maya-bridge.mcpb`, `install_in_maya.py`), made by `build_claude_only.py` |
 | `full-edition/` | The one-click setup for Windows and Mac: `templates/` (setup scripts, read-me files) and `build.py` |
 | `version.json` | Current version, download links and "what's new"; the website reads it, and changing it starts the release robot |
 | `.github/workflows/release.yml` | The release robot: builds both zips and publishes the GitHub release |
@@ -157,7 +144,8 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
-- **1.5.1:** ChatGPT and Codex now work in the full edition even when the app does not pass its setting to the tool: the full edition recognises them by their own name. The Claude-only edition is unchanged and still works only in the Claude desktop app.
+- **1.5.2:** The separate Claude-only edition (the `claude-only/` folder and its build script) is removed. There is one download for Windows and one for Mac; it sets up Claude and ChatGPT. The extension file inside the zip (`app/maya-bridge.mcpb`) stays as a fallback for Claude.
+- **1.5.1:** ChatGPT and Codex now work in the full edition even when the app does not pass its setting to the tool: the full edition recognises them by their own name.
 - **1.5.0:** The Maya menu is now **Wrapline MCP** (it works with Claude and ChatGPT). New update notice (a daily check, an Update available menu item and a pop-up; switch it off with Check for updates). Maya's own autosave is turned on (3 minutes) if it was off, auto-save is always on, backup copies are removed once the finished work is saved, and scripts that could crash Maya are refused. The AI keeps lessons from your corrections, decides the right tool itself and uses your own hotkey commands. New guide topics: graph cleanup on any rig or one channel, Maya's own tools, Animo, Agora Community Motion Trail, Pinterest references and using a skill, video, PDF or page.
 - **1.4.9:** Studio Library saves now capture the preview with the controllers hidden (a picture sequence for an animation, one picture for a pose). Auto-save waits until Maya is idle, and the scene is saved before each step that changes it. For look-based work such as finger poses the AI reads the character and, when Pinterest is connected in Claude or ChatGPT, gathers references first.
 - **1.4.8:** Studio Library: new `maya_studio_library` (read only: library folder, subfolders, saved items) and `maya_studio_library_save` (saves a pose or animation by name; animations are saved as Maya binary; an existing name is only replaced after a yes and the old copy is kept). Tools run from their window now select the nodes first and open the window afterwards, which fixes the Retarget failing with "Window already deleted". The AI always asks for a tool's options before running it, and screen control is a last resort for one click the bridge cannot do.
@@ -191,7 +179,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 - **1.2.0:** With several mocap skeletons in the scene, Claude uses the selected one or asks which.
 - **1.1.9:** Smarter: Claude checks which Wrapline tools and which rig are in the scene and uses the matching tool only when the rig fits. The crash guard stays on for every script.
 - **1.1.8:** Remove also deletes the tool's small key and plan files.
-- **1.1.7:** The repo holds the Claude-only plugin and, in `full-edition/`, the build for the one-click setup (Windows and Mac).
+- **1.1.7:** The repo holds the plugin and, in `full-edition/`, the build for the one-click setup (Windows and Mac).
 - **1.1.5:** Undo works even after harmless selection steps (a screenshot or check) came after the change; the fix message says how many joint channels the safety lock skipped.
 - **1.1.3 and earlier:** Fix all, versioned backups cleaned up when work is finished, undo fixes.
 

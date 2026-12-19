@@ -1,11 +1,11 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.5.1",
+  "version": "1.5.2",
   "updated": "2026-12-19",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "ChatGPT and Codex now connect in the full edition even when the app does not pass its setting to the tool (the tool recognises them by name). The Claude-only edition is unchanged."
+    "One download for Windows and one for Mac, for both Claude and ChatGPT. The separate Claude-only edition is gone"
   ]
 }

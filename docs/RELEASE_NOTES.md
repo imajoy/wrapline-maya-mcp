@@ -15,7 +15,7 @@ After setup
 3. Say: check Maya
 
 What's new
-- ChatGPT and Codex now connect in the full edition even when the app does not pass its setting to the tool (the tool recognises them by name). The Claude-only edition is unchanged.
+- One download for Windows and one for Mac, for both Claude and ChatGPT. The separate Claude-only edition is gone
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

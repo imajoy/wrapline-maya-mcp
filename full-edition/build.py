@@ -3,7 +3,7 @@
 
 Run:  python3 build.py        Output: dist/Wrapline_MCP_for_Maya_Windows.zip and ..._Mac.zip
 
-The Claude-only plugin in the repo root is the source of truth. This script takes its server and
+The plugin in the repo root is the source of truth. This script takes its server and
 Maya plug-in and adds the small changes the full edition needs (ChatGPT allowed, setup program).
 """
 import json, os, re, shutil, stat, sys, zipfile
@@ -48,7 +48,7 @@ full_server = once(server, "const INSTRUCTIONS = ",
 full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE && !FROM_CHATGPT()) return text(")
 full_server = once(full_server, "instructions: INSTRUCTIONS }", "instructions: FROM_CHATGPT() ? INSTRUCTIONS.replace(\"check Settings > Usage\", \"keep an eye on their ChatGPT usage limit\") : INSTRUCTIONS }")
 
-# The .mcpb for Claude uses the strict Claude-only server.
+# The .mcpb (fallback extension for Claude) uses the strict server that accepts only the Claude desktop app.
 mcpb_tmp = os.path.join(DIST, "_mcpb")
 shutil.rmtree(DIST, ignore_errors=True)
 os.makedirs(os.path.join(mcpb_tmp, "server"))
