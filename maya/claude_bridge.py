@@ -855,6 +855,8 @@ def _check_scene():
         if path and "<" not in path and not os.path.exists(cmds.workspace(expandName=path)):
             textures.append({"node": node, "path": path})
     return {
+        "bridge_version": VERSION,
+        "update_available": _latest[0],
         "scene": cmds.file(query=True, sceneName=True),
         "unsaved_changes": cmds.file(query=True, modified=True),
         "time_unit": cmds.currentUnit(query=True, time=True),
@@ -2527,7 +2529,7 @@ def start_bridge():
 
 MENU = "claudeBridgeMenu"
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.3"
+VERSION = "1.5.4"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
