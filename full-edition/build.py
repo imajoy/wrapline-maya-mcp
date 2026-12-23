@@ -46,7 +46,6 @@ full_server = once(server, "const INSTRUCTIONS = ",
                    'const FROM_CHATGPT = () => CHATGPT || /^(codex|chatgpt|openai)/i.test(client.name || "");\n'
                    'const INSTRUCTIONS = ')
 full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE && !FROM_CHATGPT()) return text(")
-full_server = once(full_server, "instructions: INSTRUCTIONS }", "instructions: FROM_CHATGPT() ? INSTRUCTIONS.replace(\"check Settings > Usage\", \"keep an eye on their ChatGPT usage limit\") : INSTRUCTIONS }")
 
 # The .mcpb (fallback extension for Claude) uses the strict server that accepts only the Claude desktop app.
 mcpb_tmp = os.path.join(DIST, "_mcpb")
@@ -80,8 +79,10 @@ COMMON = {
 }
 EDITIONS = {
     "Windows": {"1_START_HERE_Windows.bat": "1_START_HERE_Windows.bat", "Remove_Windows.bat": "Remove_Windows.bat",
+                "Check_Connection_Windows.bat": "Check_Connection_Windows.bat", "app/Check_Connection_Windows.bat": "Check_Connection_Windows.bat",
                 "app/Setup.ps1": "Setup.ps1", "READ_ME.txt": "READ_ME_Windows.txt"},
     "Mac": {"1_START_HERE_Mac.command": "1_START_HERE_Mac.command", "Remove_Mac.command": "Remove_Mac.command",
+            "Check_Connection_Mac.command": "Check_Connection_Mac.command",
             "app/setup.sh": "setup.sh", "READ_ME.txt": "READ_ME_Mac.txt"},
 }
 for edition, files in EDITIONS.items():

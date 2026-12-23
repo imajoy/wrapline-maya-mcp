@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.5.4",
+  "version": "1.5.5",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -115,6 +115,30 @@
     {
       "name": "maya_studio_library_save",
       "description": "Saves a pose or animation into your Studio Library under the name you give"
+    },
+    {
+      "name": "maya_start",
+      "description": "Read the scene and pick the route."
+    },
+    {
+      "name": "maya_check_rig",
+      "description": "Check controls, bones and skin."
+    },
+    {
+      "name": "maya_fix_skin",
+      "description": "Fix skin weights when Safety is unlocked."
+    },
+    {
+      "name": "maya_check_quality",
+      "description": "Measure animation quality."
+    },
+    {
+      "name": "maya_view_sheet",
+      "description": "A pose from all sides in one picture."
+    },
+    {
+      "name": "maya_delete_files",
+      "description": "Ask the person before deleting files."
     }
   ],
   "compatibility": {

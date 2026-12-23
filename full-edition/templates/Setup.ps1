@@ -365,6 +365,8 @@ try {
                 }
             }
         }
+        $chk = Join-Path $here 'Check_Connection_Windows.bat'
+        if (Test-Path $chk) { Copy-Item $chk (Join-Path $keepDir 'Check_Connection_Windows.bat') -Force }
         $batLines = @('@echo off', 'title Wrapline MCP for Maya - update or repair', 'set "WLPS=powershell"',
             'where powershell >nul 2>&1 || set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
             '"%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"', 'echo.', 'pause')

@@ -40,75 +40,142 @@ def _token():
         return handle.read().strip()
 
 
+LOCK_ITEM = "wraplineSafetyItem"
 LOCK_VAR = "claudeSafetyLock"
-LOCKED = "The safety lock protects skin weights, the bone hierarchy, and bones, nodes and drivers from being deleted or rewired. Bones can still be selected, moved and keyed. Only you can turn it off: Wrapline MCP menu > Safety lock."
+LOCKED = ("Safety is on, so bones can be selected but not changed. To rig or edit bones or skin, the person must unlock Safety "
+          "in Maya: Wrapline MCP menu > Safety. Tell them this in one line, wait, and do not try another way.")
 
 
 def _lock_on():
     return not cmds.optionVar(exists=LOCK_VAR) or bool(cmds.optionVar(query=LOCK_VAR))
 
 
+def _set_lock(on):
+    cmds.optionVar(intValue=(LOCK_VAR, int(bool(on))))
+    try:
+        if cmds.menuItem(LOCK_ITEM, exists=True):
+            cmds.menuItem(LOCK_ITEM, edit=True, checkBox=bool(on))
+    except Exception:
+        pass
+
+
+def _protected_joints():
+    """Bones that belong to a character: skinned, or in the same group as animation controls. Joints used as controls
+    are left out, and so is a plain imported mocap skeleton (no skin, no controls): that one stays editable."""
+    joints = cmds.ls(type="joint", long=True) or []
+    if not joints:
+        return []
+    top = lambda n: "|".join(n.split("|")[:2])
+    tops = set()
+    for skin in cmds.ls(type="skinCluster") or []:
+        try:
+            tops.update(top(n) for n in cmds.ls(cmds.skinCluster(skin, query=True, influence=True) or [], long=True) or [])
+        except Exception:
+            pass
+    shapes = cmds.ls(type="nurbsCurve", noIntermediate=True, long=True) or []
+    controls = set(cmds.listRelatives(shapes, parent=True, fullPath=True) or []) if shapes else set()
+    tops.update(top(n) for n in controls)
+    return [j for j in joints if top(j) in tops and j not in controls]
+
+
 def _protected():
-    """Skin clusters, and joints that are not used as animation controls."""
-    joints = [j for j in cmds.ls(type="joint", long=True) or []
-              if not cmds.listRelatives(j, shapes=True, type="nurbsCurve")]
-    return joints + (cmds.ls(type="skinCluster") or [])
+    return _protected_joints() + (cmds.ls(type="skinCluster") or [])
+
+
+BONE_VALUES = tuple(g + a for g in ("translate", "rotate", "scale", "jointOrient", "rotateAxis") for a in "XYZ") + ("rotateOrder",)
+
+
+def _bone_state(joints):
+    """What must stay the same on each protected bone: name, parent, what drives it, and its own values."""
+    solved = set()  # an IK solver turns these by itself when a control moves
+    for handle in cmds.ls(type="ikHandle") or []:
+        try:
+            solved.update(cmds.ls(cmds.ikHandle(handle, query=True, jointList=True) or [], long=True) or [])
+        except Exception:
+            pass
+    state = {}
+    for joint in joints:
+        uid = (cmds.ls(joint, uuid=True) or [None])[0]
+        links = cmds.listConnections(joint, source=True, destination=False, plugs=True, connections=True) or []
+        pairs = {(a.split(".", 1)[1], b) for a, b in zip(links[::2], links[1::2])
+                 if a.split(".", 1)[1].split(".")[0].split("[")[0] not in ("drawOverride", "instObjGroups", "message")}
+        driven = {a for a, _ in pairs}
+        values = {}
+        for name in BONE_VALUES:
+            if name in driven or name[:-1] in driven or (joint in solved and name in ("rotateX", "rotateY", "rotateZ")):
+                continue
+            values[name] = cmds.getAttr("%s.%s" % (joint, name))
+        state[uid] = (joint, {b.split(".")[0] + "." + a for a, b in pairs}, values)
+    return state
 
 
 @contextlib.contextmanager
 def _watch_rig():
-    """Collect the protected nodes that get a forbidden change while the lock is on.
-    Allowed on bones: select, move, rotate, scale and key them. Not allowed: any change to a skin cluster (weights, binding),
-    changing a bone's parent (the hierarchy), deleting a bone or skin cluster, and connecting or disconnecting anything on a
-    bone other than animation curves (constraints, expressions and other drivers)."""
-    touched, callbacks = set(), []
-    names = _protected() if _lock_on() else []
-    skins = set(cmds.ls(type="skinCluster", long=True) or [])
+    """Collect what a script changed on protected bones and skin while Safety is on. Bones are compared before and
+    after, with no callbacks on them, so nothing runs inside Maya's evaluation. Skin clusters are few and are watched."""
+    touched, callbacks, brought_in = set(), [], []
+    if not _lock_on():
+        yield touched
+        return
     kinds = om.MNodeMessage
-    incoming = kinds.kConnectionMade | kinds.kConnectionBroken
+    skins = cmds.ls(type="skinCluster", long=True) or []
+    before = _bone_state(_protected_joints())
+    rig_nodes = {t: set(cmds.ls(cmds.ls(type=t) or [], uuid=True) or []) for t in ("joint", "skinCluster", "ikHandle")}
 
     def changed(message, plug, other, name):
-        is_skin = name in skins
-        if message & kinds.kAttributeSet:
-            if is_skin:
-                touched.add(name)
-            return  # moving, rotating, scaling or keying a bone is allowed
-        if message & incoming and message & kinds.kIncomingDirection:
-            if not is_skin:
-                try:
-                    if other.node().hasFn(om.MFn.kAnimCurve):
-                        return  # keys on a bone are allowed
-                except Exception:
-                    pass
+        if message & kinds.kAttributeSet or (message & (kinds.kConnectionMade | kinds.kConnectionBroken)
+                                             and message & kinds.kIncomingDirection):
             touched.add(name)
 
-    joint_ids = {}  # node id -> name, for the bones whose parent must not change
-
-    def reparented(child, parent, data):
-        try:
-            key = om.MObjectHandle(child.node()).hashCode()
-        except Exception:
-            return
-        if key in joint_ids:
-            touched.add(joint_ids[key])
-
     try:
-        for name in names:
+        for name in skins:
             node = om.MSelectionList().add(name).getDependNode(0)
             callbacks.append(kinds.addAttributeChangedCallback(node, changed, name))
             callbacks.append(kinds.addNodePreRemovalCallback(node, lambda n, name: touched.add(name), name))
-            if name not in skins:
-                joint_ids[om.MObjectHandle(node).hashCode()] = name
-        if joint_ids:
-            try:
-                callbacks.append(om.MDagMessage.addParentAddedCallback(reparented))
-                callbacks.append(om.MDagMessage.addParentRemovedCallback(reparented))
-            except Exception:
-                pass  # a Maya without these callbacks: the other checks still run
+        for event in (om.MSceneMessage.kBeforeImport, om.MSceneMessage.kBeforeCreateReference, om.MSceneMessage.kBeforeLoadReference):
+            callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: brought_in.append(True)))
         yield touched
     finally:
         for callback in callbacks:
-            om.MMessage.removeCallback(callback)
+            try:
+                om.MMessage.removeCallback(callback)
+            except Exception:
+                pass
+        now = {}
+        for uid, (joint, _, _) in before.items():
+            found = cmds.ls(uid, long=True) or []
+            if not found:
+                touched.add(joint)
+            elif found[0] != joint:
+                touched.add(found[0])  # renamed or moved in the hierarchy
+            else:
+                now[uid] = joint
+        after = _bone_state(list(now.values()))
+        for uid, (joint, links, values) in after.items():
+            _, old_links, old_values = before[uid]
+            if links != old_links or any(abs(v - old_values[k]) > 1e-4 for k, v in values.items() if k in old_values):
+                touched.add(joint)
+        if not brought_in:  # new bones, skin or IK handles made by the script itself are rigging work
+            for kind, old in rig_nodes.items():
+                for node in cmds.ls(type=kind, long=True) or []:
+                    if (cmds.ls(node, uuid=True) or [None])[0] not in old:
+                        touched.add(node)
+
+
+_lock_told = [0.0]
+
+
+def _tell_locked(names):
+    """Pop-up in Maya: what Safety stopped and how to unlock it. At most once every 20 seconds."""
+    if time.time() - _lock_told[0] < 20 or cmds.about(batch=True):
+        return
+    _lock_told[0] = time.time()
+    shown = ", ".join(sorted(n.split("|")[-1] for n in names)[:4])
+    more = "" if len(names) <= 4 else " and %d more" % (len(names) - 4)
+    _later(lambda: _dialog("Safety is on",
+           "Bones can be selected but not changed, so nothing was changed on: %s%s.\n\n"
+           "To rig or edit bones, open the Wrapline MCP menu, untick Safety, then ask again." % (shown, more),
+           [("OK", True, None)]), 0.3)
 
 
 def _rig_controls(contains="", limit=150):
@@ -439,19 +506,186 @@ def _fix_from_menu():
     _dialog("Animation review", message, [("Undo", False, lambda: _undo(1)), ("Close", True, None)])
 
 
+# ---------------------------------------------------------------- Files: a script can never delete one; the person decides in a pop-up
+SCRIPT_NAME = "<wrapline>"
+DELETE_HELP = ("Nothing was deleted. Scripts may not delete files or folders. Call maya_delete_files with the exact paths: "
+               "it asks the person in a pop-up in Maya, whatever folder access was given.")
+SHELL_DELETE = re.compile(r"(^|[\s\"'&|;/\\])(del|erase|rm|rmdir|rd|unlink|remove-item|ri|format|shred|trash|cmd|cmd\.exe|powershell|"
+                          r"powershell\.exe|pwsh|bash|sh|zsh|osascript)(\s|$|[\"'])", re.I)
+_run_started = [0.0]
+
+
+class _NoDelete(BaseException):
+    pass
+
+
+def _from_script():
+    """True when the call comes from code the AI sent, also when Maya runs that code later."""
+    frame = sys._getframe(1)
+    while frame is not None:
+        if frame.f_code.co_filename == SCRIPT_NAME:
+            return True
+        frame = frame.f_back
+    return False
+
+
+def _made_by_this_run(path):
+    try:
+        info = os.stat(path)
+        born = getattr(info, "st_birthtime", info.st_ctime)
+        return os.path.isfile(path) and _run_started[0] and born >= _run_started[0] - 0.01
+    except Exception:
+        return False
+
+
+def _file_guard(event, args):
+    if event in ("os.remove", "os.rmdir", "shutil.rmtree"):
+        if _from_script() and not (event == "os.remove" and _made_by_this_run(args[0])):
+            raise _NoDelete(DELETE_HELP)
+    elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn"):
+        if _from_script():
+            words = " ".join(" ".join(map(str, a)) if isinstance(a, (list, tuple)) else str(a) for a in args[:2] if a)
+            if SHELL_DELETE.search(words):
+                raise _NoDelete("Not run: the script starts a system command that can delete files. " + DELETE_HELP)
+
+
+def _install_file_guard():
+    builtins._wrapline_file_guard = _file_guard  # the newest copy answers, however often the plug-in was loaded
+    if getattr(builtins, "_wrapline_audit_on", False):
+        return
+    if hasattr(sys, "addaudithook"):
+        watched = ("os.remove", "os.rmdir", "shutil.rmtree", "subprocess.Popen", "os.system", "os.posix_spawn", "os.exec", "os.spawn")
+
+        def hook(event, args):
+            if event in watched:
+                guard = getattr(builtins, "_wrapline_file_guard", None)
+                if guard:
+                    guard(event, args)
+        sys.addaudithook(hook)
+    else:  # Python 3.7 (Maya 2022): wrap the functions instead
+        import pathlib
+
+        def wrap(owner, name, event):
+            real = getattr(owner, name)
+
+            def guarded(*args, **kwargs):
+                guard = getattr(builtins, "_wrapline_file_guard", None)
+                if guard:
+                    guard(event, args or tuple(kwargs.values()))
+                return real(*args, **kwargs)
+            setattr(owner, name, guarded)
+        for owner, name, event in ((os, "remove", "os.remove"), (os, "unlink", "os.remove"), (os, "rmdir", "os.rmdir"),
+                                   (shutil, "rmtree", "shutil.rmtree"), (os, "system", "os.system"),
+                                   (pathlib.Path, "unlink", "os.remove"), (pathlib.Path, "rmdir", "os.rmdir")):
+            wrap(owner, name, event)
+        real_popen = subprocess.Popen.__init__
+
+        def popen(self, args, *more, **kwargs):
+            guard = getattr(builtins, "_wrapline_file_guard", None)
+            if guard:
+                guard("subprocess.Popen", (None, args))
+            return real_popen(self, args, *more, **kwargs)
+        subprocess.Popen.__init__ = popen
+    builtins._wrapline_audit_on = True
+
+
+_delete_state = {"state": "none"}  # none, waiting, deleted, cancelled
+
+
+def _delete_files(paths=None, do="ask"):
+    """Ask the person in Maya before any file or folder is deleted. Deleted items go to the Recycle Bin or Trash."""
+    if do == "result":
+        if _delete_state["state"] == "waiting" and time.time() - _delete_state["asked"] > 600:
+            _delete_state.update(state="cancelled", note="No answer within 10 minutes, so nothing was deleted.")
+        return dict(_delete_state)
+    if _delete_state["state"] == "waiting" and time.time() - _delete_state["asked"] < 600:
+        raise ValueError("The person has not answered the last delete question yet. Wait for them.")
+    found, missing = [], []
+    for path in paths or []:
+        path = os.path.abspath(os.path.expanduser(str(path)))
+        (found if os.path.exists(path) else missing).append(path)
+    if not found:
+        raise ValueError("Nothing to delete: %s" % ("not found: " + ", ".join(missing[:5]) if missing else "no paths were given."))
+    if len(found) > 200:
+        raise ValueError("Too many items in one question (%d, limit 200). Name the folder, or ask in parts." % len(found))
+    home = os.path.normcase(os.path.expanduser("~"))
+    maya_home = os.path.normcase(os.path.abspath(cmds.internalVar(userAppDir=True)))
+    for path in found:
+        low = os.path.normcase(path)
+        if os.path.dirname(low) == low or home.startswith(low) or maya_home.startswith(low):
+            raise ValueError("Refused: %s is a whole drive, the user folder or Maya's own folder." % path)
+    lines = []
+    for path in found[:8]:
+        if os.path.isdir(path):
+            count = 0
+            for _, _, files in os.walk(path):
+                count += len(files)
+                if count > 5000:
+                    break
+            lines.append("Folder: %s  (%s files)" % (path, count if count <= 5000 else "over 5000"))
+        else:
+            lines.append("File: %s" % path)
+    if len(found) > 8:
+        lines.append("and %d more" % (len(found) - 8))
+    _delete_state.clear()
+    _delete_state.update(state="waiting", asked=time.time(), items=len(found))
+
+    def yes():
+        if _state["running"] or _delete_state.get("state") != "waiting":
+            return  # only a real click counts, never one made by a running script
+        gone, failed = [], []
+        for path in found:
+            try:
+                (gone if QtCore.QFile.moveToTrash(path) else failed).append(path)
+            except Exception:
+                failed.append(path)
+        _delete_state.update(state="deleted" if gone else "failed", deleted=gone[:50], not_deleted=failed[:50],
+                             note="Moved to the Recycle Bin / Trash." if gone else "The system did not allow it; nothing was deleted.")
+        if failed:
+            _dialog("Delete files", "%d item(s) could not be moved to the Recycle Bin, so they were left alone." % len(failed), [("OK", True, None)])
+
+    def no():
+        _delete_state.update(state="cancelled", note="The person chose Keep. Nothing was deleted.")
+
+    _dialog("Delete these?", "\n".join(lines) + "\n\nThey go to the Recycle Bin.", [("Keep", True, no), ("Delete", False, yes)])
+    return {"state": "waiting", "asked_about": found[:20], "not_found": missing[:10],
+            "next": "A pop-up in Maya is asking the person. Tell them to answer it, then call maya_delete_files with do=result. Never say it is deleted before that."}
+
+
 MAX_FRAME_CHANGES = 24   # time-slider moves per script; each one re-evaluates the whole rig
 MAX_KEY_CALLS = 400      # setKeyframe calls per script
 MAX_SCRIPT_SECONDS = 40  # stop well before Maya looks frozen
 
 
-class _TooHeavy(Exception):
+class _TooHeavy(BaseException):  # not an Exception, so a script's own "except Exception" cannot swallow it
     pass
+
+
+def _scene_weight():
+    """1.0 for a normal scene, less for a heavy one: steps get smaller by this factor."""
+    joints = len(cmds.ls(type="joint") or [])
+    curves = len(cmds.ls(type="animCurve") or [])
+    meshes = len(cmds.ls(type="skinCluster") or [])
+    load = joints / 900.0 + curves / 6000.0 + meshes / 60.0
+    return 1.0 if load < 1 else 0.6 if load < 2.5 else 0.35
+
+
+def _free_memory():
+    try:
+        return int(cmds.memory(freeMemory=True, megaByte=True))
+    except Exception:
+        return None
+
+
+def _limits():
+    factor = _scene_weight()
+    return {"frame_changes": max(6, int(MAX_FRAME_CHANGES * factor)), "keys": max(120, int(MAX_KEY_CALLS * factor)), "seconds": MAX_SCRIPT_SECONDS}
 
 
 @contextlib.contextmanager
 def _heavy_guard():
     """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
-    started, counts = time.time(), {"time": 0, "keys": 0}
+    started, counts, limits = time.time(), {"time": 0, "keys": 0}, _limits()
     real_time, real_key = cmds.currentTime, cmds.setKeyframe
 
     def check(kind, limit, advice):
@@ -465,23 +699,35 @@ def _heavy_guard():
 
     def current_time(*args, **kwargs):
         if not (kwargs.get("query") or kwargs.get("q")):
-            check("time", MAX_FRAME_CHANGES, "Read values with cmds.getAttr(plug, time=frame) or "
+            check("time", limits["frame_changes"], "Read values with cmds.getAttr(plug, time=frame) or "
                   "cmds.keyframe(..., query=True) instead of moving the time slider.")
         return real_time(*args, **kwargs)
 
     def set_keyframe(*args, **kwargs):
-        check("keys", MAX_KEY_CALLS, "Key fewer frames (every 3-4 frames on smooth parts) and split the work.")
+        check("keys", limits["keys"], "Key fewer frames (every 3-4 frames on smooth parts) and split the work.")
         return real_key(*args, **kwargs)
 
+    def lines(frame, event, arg):
+        if time.time() - started > MAX_SCRIPT_SECONDS:
+            raise _TooHeavy("Stopped to protect Maya: the script ran over %d seconds. Split it into smaller calls." % MAX_SCRIPT_SECONDS)
+        return lines
+
+    def calls(frame, event, arg):
+        return lines if frame.f_code.co_filename == SCRIPT_NAME else None
+
     original = cmds.currentTime(query=True)
+    old_trace = sys.gettrace()
     cmds.currentTime, cmds.setKeyframe = current_time, set_keyframe
     try:
         cmds.refresh(suspend=True)
     except Exception:
         pass
+    if old_trace is None:
+        sys.settrace(calls)
     try:
         yield
     finally:
+        sys.settrace(old_trace)
         cmds.currentTime, cmds.setKeyframe = real_time, real_key
         try:
             cmds.refresh(suspend=False)
@@ -501,6 +747,10 @@ _CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked on the
 )
 _CRASH_TEXT_PATTERNS = (  # these live inside a string by nature, so they are checked on the whole script
     (r"mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
+    (r"claudeSafetyLock|wraplineSafetyItem|_claude_maya_dialog|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
+     "touches Wrapline's own safety, which only the person may change"),
+    (r"sysFile[^\n]*(-del|-delete|delete\s*=|-red\b|removeEmptyDir)|mel\.eval\([^\n]*\bsystem\s*\(",
+     "can delete files. Use maya_delete_files, which asks the person first; the script"),
 )
 
 
@@ -540,63 +790,90 @@ def _crash_risk(code):
     return None
 
 
-def _run_python(code):
+def _undo_run(chunk):
+    if cmds.undoInfo(query=True, undoName=True) == chunk:
+        cmds.undo()
+        return True
+    return False
+
+
+def _counts():
+    curves = cmds.ls(type="animCurve") or []
+    return {"nodes": len(cmds.ls() or []), "keys": (cmds.keyframe(curves, query=True, keyframeCount=True) or 0) if curves else 0}
+
+
+def _run_python(code, character=None):
     risk = _crash_risk(code)
     if risk:
         return {"stdout": "", "result": None, "error": "Not run, to protect Maya and the file: the script %s. "
                 "Do the job with normal scene commands in smaller steps, without this." % risk}
+    free = _free_memory()
+    if free is not None and free < 700:
+        return {"stdout": "", "result": None, "error": "Not run: only %d MB of memory is free, so Maya could crash. "
+                "Ask the person to save and close other programs or restart Maya, then continue." % free}
     scope = {"cmds": cmds, "__name__": "__claude__"}
     out = io.StringIO()
-    error = None
-    chunk = "Claude %d" % time.time_ns()  # unique, so the lock only ever undoes this run
+    error = heavy = None
+    chunk = "Claude %d" % time.time_ns()  # unique, so only this run is ever undone
     touched = set()
-    heavy = None
-    replaced = []  # set when the script starts a new scene or opens another one
-    callbacks = []
+    replaced, callbacks = [], []  # replaced: the script started a new scene or opened another one
     for event in (om.MSceneMessage.kBeforeNew, om.MSceneMessage.kBeforeOpen):
         try:
             callbacks.append(om.MSceneMessage.addCallback(event, lambda *_: replaced.append(True)))
         except Exception:
             pass
-    windows_before = set(_windows_now())
+    windows_before, before = set(_windows_now()), _counts()
+    people = _characters()
+    outsiders = _other_controls(people, character) if character else {}
+    keys_before = _key_marks(outsiders)
+    lock_before = _lock_on()
+    _run_started[0] = time.time()
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
-        with _watch_rig() as touched, contextlib.redirect_stdout(out), \
-                _heavy_guard():
-            exec(code, scope)
+        with _watch_rig() as touched, contextlib.redirect_stdout(out), _heavy_guard():
+            exec(compile(code, SCRIPT_NAME, "exec"), scope)
     except _TooHeavy as exc:
+        heavy = "STOP. %s" % exc
+    except _NoDelete as exc:
         heavy = str(exc)
     except BaseException:
         error = traceback.format_exc()
     finally:
         cmds.undoInfo(closeChunk=True)
-    for callback in callbacks:
-        try:
-            om.MMessage.removeCallback(callback)
-        except Exception:
-            pass
-    callbacks = []
+        _run_started[0] = 0.0
+        if _lock_on() != lock_before:
+            _set_lock(lock_before)
+        for callback in callbacks:
+            try:
+                om.MMessage.removeCallback(callback)
+            except Exception:
+                pass
     if heavy:  # take the half-done work back so the scene is as it was
         _close_new_windows(windows_before)
-        if cmds.undoInfo(query=True, undoName=True) == chunk:
-            cmds.undo()
-            heavy += " Nothing was changed: the partial work was undone."
+        if not replaced and _undo_run(chunk):
+            heavy += " The scene is as it was: the partial work was undone."
         return {"stdout": out.getvalue(), "result": None, "error": heavy}
-    for callback in callbacks:
-        try:
-            om.MMessage.removeCallback(callback)
-        except Exception:
-            pass
     if touched and replaced:
-        touched = set()  # a new or opened scene: the old joints were closed, not edited
+        touched = set()  # a new or opened scene: the old bones were closed, not edited
     if touched:
-        undone = cmds.undoInfo(query=True, undoName=True) == chunk
-        if undone:
-            cmds.undo()
+        undone = _undo_run(chunk)
         names = ", ".join(sorted(n.split("|")[-1] for n in touched)[:8])
         error = "%s Touched: %s. %s" % (LOCKED, names, "The whole command was undone." if undone
                                         else "Maya could NOT undo it; check these nodes or use the backup.")
+        _tell_locked(touched)
+    elif outsiders and not replaced:
+        moved = sorted(name for name, mark in _key_marks(outsiders).items() if mark != keys_before.get(name))
+        if moved:
+            undone = _undo_run(chunk)
+            error = "This also changed another character (%s), so %s. Work only on %s." % (
+                ", ".join(moved[:3]), "all of it was undone" if undone else "check it: Maya could not undo it", character)
     reply = {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
+    if not error and not replaced:
+        after = _counts()
+        reply["changed"] = {"scene_edited": cmds.undoInfo(query=True, undoName=True) == chunk,
+                            "keys": after["keys"] - before["keys"], "nodes": after["nodes"] - before["nodes"]}
+        if len(people) > 1 and not character and reply["changed"]["scene_edited"]:
+            reply["note"] = "Several characters are in this scene. Pass character= so the others are protected."
     opened = _note_new_windows(windows_before)
     if opened:
         reply["windows_opened"] = opened
@@ -806,7 +1083,10 @@ def _set_keyframes(keys):
         raise RuntimeError("Too many keys in one call (%d, limit %d). Nothing was set, so Maya is safe. "
                            "Send a smaller batch, save, then send the next." % (len(keys), MAX_KEYS_PER_CALL))
     problems = []
-    protected = set(cmds.ls(type="skinCluster", long=True) or []) if _lock_on() else set()  # bones may be keyed
+    protected = set(cmds.ls(_protected(), long=True) or []) if _lock_on() else set()
+    blocked = {n for k in keys for n in (cmds.ls(k["node"], long=True) or []) if n in protected}
+    if blocked:
+        _tell_locked(blocked)
     for key in keys:
         plug = "%s.%s" % (key["node"], key["attribute"])
         if not cmds.objExists(plug):
@@ -830,17 +1110,42 @@ def _set_keyframes(keys):
     return {"requested": len(keys), "keys_set": done, "auto_backup": backup}
 
 
-def _preview_frames(frames):
-    original = cmds.currentTime(query=True)
-    cmds.undoInfo(stateWithoutFlush=False)  # viewing frames should not fill the undo list
+@contextlib.contextmanager
+def _visit_frames(draw=False):
+    """Look at other frames and come back: no undo steps, no redraw, and a pose that is not keyed yet is put back."""
+    original, loose = cmds.currentTime(query=True), []
+    for curve in (cmds.ls(type=list(TANGENT_NAMES)) or [])[:6000]:
+        try:
+            plug = (cmds.listConnections(curve + ".output", plugs=True, destination=True, source=False) or [None])[0]
+            value = cmds.getAttr(plug)
+            if abs(value - cmds.keyframe(curve, query=True, eval=True, time=(original, original))[0]) > 1e-4:
+                loose.append((plug, value))
+        except Exception:
+            continue
+    recording = cmds.undoInfo(query=True, stateWithoutFlush=True)
+    cmds.undoInfo(stateWithoutFlush=False)
+    if not draw:
+        cmds.refresh(suspend=True)
     try:
-        images = []
+        yield
+    finally:
+        cmds.currentTime(original)
+        for plug, value in loose:
+            try:
+                cmds.setAttr(plug, value)
+            except Exception:
+                pass
+        if not draw:
+            cmds.refresh(suspend=False)
+        cmds.undoInfo(stateWithoutFlush=recording)
+
+
+def _preview_frames(frames):
+    images = []
+    with _visit_frames(draw=True):
         for frame in frames[:8]:
             cmds.currentTime(frame)
             images.append({"frame": frame, "png_base64": _screenshot("small")["png_base64"]})
-    finally:
-        cmds.currentTime(original)
-        cmds.undoInfo(stateWithoutFlush=True)
     return {"images": images}
 
 
@@ -997,7 +1302,7 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run", "animo")
+CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run", "animo", "fix_skin")
 _recovered = {}  # scene -> (time, file)
 
 
@@ -1582,6 +1887,7 @@ def _animo(do="list", tool=None):
         undone = cmds.undoInfo(query=True, undoName=True) == chunk
         if undone:
             cmds.undo()
+        _tell_locked(touched)
         raise ValueError("%s Touched: %s. %s" % (LOCKED, ", ".join(sorted(n.split("|")[-1] for n in touched)[:8]),
                                                  "The Animo run was undone." if undone else "Check these nodes or use the backup."))
     return {"ran": tool, "does": ANIMO_TOOLS[tool][1], "on": [n.split("|")[-1] for n in chosen][:12],
@@ -2245,12 +2551,702 @@ def _studio_save(kind="pose", name="", folder="", objects=None, start=None, end=
             "note": "Studio Library shows it after its window refreshes. The scene was not changed (the viewport display was put back)."}
 
 
+# ---------------------------------------------------------------- Characters and what each control does
+def _short(node):
+    return node.split("|")[-1].split(":")[-1]
+
+
+def _control_paths():
+    shapes = cmds.ls(type=["nurbsCurve", "nurbsSurface"], noIntermediate=True, long=True) or []
+    parents = sorted(set(cmds.listRelatives(shapes, parent=True, fullPath=True) or [])) if shapes else []
+    return [n for n in parents if cmds.listAttr(n, keyable=True, unlocked=True)]
+
+
+def _characters():
+    """Every rigged character: controls grouped by their top group, plus namespace when several share one group."""
+    groups = {}
+    for path in _control_paths():
+        leaf = path.split("|")[-1]
+        space = leaf.rsplit(":", 1)[0] if ":" in leaf else ""
+        groups.setdefault((path.split("|")[1], space), []).append(path)
+    found = []
+    for (top, space), controls in groups.items():
+        if len(controls) < 8:  # a prop or a curve, not a character
+            continue
+        name = space or top
+        if any(c["name"] == name for c in found):
+            name = "%s (%s)" % (name, top)
+        names = {_short(c) for c in controls}
+        kind = "AdvancedSkeleton" if {"FKIKArm_L", "FKIKLeg_L"} & names and {"Main", "RootX_M"} & names else "other"
+        found.append({"name": name, "top": top, "namespace": space, "type": kind, "controls": controls})
+    return found
+
+
+def _character(name=None, people=None):
+    """The named character, the selected one, or the only one. Otherwise say which ones there are."""
+    people = _characters() if people is None else people
+    if not people:
+        raise ValueError("No rigged character (a group of animation controls) was found in this scene.")
+    if name:
+        hits = [c for c in people if name.lower() in (c["name"].lower(), c["top"].lower(), c["namespace"].lower())]
+        hits = hits or [c for c in people if name.lower() in c["name"].lower()]
+        if len(hits) == 1:
+            return hits[0]
+        raise ValueError("No single character matches %r. In this scene: %s" % (name, ", ".join(c["name"] for c in people)))
+    if len(people) == 1:
+        return people[0]
+    picked = []
+    for node in cmds.ls(selection=True, long=True) or []:
+        space = node.split("|")[-1].rsplit(":", 1)[0] if ":" in node.split("|")[-1] else ""
+        for c in people:
+            if node.split("|")[1:2] == [c["top"]] and space == c["namespace"] and c not in picked:
+                picked.append(c)
+    if len(picked) == 1:
+        return picked[0]
+    raise ValueError("Several characters are in this scene and none is named or selected: %s. Ask the person which one." % ", ".join(c["name"] for c in people))
+
+
+def _other_controls(people, name):
+    try:
+        mine = _character(name, people)
+    except ValueError:
+        return {}
+    return {c["name"]: c["controls"] for c in people if c is not mine}
+
+
+def _key_marks(others):
+    """A cheap fingerprint of each other character: key count and the summed key values and control values."""
+    marks = {}
+    for name, controls in others.items():
+        curves = cmds.keyframe(controls, query=True, name=True) or []
+        values = cmds.keyframe(curves, query=True, valueChange=True) or [] if curves else []
+        still = 0.0
+        for c in controls[:300]:
+            try:
+                if not cmds.listConnections(c, source=True, destination=False, type="animCurve"):
+                    still += sum(cmds.getAttr(c + ".translate")[0]) + 3 * sum(cmds.getAttr(c + ".rotate")[0])
+            except Exception:
+                pass
+        marks[name] = (len(values), round(sum(values), 3), round(still, 2))
+    return marks
+
+
+AS_ROLES = {  # AdvancedSkeleton control names -> what they do
+    "Main": "main", "RootX_M": "hips", "FKSpine01_M": "spine_1", "FKSpine1_M": "spine_1", "FKSpine02_M": "spine_2", "FKSpine2_M": "spine_2",
+    "FKchest_M": "chest", "FKChest_M": "chest", "FKNeck01_M": "neck", "FKNeck_M": "neck", "FKHead_M": "head", "FKJaw_M": "jaw", "AimEye_M": "eyes",
+    "FKScapula": "clavicle", "FKShoulder": "fk_upper_arm", "FKElbow": "fk_elbow", "FKWrist": "fk_hand", "IKArm": "ik_hand", "PoleArm": "elbow_aim",
+    "FKHip": "fk_upper_leg", "FKKnee": "fk_knee", "FKAnkle": "fk_foot", "FKToes": "fk_toes", "IKLeg": "ik_foot", "PoleLeg": "knee_aim",
+    "RollHeel": "roll_heel", "RollToes": "roll_toes", "RollToesEnd": "roll_toe_tip", "FKIKArm": "arm_ik_fk_switch", "FKIKLeg": "leg_ik_fk_switch",
+    "FKIKSpine_M": "spine_ik_fk_switch", "Fingers": "fingers"}
+NAME_ROLES = (  # other rigs: words in the name, most exact first
+    ("switch", r"(ik_?fk|fk_?ik|switch)"), ("elbow_aim", r"(pole|pv|pvec|aim).*(elbow|arm|hand)|(elbow|arm).*(pole|pv)"),
+    ("knee_aim", r"(pole|pv|pvec|aim).*(knee|leg|foot)|(knee|leg).*(pole|pv)"), ("ik_hand", r"ik.*(hand|wrist|arm)|(hand|wrist|arm).*ik"),
+    ("ik_foot", r"ik.*(foot|leg|ankle)|(foot|leg|ankle).*ik"), ("finger", r"(thumb|index|middle|ring|pinky|finger)"),
+    ("clavicle", r"(clav|scapula|collar)"), ("fk_elbow", r"(elbow|forearm|lowerarm|lower_arm|loarm)"), ("fk_hand", r"(wrist|hand)"),
+    ("fk_upper_arm", r"(shoulder|upperarm|uparm|upper_arm|arm)"), ("fk_knee", r"(knee|shin|calf|lowerleg|lower_leg|loleg)"),
+    ("fk_toes", r"(toe|ball)"), ("fk_foot", r"(ankle|foot)"), ("fk_upper_leg", r"(thigh|upperleg|upleg|upper_leg|leg|hip_?[lr]\b)"),
+    ("jaw", r"jaw"), ("eyes", r"eye"), ("head", r"head"), ("neck", r"neck"), ("chest", r"(chest|spine_?0?[3-9])"), ("spine", r"(spine|torso|waist)"),
+    ("hips", r"(cog|hips?|pelvis|body|root)"), ("main", r"(main|master|global|world|all|trs|move)"), ("tail", r"tail"),
+    ("cloth", r"(cloth|cape|skirt|coat|hair|strap|belt)"))
+SIDE_WORDS = (("L", r"(?i:(^|_)(l|lf|lt)(_|\d|$))|(?i:left)|[a-z0-9]L$"), ("R", r"(?i:(^|_)(r|rt|rgt)(_|\d|$))|(?i:right)|[a-z0-9]R$"))
+
+
+def _side(name):
+    for side, pattern in SIDE_WORDS:
+        if re.search(pattern, name):
+            return side
+    return ""
+
+
+def _upstream_control(node, controls, depth=4):
+    """The control that moves a node: itself, a parent, or the target of a constraint or connection that drives it."""
+    seen, queue = set(), [(node, 0)]
+    while queue:
+        now, level = queue.pop(0)
+        if now in seen or level > depth:
+            continue
+        seen.add(now)
+        path = now
+        while path:
+            if path in controls:
+                return path
+            path = path.rsplit("|", 1)[0]
+        for kid in cmds.listRelatives(now, children=True, type="constraint", fullPath=True) or []:
+            for src in cmds.listConnections(kid + ".target", source=True, destination=False) or []:
+                long_name = (cmds.ls(src, long=True) or [src])[0]
+                if long_name != now:
+                    queue.append((long_name, level + 1))
+        for src in cmds.listConnections(now, source=True, destination=False, type="transform") or []:
+            queue.append(((cmds.ls(src, long=True) or [src])[0], level + 1))
+    return None
+
+
+def _roles(who):
+    """role -> control, from AdvancedSkeleton's own names, or on any other rig from its IK handles first, then names."""
+    roles, how = {}, {}
+    if who["type"] == "AdvancedSkeleton":
+        for path in who["controls"]:
+            name = _short(path)
+            base, _, side = name.rpartition("_")
+            role = AS_ROLES.get(name) or (AS_ROLES.get(base) and "%s_%s" % (AS_ROLES[base], side))
+            if role:
+                roles[role] = path
+        return roles, "AdvancedSkeleton"
+    controls = set(who["controls"])
+    boxes = [cmds.xform(c, query=True, worldSpace=True, translation=True) for c in who["controls"]]
+    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
+    low, high = min(b[up] for b in boxes), max(b[up] for b in boxes)
+    centre = sum(b[0] for b in boxes) / len(boxes)
+    for handle in cmds.ls(type="ikHandle", long=True) or []:
+        if handle.split("|")[1] != who["top"] or cmds.nodeType(handle) != "ikHandle":
+            continue
+        chain = cmds.ikHandle(handle, query=True, jointList=True) or []
+        driver = _upstream_control(handle, controls)
+        if len(chain) not in (2, 3) or not driver or driver in roles.values():
+            continue
+        spot = cmds.xform(handle, query=True, worldSpace=True, translation=True)
+        limb = "foot" if (spot[up] - low) < 0.3 * max(high - low, 1e-3) else "hand"
+        side = _side(_short(driver)) or ("L" if spot[0] > centre else "R")
+        roles["ik_%s_%s" % (limb, side)] = driver
+        how[driver] = "connections"
+        for constraint in cmds.listRelatives(handle, children=True, type="poleVectorConstraint", fullPath=True) or []:
+            for target in cmds.poleVectorConstraint(constraint, query=True, targetList=True) or []:
+                pole = _upstream_control((cmds.ls(target, long=True) or [target])[0], controls)
+                if pole:
+                    roles["%s_aim_%s" % ("knee" if limb == "foot" else "elbow", side)] = pole
+                    how[pole] = "connections"
+    for path in who["controls"]:
+        if path in how:
+            continue
+        name = _short(path)
+        for role, pattern in NAME_ROLES:
+            if re.search(pattern, name, re.I):
+                side = _side(name)
+                key = role + ("_" + side if side else "")
+                if role == "finger":
+                    roles.setdefault("fingers" + ("_" + side if side else ""), path)
+                elif key not in roles:
+                    roles[key] = path
+                break
+    return roles, "connections and names" if how else "names"
+
+
+def _switches(who):
+    """IK/FK switches: which attribute, its value now, and which side is active."""
+    found = []
+    for path in who["controls"]:
+        for attribute in cmds.listAttr(path, userDefined=True, keyable=True) or []:
+            low = attribute.lower()
+            if not ("ik" in low and "fk" in low):
+                continue
+            plug = "%s.%s" % (path, attribute)
+            try:
+                value = float(cmds.getAttr(plug))
+                top = cmds.attributeQuery(attribute, node=path, maximum=True)[0] if cmds.attributeQuery(attribute, node=path, maxExists=True) else 1.0
+            except Exception:
+                continue
+            entry = {"switch": "%s.%s" % (path.split("|")[-1], attribute), "value": round(value, 2), "max": top}
+            if who["type"] == "AdvancedSkeleton":  # 0 is FK, 10 is IK
+                entry["active"] = "FK" if value <= 0.01 else "IK" if value >= top - 0.01 else "mixed"
+            found.append(entry)
+    return found
+
+
+def _idle_keys(who):
+    """AdvancedSkeleton: keys on the side of a limb that is switched off, so they do nothing on screen."""
+    if who["type"] != "AdvancedSkeleton":
+        return []
+    names = {_short(c): c for c in who["controls"]}
+    limbs = {"FKIKArm": (("FKShoulder", "FKElbow", "FKWrist"), ("IKArm", "PoleArm")),
+             "FKIKLeg": (("FKHip", "FKKnee", "FKAnkle", "FKToes"), ("IKLeg", "PoleLeg", "RollHeel", "RollToes"))}
+    found = []
+    for base, (fk, ik) in limbs.items():
+        for side in "LR":
+            switch = names.get("%s_%s" % (base, side))
+            if not switch or cmds.listConnections(switch + ".FKIKBlend", source=True, destination=False):
+                continue
+            value = cmds.getAttr(switch + ".FKIKBlend")
+            off, mode = (fk, "IK") if value >= 9.99 else (ik, "FK") if value <= 0.01 else ((), "")
+            keyed = [names["%s_%s" % (n, side)] for n in off if "%s_%s" % (n, side) in names
+                     and cmds.keyframe(names["%s_%s" % (n, side)], query=True, keyframeCount=True)]
+            if keyed:
+                found.append("%s is in %s mode, but these %s controls have keys that do not show: %s"
+                             % (_short(switch), mode, "FK" if mode == "IK" else "IK", ", ".join(_short(k) for k in keyed)))
+    return found
+
+
+JOB_ROUTES = (  # words in the request -> guide topic and the route to take
+    (("retarget", "mocap", "motion capture"), "retarget", "maya_detect_tools, then its retarget_route"),
+    (("weight paint", "skin", "weights", "bind"), "skinning", "maya_check_rig what=skin"),
+    (("joint", "bone", "rigging", "orient"), "joints", "maya_check_rig what=joints"),
+    (("trail", "arc", "trajectory"), "motion_trail", "Agora first, then Animo, then Maya"),
+    (("clean", "jitter", "smooth", "extra keys", "pops", "euler"), "cleanup", "maya_suggest, then maya_fix_animation"),
+    (("walk", "run", "idle", "attack", "punch", "jump", "cycle", "loop"), "recipes", "block key poses first, then maya_check_quality"),
+    (("tangent", "crop", "bake", "merge layer", "redundant"), "animo", "maya_run_animo when Animo is installed"),
+    (("pose", "finger", "hand shape", "expression"), "pinterest", "pose with the controls, then maya_view_sheet"),
+    (("advanced skeleton", "advancedskeleton"), "advanced_skeleton", "maya_guide topic advanced_skeleton"),
+    (("model", "mesh", "topology", "uv"), "modeling", "maya_guide topic modeling"),
+    (("light", "render", "arnold"), "lighting_render", "maya_guide topic lighting_render"))
+
+
+def _start(task=""):
+    """One read-only call at the start of a job: scene, characters, Safety, tools, limits and the best route."""
+    people, limits = _characters(), _limits()
+    info = {"bridge_version": VERSION, "update_available": _latest[0], "maya": cmds.about(version=True),
+            "scene": cmds.file(query=True, sceneName=True) or "not saved yet", "fps": cmds.currentUnit(query=True, time=True),
+            "range": [cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True)],
+            "selected": [n.split("|")[-1] for n in (cmds.ls(selection=True) or [])][:12],
+            "safety": "on: bones can be selected, not changed" if _lock_on() else "OFF: the person unlocked bones and skin",
+            "characters": []}
+    for who in people[:8]:
+        entry = {"name": who["name"], "type": who["type"], "controls": len(who["controls"])}
+        if len(people) <= 2:
+            entry["switches"] = _switches(who)[:8]
+            entry["warnings"] = _idle_keys(who)
+        info["characters"].append(entry)
+    if len(people) > 1:
+        try:
+            info["work_on"] = _character(None, people)["name"]
+        except ValueError:
+            info["ask"] = "Which character: %s?" % ", ".join(c["name"] for c in people)
+    loose = [r["root"] for r in _detect_rigs() if r["type"] == "MixamoStyleSkeleton"]
+    if loose:
+        info["mocap_skeletons"] = loose[:5]
+    wrapline = _wrapline_tools()
+    info["wrapline_tools"] = [t["id"] for t in wrapline["tools"]]
+    info["other_tools"] = [label.split(" (")[0] for module, label in OUTSIDE_MODULES if _has_module(module)]
+    free = _free_memory()
+    info["one_script_may"] = limits
+    if free is not None and free < 2500:
+        info["memory_warning"] = "Only %d MB of memory is free: very small steps, save often." % free
+    if not cmds.file(query=True, sceneName=True):
+        info["note"] = "The scene has no file yet, so there is no backup and no auto-save. Ask the person once to save it before big work."
+    low = " %s " % (task or "").lower()
+    routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if any(re.search(r"\b%s" % re.escape(w), low) for w in words)]
+    if routes:
+        info["route"] = routes[:3]
+    try:
+        plan = _plan("show")
+        if isinstance(plan, dict) and any(s.get("status") == "pending" for s in plan.get("steps", []) if isinstance(s, dict)):
+            info["unfinished_plan"] = True
+    except Exception:
+        pass
+    return info
+
+
+# ---------------------------------------------------------------- Animation quality: measured, without moving the time slider
+def _place(node):
+    m = cmds.getAttr(node + ".worldMatrix[0]")
+    return m[12], m[13], m[14]
+
+
+def _gap(a, b):
+    return sum((x - y) ** 2 for x, y in zip(a, b)) ** 0.5
+
+
+def _body(who):
+    """Bones used for measuring. Falls back to the controls when the bones have no known names."""
+    words = {"foot": r"^(ankle|foot|.*foot$|.*ankle$|foot_[lr]$)", "toe": r"(toes?|ball)(_?[lr])?$", "hand": r"^(wrist|hand|.*hand$|.*wrist$)",
+             "head": r"^head", "chest": r"^(chest|spine_?0?[23])", "hips": r"^(root|hips|pelvis)", "elbow": r"^(elbow|.*forearm$|lowerarm)"}
+    found = {}
+    skinned = set()
+    for skin in cmds.ls(type="skinCluster") or []:
+        skinned.update(cmds.ls(cmds.skinCluster(skin, query=True, influence=True) or [], long=True) or [])
+    for path in cmds.ls(type="joint", long=True) or []:
+        leaf = path.split("|")[-1]
+        space = leaf.rsplit(":", 1)[0] if ":" in leaf else ""
+        if path.split("|")[1] != who["top"] or space != who["namespace"] or (skinned and path not in skinned):
+            continue
+        name = _short(path)
+        base = re.sub(r"_(L|R|M)$|^(Left|Right|L_|R_)", "", name)
+        side = _side(name)
+        for part, pattern in words.items():
+            if re.search(pattern, base, re.I):
+                found.setdefault(part + ("_" + side if side else ""), path)
+    roles, _ = _roles(who)
+    for part, role in (("foot", "ik_foot"), ("hand", "ik_hand")):
+        for side in "LR":
+            if "%s_%s" % (part, side) not in found and "%s_%s" % (role, side) in roles:
+                found["%s_%s" % (part, side)] = roles["%s_%s" % (role, side)]
+    for part in ("head", "chest", "hips"):
+        if part not in found and part in roles:
+            found[part] = roles[part]
+    return found
+
+
+def _check_quality(character=None, start=None, end=None, loop=False):
+    """Foot sliding, hands inside the body or head, hinge joints bending sideways, pops, hidden keys and loop ends."""
+    who = _character(character)
+    start = cmds.playbackOptions(query=True, minTime=True) if start is None else start
+    end = cmds.playbackOptions(query=True, maxTime=True) if end is None else end
+    if end <= start:
+        raise ValueError("The end frame must be after the start frame.")
+    began, issues, skipped = time.time(), [], []
+    body = _body(who)
+    step = max(1, int((end - start) // 240) + 1)
+    wanted = [start + i * step for i in range(int((end - start) / step) + 1)]
+    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
+    flat = [i for i in range(3) if i != up]
+    seen, order = {}, sorted(range(len(wanted)), key=lambda i: (i % 4 != 0, i % 2 != 0, i))  # coarse first, so a slow rig is still covered
+    with _visit_frames():
+        for i in order:
+            if time.time() - began > 10:
+                skipped.append("%d of %d frames (heavy rig, stopped after 10 seconds)" % (len(wanted) - len(seen), len(wanted)))
+                break
+            cmds.currentTime(wanted[i])
+            seen[wanted[i]] = {part: _place(node) for part, node in body.items()}
+    frames = sorted(seen)
+    tracks = {part: [seen[f][part] for f in frames] for part in body}
+    size = 0.0
+    feet = [k for k in ("foot_L", "foot_R", "toe_L", "toe_R") if k in tracks]
+    if "head" in tracks and feet:
+        size = max(1e-3, (max(p[up] for p in tracks["head"]) - min(p[up] for k in feet for p in tracks[k])) * 1.12)
+    hips = tracks.get("hips")
+    travel = _gap([hips[0][i] for i in flat], [hips[-1][i] for i in flat]) if hips else 0
+    if size:
+        for part in feet:
+            if part.startswith("foot") and part.replace("foot", "toe") in tracks:
+                continue  # the toe stays down longest, so it shows sliding best
+            spots, floor, bad, most = tracks[part], min(p[up] for p in tracks[part]), [], 0.0
+            for i in range(1, len(spots)):
+                if spots[i][up] < floor + 0.012 * size and spots[i - 1][up] < floor + 0.012 * size:
+                    slide = _gap([spots[i][a] for a in flat], [spots[i - 1][a] for a in flat]) / (frames[i] - frames[i - 1])
+                    if slide > 0.0035 * size:
+                        bad.append(frames[i])
+                        most = max(most, slide)
+            if bad:
+                issues.append({"problem": "foot sliding", "part": part, "frames": _ranges(bad), "worst_per_frame": round(most, 3),
+                               "fix": "Hold the IK foot control still on these frames (same translate and rotate on every contact key, flat tangents)."
+                               + (" The hips do not travel, so if this is an in-place cycle the slide is expected." if travel < 0.05 * size else "")})
+        for side in "LR":
+            hand = tracks.get("hand_" + side)
+            if not hand:
+                continue
+            in_head = [f for f, p, h in zip(frames, hand, tracks.get("head", [])) if _gap(p, [h[i] + (0.055 * size if i == up else 0) for i in range(3)]) < 0.065 * size]
+            if in_head:
+                issues.append({"problem": "hand may be inside the head", "part": "hand_" + side, "frames": _ranges(in_head), "fix": "Look with maya_view_sheet, then move the arm out with the upper arm or IK hand control."})
+            if hips and "chest" in tracks:
+                inside = []
+                for f, p, a, b in zip(frames, hand, hips, tracks["chest"]):
+                    line = [b[i] - a[i] for i in range(3)]
+                    along = sum((p[i] - a[i]) * line[i] for i in range(3)) / max(sum(x * x for x in line), 1e-6)
+                    if 0 <= along <= 1.1 and _gap(p, [a[i] + line[i] * along for i in range(3)]) < 0.06 * size:
+                        inside.append(f)
+                if inside:
+                    issues.append({"problem": "hand may be inside the body", "part": "hand_" + side, "frames": _ranges(inside), "fix": "Look with maya_view_sheet, then move the hand away from the body."})
+    else:
+        skipped.append("feet and hands (the head or foot bones were not recognised)")
+    roles, _ = _roles(who)
+    for role in ("fk_elbow_L", "fk_elbow_R", "fk_knee_L", "fk_knee_R"):
+        control = roles.get(role)
+        if not control:
+            continue
+        spread = {}
+        for axis in "XYZ":
+            values = cmds.keyframe("%s.rotate%s" % (control, axis), query=True, valueChange=True) or [cmds.getAttr("%s.rotate%s" % (control, axis))]
+            spread[axis] = max(abs(v) for v in values)
+        main = max(spread, key=spread.get)
+        side_way = {a: round(v, 1) for a, v in spread.items() if a != main and v > 12}
+        if side_way:
+            issues.append({"problem": "hinge joint bends sideways", "part": _short(control), "axes": side_way, "main_axis": main,
+                           "fix": "Keep the bend on rotate%s; turn the limb with the control above it." % main})
+    pops = _check_animation(who["controls"], start, end)
+    for p in pops["issues"][:12]:
+        issues.append({"problem": p["issue"], "part": "%s.%s" % (_short(p["node"]), p["attribute"]), "frames": p["frames"], "fix": "maya_fix_animation on this control, or fix the key."})
+    for text in _idle_keys(who):
+        issues.append({"problem": "keys that do not show", "part": text, "fix": "Key the active controls, or switch that limb."})
+    if loop:
+        off = []
+        for c in who["controls"]:
+            for curve in cmds.keyframe(c, query=True, name=True) or []:
+                a, b = (cmds.keyframe(curve, query=True, eval=True, time=(f, f)) or [0] for f in (start, end))
+                if abs(a[0] - b[0]) > 0.05:
+                    off.append((cmds.listConnections(curve + ".output", plugs=True) or [curve])[0])
+        if off:
+            issues.append({"problem": "loop does not close", "part": ", ".join(off[:8]) + (" and %d more" % (len(off) - 8) if len(off) > 8 else ""),
+                           "fix": "First and last frame must match, except the travel direction of a moving cycle."})
+    keyed = len(cmds.keyframe(who["controls"], query=True, name=True) or [])
+    return {"character": who["name"], "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
+            "issues": issues[:30], "passed": not issues, "not_checked": skipped, "seconds": round(time.time() - began, 1),
+            "note": "Measured, not seen: 'may be' items need a look. Fix clear mistakes on the controls, then check again."}
+
+
+def _view_sheet(frames=None, character=None, views=None):
+    """One small picture: rows are frames, columns are front, side, back and the game camera."""
+    QtC, QtGui, QtW, _ = _qt()
+    who = _character(character)
+    frames = [float(f) for f in (frames or [cmds.currentTime(query=True)])][:3]
+    panel = next((p for p in [cmds.getPanel(withFocus=True)] + (cmds.getPanel(visiblePanels=True) or [])
+                  if p and cmds.getPanel(typeOf=p) == "modelPanel"), None)
+    if not panel:
+        raise ValueError("No 3D view is open in Maya, so no picture was taken.")
+    games = [c for c in (cmds.listRelatives(cmds.ls(type="camera") or [], parent=True, fullPath=True) or [])
+             if _short(c) not in ("persp", "top", "front", "side", "bottom", "back", "left")]
+    views = [v for v in (views or ["front", "side", "back", "camera"]) if v in ("front", "side", "back") or (v == "camera" and games)] or ["front"]
+    cell, picks = 300, cmds.ls(selection=True, long=True) or []
+    old_camera = cmds.modelEditor(panel, query=True, camera=True)
+    shown = {f: cmds.modelEditor(panel, query=True, **{f: True}) for f in ("nurbsCurves", "joints", "locators", "ikHandles", "grid", "cameras", "handles")}
+    folder, made, cells = tempfile.mkdtemp(prefix="wrapline_"), [], []
+    visit = _visit_frames(draw=True)
+    visit.__enter__()
+    try:
+        cmds.select(clear=True)
+        cmds.modelEditor(panel, edit=True, nurbsCurves=False, joints=False, locators=False, ikHandles=False, grid=False, cameras=False, handles=False)
+        z_up = cmds.upAxis(query=True, axis=True) == "z"
+        joints = [b for b in _body(who).values()]
+        camera = cmds.camera(orthographic=True, name="wraplineView")[0]
+        made.append(camera)
+        for row, frame in enumerate(frames):
+            cmds.currentTime(frame)
+            spots = [cmds.xform(j, query=True, worldSpace=True, translation=True) for j in joints] or [[0, 0, 0], [0, 180, 0]]
+            low, high = [min(p[i] for p in spots) for i in range(3)], [max(p[i] for p in spots) for i in range(3)]
+            mid = [(a + b) / 2.0 for a, b in zip(low, high)]
+            wide = max(max(b - a for a, b in zip(low, high)) * 1.35, 1.0)
+            for column, view in enumerate(views):
+                use, label = camera, view
+                if view == "camera":
+                    use = games[0]
+                    label = _short(use)
+                else:
+                    turn = {"front": 0, "side": 90, "back": 180}[view]
+                    import math
+                    away = wide * 5
+                    if z_up:
+                        spot = [mid[0] + math.sin(math.radians(turn)) * away, mid[1] - math.cos(math.radians(turn)) * away, mid[2]]
+                        cmds.xform(camera, worldSpace=True, translation=spot, rotation=[90, 0, turn])
+                    else:
+                        spot = [mid[0] + math.sin(math.radians(turn)) * away, mid[1], mid[2] + math.cos(math.radians(turn)) * away]
+                        cmds.xform(camera, worldSpace=True, translation=spot, rotation=[0, turn, 0])
+                    shape = cmds.listRelatives(camera, shapes=True)[0]
+                    cmds.setAttr(shape + ".orthographicWidth", wide)
+                    cmds.setAttr(shape + ".farClipPlane", away * 10)
+                cmds.modelEditor(panel, edit=True, camera=use)
+                path = os.path.join(folder, "%d_%d.png" % (row, column))
+                cmds.playblast(frame=[frame], format="image", compression="png", completeFilename=path, viewer=False, offScreen=True,
+                               percent=100, widthHeight=[cell, cell], showOrnaments=False, editorPanelName=panel)
+                cells.append((row, column, path, "%s  f%g" % (label, frame)))
+        sheet = QtGui.QImage(cell * len(views), cell * len(frames), QtGui.QImage.Format_RGB32)
+        painter = QtGui.QPainter(sheet)
+        painter.setPen(QtGui.QColor(255, 255, 255))
+        painter.setFont(_font(QtGui, 15, 600))
+        for row, column, path, label in cells:
+            painter.drawImage(column * cell, row * cell, QtGui.QImage(path))
+            painter.drawText(column * cell + 8, row * cell + 20, label)
+        painter.end()
+        out = os.path.join(folder, "sheet.png")
+        sheet.save(out)
+        with open(out, "rb") as handle:
+            data = base64.b64encode(handle.read()).decode("ascii")
+    finally:
+        try:
+            cmds.modelEditor(panel, edit=True, camera=old_camera, **shown)
+        except Exception:
+            pass
+        for node in made:
+            if cmds.objExists(node):
+                cmds.delete(node)
+        if picks:
+            cmds.select(picks)
+        visit.__exit__(None, None, None)
+        shutil.rmtree(folder, ignore_errors=True)
+    return {"png_base64": data, "views": views, "frames": frames, "character": who["name"]}
+
+
+# ---------------------------------------------------------------- Bones and skin: read always, change only when Safety is off
+def _skin_weights(skin):
+    import maya.api.OpenMayaAnim as oma
+    node = om.MSelectionList().add(skin).getDependNode(0)
+    fn = oma.MFnSkinCluster(node)
+    shape = (cmds.skinCluster(skin, query=True, geometry=True) or [None])[0]
+    if not shape or cmds.nodeType(shape) != "mesh":
+        raise ValueError("%s does not deform a polygon mesh." % skin)
+    path = om.MSelectionList().add(shape).getDagPath(0)
+    weights, count = fn.getWeights(path, om.MObject())
+    names = [p.partialPathName() for p in fn.influenceObjects()]
+    return shape, weights, count, names
+
+
+def _vertex_list(shape, ids, limit=6):
+    return ["%s.vtx[%d]" % (shape.split("|")[-1], i) for i in ids[:limit]]
+
+
+def _check_rig(what="roles", character=None, skin=None, frames=None, max_influences=4):
+    """Read only. what: roles, joints, skin, or stretch (how the skin holds up at the given frames)."""
+    if what == "roles":
+        who = _character(character)
+        roles, how = _roles(who)
+        return {"character": who["name"], "type": who["type"], "found_by": how, "roles": {r: c.split("|")[-1] for r, c in sorted(roles.items())},
+                "switches": _switches(who)[:12], "warnings": _idle_keys(who), "controls_total": len(who["controls"]),
+                "note": "Roles found by names can be wrong on an unusual rig: test one control before keying many."}
+    if what == "joints":
+        who = _character(character) if _characters() else None
+        joints = [j for j in cmds.ls(type="joint", long=True) or [] if not who or j.split("|")[1] == who["top"]]
+        names, problems = {}, []
+        for j in joints:
+            names.setdefault(j.split("|")[-1], []).append(j)
+
+        def add(kind, items):
+            if items:
+                problems.append({"problem": kind, "count": len(items), "examples": items[:6]})
+        add("same name used twice", [n for n, p in names.items() if len(p) > 1])
+        add("scale is not 1", [_short(j) for j in joints if any(abs(v - 1) > 1e-3 for v in cmds.getAttr(j + ".scale")[0])])
+        add("rotate axis is not zero", [_short(j) for j in joints if any(abs(v) > 1e-3 for v in cmds.getAttr(j + ".rotateAxis")[0])])
+        add("zero length (sits on its parent)", [_short(j) for j in joints if (cmds.listRelatives(j, parent=True, type="joint")
+            and max(abs(v) for v in cmds.getAttr(j + ".translate")[0]) < 1e-4)])
+        straight = []
+        for handle in cmds.ls(type="ikHandle") or []:
+            chain = cmds.ikHandle(handle, query=True, jointList=True) or []
+            if len(chain) != 2 or any(abs(v) > 0.05 for v in cmds.getAttr(chain[1] + ".preferredAngle")[0]):
+                continue
+            a, b = (cmds.xform(j, query=True, worldSpace=True, translation=True) for j in chain)
+            tip = (cmds.listRelatives(chain[1], children=True, type="joint", fullPath=True) or [None])[0]
+            if tip:
+                c = cmds.xform(tip, query=True, worldSpace=True, translation=True)
+                if _gap(a, b) + _gap(b, c) - _gap(a, c) < 1e-4 * _gap(a, c):  # dead straight: the solver cannot know where to bend
+                    straight.append(chain[1])
+        add("IK chain has no preferred bend", straight)
+        pairs, spots = [], {}
+        for j in joints:
+            if _side(_short(j)):
+                spots[_short(j)] = cmds.xform(j, query=True, worldSpace=True, translation=True)
+        size = max([p[1] for p in spots.values()] or [1]) - min([p[1] for p in spots.values()] or [0]) or 1
+        for name, spot in spots.items():
+            other = spots.get(re.sub(r"_L$", "_R", name) if name.endswith("_L") else name.replace("Left", "Right") if "Left" in name else "")
+            if other and (abs(spot[0] + other[0]) > 0.01 * size or _gap(spot[1:], other[1:]) > 0.01 * size):
+                pairs.append(name)
+        add("left and right do not mirror in this pose", pairs)
+        return {"joints": len(joints), "problems": problems, "note": "Read only. The mirror check only means something in the bind pose."}
+    skins = [skin] if skin else (cmds.ls(type="skinCluster") or [])
+    if not skins:
+        raise ValueError("There is no skinned mesh in this scene.")
+    if what == "skin":
+        report = []
+        for name in skins[:12]:
+            try:
+                shape, weights, count, names = _skin_weights(name)
+            except Exception as exc:
+                report.append({"skin": name, "error": str(exc)[:120]})
+                continue
+            none, off, many, tiny, used = [], [], [], 0, set()
+            for v in range(len(weights) // count):
+                row = weights[v * count:(v + 1) * count]
+                live = [(i, w) for i, w in enumerate(row) if w > 1e-5]
+                total = sum(w for _, w in live)
+                if not live:
+                    none.append(v)
+                elif abs(total - 1) > 1e-3:
+                    off.append(v)
+                if len(live) > max_influences:
+                    many.append(v)
+                tiny += sum(1 for _, w in live if w < 0.01)
+                used.update(i for i, _ in live)
+            report.append({"skin": name, "mesh": shape.split("|")[-1], "vertices": len(weights) // count, "influences": count,
+                           "no_weight": {"count": len(none), "examples": _vertex_list(shape, none)},
+                           "does_not_add_to_1": {"count": len(off), "examples": _vertex_list(shape, off)},
+                           "more_than_%d_influences" % max_influences: {"count": len(many), "examples": _vertex_list(shape, many)},
+                           "tiny_weights_under_0.01": tiny, "influences_doing_nothing": [names[i] for i in range(count) if i not in used][:12]})
+        return {"skins": report, "to_fix": "maya_fix_skin, only after the person unlocks Safety."}
+    if what == "stretch":
+        frames = [float(f) for f in (frames or [])][:4]
+        if len(frames) < 2:
+            raise ValueError("Give 2 to 4 frames: first a relaxed pose, then the poses to test.")
+        report = []
+        with _visit_frames():
+            for name in skins[:3]:
+                shape, weights, count, names = _skin_weights(name)
+                mesh = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0))
+                if mesh.numEdges > 80000:
+                    report.append({"mesh": shape.split("|")[-1], "skipped": "too dense for this check"})
+                    continue
+                edges = [mesh.getEdgeVertices(e) for e in range(mesh.numEdges)]
+                rest = None
+                for frame in frames:
+                    cmds.currentTime(frame)
+                    p = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0)).getPoints()
+                    lengths = [p[a].distanceTo(p[b]) for a, b in edges]
+                    if rest is None:
+                        rest = lengths
+                        continue
+                    where = {}
+                    for (a, b), was, now_long in zip(edges, rest, lengths):
+                        if was > 1e-4 and (now_long < 0.3 * was or now_long > 2.2 * was):
+                            row = weights[a * count:(a + 1) * count]
+                            joint = names[max(range(count), key=row.__getitem__)]
+                            entry = where.setdefault(joint, [0, 0])
+                            entry[0 if now_long < was else 1] += 1
+                    worst = sorted(where.items(), key=lambda x: -sum(x[1]))[:8]
+                    report.append({"mesh": shape.split("|")[-1], "frame": frame, "compared_with": frames[0],
+                                   "worst": [{"near": j, "pinched_edges": c, "stretched_edges": s} for j, (c, s) in worst if c + s >= 4]})
+        return {"result": report, "note": "Edges under 30% or over 220% of their relaxed length, grouped by the bone that holds them."}
+    raise ValueError("what must be roles, joints, skin or stretch.")
+
+
+def _fix_skin(skin, fix, vertices=None, max_influences=4, confirmed=False):
+    """Measured skin fixes, as one undo step. Refused while Safety is on."""
+    if _lock_on():
+        _tell_locked([skin])
+        raise ValueError(LOCKED)
+    if not cmds.objExists(skin) or cmds.nodeType(skin) != "skinCluster":
+        raise ValueError("%s is not a skin cluster. maya_check_rig what=skin lists them." % skin)
+    if not confirmed:
+        raise ValueError("Nothing was changed. Tell the person exactly what will change (%s on %s) and call again with confirmed=true after a yes." % (fix, skin))
+    shape, weights, count, names = _skin_weights(skin)
+    total = len(weights) // count
+    ids = sorted({int(v) for v in (vertices or []) if 0 <= int(v) < total})
+    chunk = "Claude skin %d" % time.time_ns()
+    _stamp_bump()
+    changed = 0
+    cmds.undoInfo(openChunk=True, chunkName=chunk)
+    try:
+        if fix == "normalize":
+            cmds.skinCluster(skin, edit=True, forceNormalizeWeights=True)
+            changed = total
+        elif fix == "prune":
+            cmds.skinPercent(skin, shape, pruneWeights=0.01)
+            changed = total
+        elif fix == "limit":
+            todo = [v for v in (ids or range(total)) if sum(1 for w in weights[v * count:(v + 1) * count] if w > 1e-5) > max_influences]
+            if len(todo) > 3000:
+                raise ValueError("%d vertices need this, more than 3000 in one step. Pass vertices in parts." % len(todo))
+            for v in todo:
+                row = weights[v * count:(v + 1) * count]
+                keep = sorted(range(count), key=lambda i: -row[i])[:max_influences]
+                whole = sum(row[i] for i in keep) or 1.0
+                values = [(names[i], row[i] / whole if i in keep else 0.0) for i in range(count) if row[i] > 1e-5]
+                cmds.skinPercent(skin, "%s.vtx[%d]" % (shape, v), transformValue=values, normalize=False)
+            changed = len(todo)
+        elif fix == "smooth":
+            if not ids or len(ids) > 800:
+                raise ValueError("smooth needs vertices: 1 to 800 vertex numbers of the area to soften.")
+            mesh = om.MItMeshVertex(om.MSelectionList().add(shape).getDagPath(0))
+            for v in ids:
+                mesh.setIndex(v)
+                near = list(mesh.getConnectedVertices())
+                row = [0.5 * weights[v * count + i] + 0.5 * sum(weights[n * count + i] for n in near) / len(near) for i in range(count)]
+                whole = sum(row) or 1.0
+                values = [(names[i], row[i] / whole) for i in range(count) if row[i] > 1e-5 or weights[v * count + i] > 1e-5]
+                cmds.skinPercent(skin, "%s.vtx[%d]" % (shape, v), transformValue=values, normalize=False)
+            changed = len(ids)
+        elif fix == "mirror_left_to_right" or fix == "mirror_right_to_left":
+            cmds.copySkinWeights(sourceSkin=skin, destinationSkin=skin, mirrorMode="YZ", mirrorInverse=fix.endswith("to_left"),
+                                 surfaceAssociation="closestPoint", influenceAssociation=["label", "closestJoint"])
+            changed = total
+        else:
+            raise ValueError("fix must be normalize, prune, limit, smooth, mirror_left_to_right or mirror_right_to_left.")
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    _, after, _, _ = _skin_weights(skin)
+    really = sum(1 for v in range(total) if any(abs(after[v * count + i] - weights[v * count + i]) > 1e-5 for i in range(count))) if len(after) == len(weights) else None
+    return {"fix": fix, "skin": skin, "vertices_considered": changed, "vertices_really_changed": really,
+            "next": "Check again with maya_check_rig what=skin, then look at a bent pose. One maya_undo takes it back."}
+
+
 def _perform(request):
     args = {k: v for k, v in request.items() if k not in ("action", "token")}
     action = request.get("action")
     if action == "python":
         backup = _auto_backup()
-        reply = _run_python(args.get("code", ""))
+        reply = _run_python(args.get("code", ""), args.get("character"))
         reply["auto_backup"] = backup
         return reply
     actions = {
@@ -2273,6 +3269,12 @@ def _perform(request):
         "detect": _detect_tools,
         "hotkeys": _hotkeys,
         "animo": _animo,
+        "start": _start,
+        "quality": _check_quality,
+        "view_sheet": _view_sheet,
+        "check_rig": _check_rig,
+        "fix_skin": _fix_skin,
+        "delete_files": _delete_files,
         "close_windows": _close_windows,
         "tool_window": _tool_window,
         "tool_run": _run_tool_window,
@@ -2306,7 +3308,7 @@ def _status():
         tool_run["seconds"] = int(time.time() - _tool_state.get("started", time.time()))
     return {"bridge_version": VERSION, "update_available": _latest[0], "running": running,
             "running_seconds": int(time.time() - since) if running else 0,
-            "last_finished": last, "tool_run": tool_run}
+            "last_finished": last, "tool_run": tool_run, "delete_question": _delete_state.get("state")}
 
 
 def _run_guarded(request):
@@ -2529,7 +3531,7 @@ def start_bridge():
 
 MENU = "claudeBridgeMenu"
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.4"
+VERSION = "1.5.5"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -2984,8 +3986,8 @@ def _add_menu():
     cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
     cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Safety lock (skin, hierarchy, deleting)", checkBox=_lock_on(),
-                  command=lambda on, *_: cmds.optionVar(intValue=(LOCK_VAR, int(on))))
+    cmds.menuItem(LOCK_ITEM, label="Safety (protects bones and skin)", checkBox=_lock_on(),
+                  command=lambda on, *_: _set_lock(on))
     cmds.menuItem(label="Check for updates", checkBox=_update_check_on(),
                   command=lambda on, *_: (cmds.optionVar(intValue=(UPDATE_VAR, int(on))), on and _check_update(True)))
     cmds.menuItem(UPDATE_ITEM, label="Update available", visible=bool(_latest[0]), command=lambda *_: webbrowser.open(RELEASE_URL))
@@ -3045,6 +4047,8 @@ def initializePlugin(plugin):
     om.MFnPlugin(plugin, "Wrapline", VERSION)
     if cmds.about(batch=True):
         return
+    _set_lock(True)  # Safety is on again every time Maya opens
+    _install_file_guard()
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)

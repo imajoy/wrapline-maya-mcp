@@ -45,6 +45,11 @@ FOLDERS (nothing is spread around)
     Documents\maya\<version>\plug-ins\claude_bridge.py
     Your scene backups stay in a  claude_backups  folder beside your scene.
 
+IF CLAUDE OR CHATGPT CANNOT REACH MAYA
+  Double-click  Check_Connection_Windows.bat . It checks this computer in about 20 seconds, says what is missing,
+  and saves  Wrapline_Check_Result.txt  on the Desktop. Send that file to support if you need help. It changes nothing.
+  Each person needs the setup on their own computer. ChatGPT must be the desktop app, on an account or workspace that allows local tools.
+
 IF CLAUDE DOES NOT SHOW THE TOOL (install it by hand)
   Claude cannot install a .mcpb file by double-clicking it. Do this instead:
   1. In the Claude desktop app open  Settings > Extensions.
@@ -53,7 +58,7 @@ IF CLAUDE DOES NOT SHOW THE TOOL (install it by hand)
   4. Click Install.
   Do this only if the setup did not already add it. Having both can show the tools twice.
 
-IF MAYA SHOWS NO "Claude" MENU
+IF MAYA SHOWS NO "Wrapline MCP" MENU
   Open Maya's Script Editor, or simply drag  app\install_in_maya.py  into the Maya window.
 
 RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, after you deleted the download,
@@ -65,8 +70,9 @@ RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, af
   To update to a newer version, download the new zip and run its 1_START_HERE_Windows.bat.
 REMOVE: double-click  Remove_Windows.bat (or, if you deleted the download, %LOCALAPPDATA%\Wrapline\Uninstall\Remove_Wrapline_MCP_for_Maya.bat). It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
-Safety: your joints and skin weights are protected by a safety lock, your scene is backed up before
-changes, and Undo works. The tool talks only to Maya on your own computer (127.0.0.1).
+Safety is on each time Maya opens: bones can be selected but not changed, and skin weights are protected. To rig, untick
+Safety in the Wrapline MCP menu. Files on your computer are only deleted after you press Delete in a pop-up in Maya.
+Your scene is backed up before changes, and Undo works. The tool talks only to Maya on your own computer (127.0.0.1).
 Claude and ChatGPT can run Python in Maya, so save your work before you ask for changes.
 
 Support: support@wrapline.in    https://wrapline.in

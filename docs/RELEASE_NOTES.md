@@ -15,8 +15,12 @@ After setup
 3. Say: check Maya
 
 What's new
-- Claude and ChatGPT now show which version you have, whether the chat side and Maya side match, and whether an update is out
-- Both halves are checked: a half-updated install is reported in plain words
+- Safety: bones can be selected but not changed until you unlock it, with a pop-up when something is stopped
+- Files are never deleted without your yes in a pop-up in Maya
+- Checks its own animation: foot sliding, hands in the body, wrong joint bends, pops, open loops, and a view from all sides
+- Understands more rigs, works on one character at a time, and checks bones and skin weights
+- Lighter and safer on heavy scenes
+- Connection check in the download, for when Claude or ChatGPT cannot reach Maya
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
