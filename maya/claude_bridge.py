@@ -3961,6 +3961,8 @@ def _start(task=""):
     if re.search(r"\banim|" + "|".join(r"\b%s" % w for w in MOVES), low):
         info["style"] = ("CARTOON, as asked: strong poses, squash and stretch, big overlap, snappy timing and holds; physics is not checked." if re.search(CARTOON, low, re.I) else
                          "REALISTIC (also when no style is named): real weight, real timing, small overshoot, no squash and stretch, nothing snappy.")
+        info["limbs"] = ("Read the rig first (switches above, what each hand follows). A hand that touches nothing: always FK. "
+                         "Contact with an object, ground, body or person: IK, only while it lasts. Standing feet: IK. Leg in the air: FK. More: maya_guide ik_or_fk.")
     skills = [name for words, name in JOB_SKILLS if re.search(words, low)][:2]
     if skills:
         info["open_skills"] = "Open now, if this app has them: " + ", ".join(skills)
@@ -4573,6 +4575,37 @@ def _runs(numbers):
     return out
 
 
+def _free_hand_frames(frames, hand, others, floor, up, size, in_ik):
+    """Frames where the hand is moved by IK although it touches nothing: away from the floor and from the
+    body parts in others, and moving. A hand that stands still may be holding on to something, so it is left out."""
+    free = []
+    for i, f in enumerate(frames):
+        a, b = max(0, i - 1), min(len(frames) - 1, i + 1)
+        speed = _gap(hand[a], hand[b]) / max(frames[b] - frames[a], 1e-6)
+        if in_ik[i] and speed > 0.002 * size and hand[i][up] > floor + 0.07 * size and all(_gap(hand[i], o[i]) > 0.13 * size for o in others):
+            free.append(f)
+    return free
+
+
+def _free_hands(who, frames, tracks, up, size):
+    """AdvancedSkeleton: hands left in IK while they touch nothing, for more than a third of a second."""
+    if who["type"] != "AdvancedSkeleton" or not size:
+        return []
+    names, found = {_short(c): c for c in who["controls"]}, []
+    floor = min(p[up] for k in tracks if k.startswith(("foot", "toe")) for p in tracks[k])
+    for side in "LR":
+        switch, hand, control = names.get("FKIKArm_" + side), tracks.get("hand_" + side), names.get("IKArm_" + side)
+        if not switch or not hand or not control or cmds.listConnections(control, source=True, destination=False, type="constraint"):
+            continue  # tied to a prop: that is contact
+        in_ik = [cmds.getAttr(switch + ".FKIKBlend", time=f) >= 9.99 for f in frames]
+        others = [tracks[k] for k in tracks if k != "hand_" + side and not k.startswith(("foot", "toe"))]
+        runs = [x for x in _runs([i for i, f in enumerate(frames) if f in set(_free_hand_frames(frames, hand, others, floor, up, size, in_ik))]) if len(x) > _fps() / 3.0]
+        if runs:
+            found.append({"question": "hand in IK while it seems to touch nothing", "part": "hand_" + side, "frames": _ranges([frames[i] for x in runs for i in x]),
+                          "fix": "If it touches or holds nothing here, use FK: store the pose while IK is on, switch, put FK on it, elbow on its one bend axis, key. If it holds a prop, ground or person, IK is right."})
+    return found
+
+
 def _check_quality(character=None, start=None, end=None, loop=False):
     """Every frame: jumps, floor, hands, gravity, frozen or mirrored motion, foot sliding, hands inside the body or head, hinge joints bending sideways, pops, hidden keys and loop ends."""
     who = _character(character)
@@ -4653,6 +4686,11 @@ def _check_quality(character=None, start=None, end=None, loop=False):
         except Exception:
             skipped.append("walk and standing details (unusual rig)")
     issues = faults + issues
+    hands = []
+    try:
+        hands = _free_hands(who, frames, tracks, up, size)  # a question, not a fault: a prop or a partner cannot be seen here
+    except Exception:
+        skipped.append("IK or FK of the hands (unusual rig)")
     if len(frames) >= 3:
         _note_frame_cost(visited, len(frames))
     roles, _ = _roles(who)
@@ -4705,7 +4743,7 @@ def _check_quality(character=None, start=None, end=None, loop=False):
         after = "The numbers are clean. Now look before you say it is done: maya_view_sheet with motion=[first, last frame] shows the whole motion and the path of every part; then the key poses."
     return {"next": after, "character": who["name"], "moves_percent_of_height": moves, "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
             "issues": issues[:30], "passed": not issues, "not_checked": skipped, "seconds": round(time.time() - began, 1),
-            "note": "Measured, not seen: 'may be' items need a look.", **({"page": page} if page and issues else {})}
+            "note": "Measured, not seen: 'may be' items need a look.", **({"decide_ik_or_fk": hands} if hands else {}), **({"page": page} if page and issues else {})}
 
 
 def _motion_sheet(who, span):
