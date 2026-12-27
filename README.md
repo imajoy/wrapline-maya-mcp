@@ -33,7 +33,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
-- **Craft knowledge:** public notes on [animation rules, walks, jumps and hits, game moves, faces, hands, creatures, tentacles, modeling, game models, texturing, rigging, skin and FX](knowledge), kept up to date for every version
+- **Craft knowledge:** public notes on [animation rules, idles and transitions, walks, jumps and hits, game moves, faces, hands, creatures, tentacles, modeling, game models, texturing, rigging, skin and FX](knowledge), kept up to date for every version
 - **Quality checks:** measures foot sliding, hands going into the body, joints bending the wrong way, pops and loops that do not close, and shows a pose from all sides in one picture
 - **Runs locally:** Wrapline collects no data. It only reads public files from GitHub: the version number, and craft pages when a job needs one
 - **Windows and macOS**, Maya 2022 or newer
