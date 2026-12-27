@@ -15,12 +15,12 @@ After setup
 3. Say: check Maya
 
 What's new
-- Safety: bones can be selected but not changed until you unlock it, with a pop-up when something is stopped
-- Files are never deleted without your yes in a pop-up in Maya
-- Checks its own animation: foot sliding, hands in the body, wrong joint bends, pops, open loops, and a view from all sides
-- Understands more rigs, works on one character at a time, and checks bones and skin weights
-- Lighter and safer on heavy scenes
-- Connection check in the download, for when Claude or ChatGPT cannot reach Maya
+- Fixed: Safety no longer stops normal animation on rigs with a spline IK spine; every bone and skin change is still stopped
+- Fixed: undo works again after an animation check
+- Delete questions appear above other windows and the chat waits for your answer
+- New logo and menu, with a red UPDATE mark and a notice each time Maya opens while a newer version is out
+- Friendlier, shorter replies in your own language (say "talk professionally" for a formal tone)
+- Uses the animation and rigging skills installed in your app when they fit; faster on heavy scenes
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

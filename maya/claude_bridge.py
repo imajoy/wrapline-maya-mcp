@@ -85,28 +85,84 @@ def _protected():
 BONE_VALUES = tuple(g + a for g in ("translate", "rotate", "scale", "jointOrient", "rotateAxis") for a in "XYZ") + ("rotateOrder",)
 
 
-def _bone_state(joints):
-    """What must stay the same on each protected bone: name, parent, what drives it, and its own values."""
-    solved = set()  # an IK solver turns these by itself when a control moves
+def _moved_by_ik():
+    """Bone -> the values an IK solver sets by itself when a control or key changes. Those are not edits to the bone."""
+    own = {}
     for handle in cmds.ls(type="ikHandle") or []:
         try:
-            solved.update(cmds.ls(cmds.ikHandle(handle, query=True, jointList=True) or [], long=True) or [])
+            for joint in cmds.ls(cmds.ikHandle(handle, query=True, jointList=True) or [], long=True) or []:
+                own.setdefault(joint, set()).update(("rotateX", "rotateY", "rotateZ"))
+            solver = (cmds.listConnections(handle + ".ikSolver", source=True, destination=False) or [""])[0]
+            if solver and cmds.nodeType(solver) == "ikSplineSolver" and cmds.getAttr(handle + ".rootOnCurve"):
+                for joint in cmds.ls(cmds.listConnections(handle + ".startJoint", source=True, destination=False) or [], long=True) or []:
+                    own.setdefault(joint, set()).update(("translateX", "translateY", "translateZ"))  # it slides along the curve too
         except Exception:
             pass
-    state = {}
+    return own
+
+
+DISPLAY_LINKS = ("drawOverride", "instObjGroups", "message")
+
+
+def _bone_state(joints):
+    """What must stay the same on each protected bone: name, parent, what drives it, and its own values.
+    Read through Maya's API, which is many times faster than one command per value."""
+    solved, state = _moved_by_ik(), {}
     for joint in joints:
-        uid = (cmds.ls(joint, uuid=True) or [None])[0]
-        links = cmds.listConnections(joint, source=True, destination=False, plugs=True, connections=True) or []
-        pairs = {(a.split(".", 1)[1], b) for a, b in zip(links[::2], links[1::2])
-                 if a.split(".", 1)[1].split(".")[0].split("[")[0] not in ("drawOverride", "instObjGroups", "message")}
-        driven = {a for a, _ in pairs}
-        values = {}
-        for name in BONE_VALUES:
-            if name in driven or name[:-1] in driven or (joint in solved and name in ("rotateX", "rotateY", "rotateZ")):
+        path = om.MSelectionList().add(joint).getDagPath(0)
+        fn = om.MFnDependencyNode(path.node())
+        links, driven = set(), set()
+        for plug in fn.getConnections():
+            if not plug.isDestination:
                 continue
-            values[name] = cmds.getAttr("%s.%s" % (joint, name))
-        state[uid] = (joint, {b.split(".")[0] + "." + a for a, b in pairs}, values)
+            name = plug.partialName(useLongNames=True)
+            if name.split(".")[0].split("[")[0] in DISPLAY_LINKS:
+                continue
+            links.add("%s>%s" % (om.MFnDependencyNode(plug.source().node()).name(), name))
+            driven.add(name)
+        own, values = solved.get(joint, ()), {}
+        for name in BONE_VALUES:
+            if name not in driven and name[:-1] not in driven and name not in own:
+                values[name] = fn.findPlug(name, False).asDouble()
+        state[fn.uuid().asString()] = (joint, links, values)
     return state
+
+
+SKIN_FULL = 1000000  # weights read in full; above this a script that never mentions skin gets every 17th vertex checked
+_script_text = [""]
+
+
+def _skin_marks(skins):
+    """Skin cluster -> a checksum of its weights. Maya's weight commands send no change message, so the weights
+    themselves are compared."""
+    import array
+    import zlib
+    import maya.api.OpenMayaAnim as oma
+    marks, found = {}, []
+    for skin in skins:
+        try:
+            fn = oma.MFnSkinCluster(om.MSelectionList().add(skin).getDependNode(0))
+            shapes = [om.MSelectionList().add(g).getDagPath(0) for g in cmds.ls(cmds.skinCluster(skin, query=True, geometry=True) or [], long=True) or []]
+            sizes = [om.MFnMesh(p).numVertices if p.hasFn(om.MFn.kMesh) else 0 for p in shapes]
+            found.append((skin, fn, list(zip(shapes, sizes)), sum(sizes) * len(fn.influenceObjects())))
+        except Exception:
+            marks[skin] = None  # not readable: the other checks still watch this one
+    full = sum(f[3] for f in found) <= SKIN_FULL or re.search(r"skin|weight|influence|bind", _script_text[0], re.I)
+    for skin, fn, shapes, _ in found:
+        try:
+            mark = []
+            for path, count in shapes:
+                part = om.MObject()
+                if not full and count > 200:
+                    some = om.MFnSingleIndexedComponent()
+                    part = some.create(om.MFn.kMeshVertComponent)
+                    some.addElements(list(range(0, count, 17)))
+                weights, _ = fn.getWeights(path, part)
+                mark.append((path.fullPathName(), count, zlib.crc32(array.array("d", weights).tobytes())))
+            marks[skin] = mark
+        except Exception:
+            marks[skin] = None
+    return marks
 
 
 @contextlib.contextmanager
@@ -120,6 +176,7 @@ def _watch_rig():
     kinds = om.MNodeMessage
     skins = cmds.ls(type="skinCluster", long=True) or []
     before = _bone_state(_protected_joints())
+    weights_before = _skin_marks(skins)
     rig_nodes = {t: set(cmds.ls(cmds.ls(type=t) or [], uuid=True) or []) for t in ("joint", "skinCluster", "ikHandle")}
 
     def changed(message, plug, other, name):
@@ -153,8 +210,12 @@ def _watch_rig():
         after = _bone_state(list(now.values()))
         for uid, (joint, links, values) in after.items():
             _, old_links, old_values = before[uid]
-            if links != old_links or any(abs(v - old_values[k]) > 1e-4 for k, v in values.items() if k in old_values):
+            if links != old_links or any(abs(v - old_values[k]) > 1e-5 for k, v in values.items() if k in old_values):
                 touched.add(joint)
+        left = [skin for skin in skins if cmds.objExists(skin)]
+        for skin, mark in _skin_marks(left).items():
+            if mark is not None and weights_before.get(skin) is not None and mark != weights_before[skin]:
+                touched.add(skin)
         if not brought_in:  # new bones, skin or IK handles made by the script itself are rigging work
             for kind, old in rig_nodes.items():
                 for node in cmds.ls(type=kind, long=True) or []:
@@ -614,25 +675,30 @@ def _delete_files(paths=None, do="ask"):
         low = os.path.normcase(path)
         if os.path.dirname(low) == low or home.startswith(low) or maya_home.startswith(low):
             raise ValueError("Refused: %s is a whole drive, the user folder or Maya's own folder." % path)
+    # the folder may wrap after a slash, never after "C:"
+    shown = lambda path: re.sub(r"([\\/])", "\\1" + chr(0x200B), os.path.dirname(path)).replace(":", ":" + chr(0x2060))
     lines = []
-    for path in found[:8]:
+    for path in found[:4]:
         if os.path.isdir(path):
             count = 0
             for _, _, files in os.walk(path):
                 count += len(files)
                 if count > 5000:
                     break
-            lines.append("Folder: %s  (%s files)" % (path, count if count <= 5000 else "over 5000"))
+            lines.append("Folder  %s  (%s files)\nin  %s" % (os.path.basename(path), count if count <= 5000 else "over 5000", shown(path)))
         else:
-            lines.append("File: %s" % path)
-    if len(found) > 8:
-        lines.append("and %d more" % (len(found) - 8))
+            lines.append("File  %s\nin  %s" % (os.path.basename(path), shown(path)))
+    if len(found) > 4:
+        lines.append("and %d more" % (len(found) - 4))
     _delete_state.clear()
     _delete_state.update(state="waiting", asked=time.time(), items=len(found))
 
     def yes():
-        if _state["running"] or _delete_state.get("state") != "waiting":
-            return  # only a real click counts, never one made by a running script
+        if _delete_state.get("state") != "waiting":
+            return
+        if _state["running"]:  # only a real click counts, never one made by a running script
+            _later(ask, 1.0)
+            return
         gone, failed = [], []
         for path in found:
             try:
@@ -642,19 +708,27 @@ def _delete_files(paths=None, do="ask"):
         _delete_state.update(state="deleted" if gone else "failed", deleted=gone[:50], not_deleted=failed[:50],
                              note="Moved to the Recycle Bin / Trash." if gone else "The system did not allow it; nothing was deleted.")
         if failed:
-            _dialog("Delete files", "%d item(s) could not be moved to the Recycle Bin, so they were left alone." % len(failed), [("OK", True, None)])
+            _dialog("Delete files", "%d item(s) could not be moved to the Recycle Bin, so they were left alone." % len(failed), [("OK", True, None)], question=True)
 
     def no():
         _delete_state.update(state="cancelled", note="The person chose Keep. Nothing was deleted.")
 
-    _dialog("Delete these?", "\n".join(lines) + "\n\nThey go to the Recycle Bin.", [("Keep", True, no), ("Delete", False, yes)])
+    def ask():
+        _dialog("Your answer is needed: delete these?", "\n\n".join(lines) + "\n\nThey go to the Recycle Bin.",
+                [("Keep", False, no), ("Delete", "danger", yes)], on_close=no, on_top=True, alert=True, question=True)
+
+    ask()
     return {"state": "waiting", "asked_about": found[:20], "not_found": missing[:10],
-            "next": "A pop-up in Maya is asking the person. Tell them to answer it, then call maya_delete_files with do=result. Never say it is deleted before that."}
+            "next": "NOT deleted yet: a pop-up in Maya is waiting for the person."}
 
 
 MAX_FRAME_CHANGES = 24   # time-slider moves per script; each one re-evaluates the whole rig
 MAX_KEY_CALLS = 400      # setKeyframe calls per script
 MAX_SCRIPT_SECONDS = 40  # stop well before Maya looks frozen
+
+
+MAX_NEW_FACES = 2000000  # faces one mesh command may make
+LOW_MEMORY_MB = 700      # below this nothing heavy starts, and a running script is stopped
 
 
 class _TooHeavy(BaseException):  # not an Exception, so a script's own "except Exception" cannot swallow it
@@ -682,11 +756,43 @@ def _limits():
     return {"frame_changes": max(6, int(MAX_FRAME_CHANGES * factor)), "keys": max(120, int(MAX_KEY_CALLS * factor)), "seconds": MAX_SCRIPT_SECONDS}
 
 
+MESH_COST = {  # command: (flags that multiply the faces, Maya's own values for them)
+    "polySphere": ((("subdivisionsX", "sx"), 20), (("subdivisionsY", "sy"), 20)),
+    "polyPlane": ((("subdivisionsX", "sx"), 10), (("subdivisionsY", "sy"), 10)),
+    "polyCube": ((("subdivisionsX", "sx"), 1), (("subdivisionsY", "sy"), 1)),
+    "polyCylinder": ((("subdivisionsX", "sx"), 20), (("subdivisionsY", "sy"), 1)),
+    "polyTorus": ((("subdivisionsX", "sx"), 20), (("subdivisionsY", "sy"), 20)),
+    "polySmooth": ((("divisions", "dv"), 1),),
+    "polySubdivideFacet": ((("divisions", "dv"), 1),),
+}
+
+
+def _new_faces(name, args, kwargs):
+    """About how many faces a mesh command makes; 0 when it cannot be told."""
+    try:
+        values = []
+        for flags, usual in MESH_COST[name]:
+            value = next((kwargs[f] for f in flags if f in kwargs), usual)
+            values.append(max(1.0, float(value[0] if isinstance(value, (list, tuple)) else value)))
+        if name not in ("polySmooth", "polySubdivideFacet"):
+            return values[0] * values[1]
+        things = []
+        for arg in args:
+            things += list(arg) if isinstance(arg, (list, tuple)) else [arg]
+        things = things or cmds.ls(selection=True) or []
+        faces = cmds.polyEvaluate(things, face=True) if things else 0
+        return (faces if isinstance(faces, (int, float)) else 0) * 4.0 ** min(values[0], 30)
+    except Exception:
+        return 0
+
+
 @contextlib.contextmanager
 def _heavy_guard():
     """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
     started, counts, limits = time.time(), {"time": 0, "keys": 0}, _limits()
     real_time, real_key = cmds.currentTime, cmds.setKeyframe
+    looked = [started]
+    meshes = {name: getattr(cmds, name) for name in MESH_COST if hasattr(cmds, name)}
 
     def check(kind, limit, advice):
         counts[kind] += 1
@@ -707,8 +813,25 @@ def _heavy_guard():
         check("keys", limits["keys"], "Key fewer frames (every 3-4 frames on smooth parts) and split the work.")
         return real_key(*args, **kwargs)
 
+    def mesh_command(name, real):
+        def run(*args, **kwargs):
+            if not any(kwargs.get(flag) for flag in ("query", "q", "edit", "e")):
+                faces = _new_faces(name, args, kwargs)
+                if faces > MAX_NEW_FACES:
+                    raise _TooHeavy("Stopped to protect Maya: %s would make about %d million faces. Use fewer divisions."
+                                    % (name, round(faces / 1e6)))
+            return real(*args, **kwargs)
+        return run
+
     def lines(frame, event, arg):
-        if time.time() - started > MAX_SCRIPT_SECONDS:
+        now = time.time()
+        if now - looked[0] > 1.0:  # once a second, so it costs nothing
+            looked[0] = now
+            free = _free_memory()
+            if free is not None and free < LOW_MEMORY_MB:
+                raise _TooHeavy("Stopped to protect Maya: only %d MB of memory is left. Do less in one step, and ask the "
+                                "person to save and close other programs." % free)
+        if now - started > MAX_SCRIPT_SECONDS:
             raise _TooHeavy("Stopped to protect Maya: the script ran over %d seconds. Split it into smaller calls." % MAX_SCRIPT_SECONDS)
         return lines
 
@@ -718,6 +841,8 @@ def _heavy_guard():
     original = cmds.currentTime(query=True)
     old_trace = sys.gettrace()
     cmds.currentTime, cmds.setKeyframe = current_time, set_keyframe
+    for name, real in meshes.items():
+        setattr(cmds, name, mesh_command(name, real))
     try:
         cmds.refresh(suspend=True)
     except Exception:
@@ -729,6 +854,8 @@ def _heavy_guard():
     finally:
         sys.settrace(old_trace)
         cmds.currentTime, cmds.setKeyframe = real_time, real_key
+        for name, real in meshes.items():
+            setattr(cmds, name, real)
         try:
             cmds.refresh(suspend=False)
             if counts["time"]:
@@ -747,7 +874,7 @@ _CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked on the
 )
 _CRASH_TEXT_PATTERNS = (  # these live inside a string by nature, so they are checked on the whole script
     (r"mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
-    (r"claudeSafetyLock|wraplineSafetyItem|_claude_maya_dialog|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
+    (r"claudeSafetyLock|wraplineSafetyItem|_claude_maya_dialog|_claude_maya_rows|_claude_maya_lines|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
      "touches Wrapline's own safety, which only the person may change"),
     (r"sysFile[^\n]*(-del|-delete|delete\s*=|-red\b|removeEmptyDir)|mel\.eval\([^\n]*\bsystem\s*\(",
      "can delete files. Use maya_delete_files, which asks the person first; the script"),
@@ -790,11 +917,15 @@ def _crash_risk(code):
     return None
 
 
-def _undo_run(chunk):
-    if cmds.undoInfo(query=True, undoName=True) == chunk:
+def _undo_run(marker):
+    """Take back the step that was closed just now. The marker proves it: Maya's own step names are not reliable."""
+    if marker is None:
+        return False
+    try:
         cmds.undo()
-        return True
-    return False
+    except RuntimeError:
+        return False
+    return _stamp_value() != marker
 
 
 def _counts():
@@ -808,7 +939,7 @@ def _run_python(code, character=None):
         return {"stdout": "", "result": None, "error": "Not run, to protect Maya and the file: the script %s. "
                 "Do the job with normal scene commands in smaller steps, without this." % risk}
     free = _free_memory()
-    if free is not None and free < 700:
+    if free is not None and free < LOW_MEMORY_MB:
         return {"stdout": "", "result": None, "error": "Not run: only %d MB of memory is free, so Maya could crash. "
                 "Ask the person to save and close other programs or restart Maya, then continue." % free}
     scope = {"cmds": cmds, "__name__": "__claude__"}
@@ -828,6 +959,11 @@ def _run_python(code, character=None):
     keys_before = _key_marks(outsiders)
     lock_before = _lock_on()
     _run_started[0] = time.time()
+    _script_text[0] = code
+    marker, unsaved = None, cmds.file(query=True, modified=True)
+    watch_flag = not re.search(r"\bsave|\brename", code)  # a script that saves needs the real unsaved flag
+    if watch_flag:
+        cmds.file(modified=False)  # Maya sets it again at the first real change
     cmds.undoInfo(openChunk=True, chunkName=chunk)
     try:
         with _watch_rig() as touched, contextlib.redirect_stdout(out), _heavy_guard():
@@ -839,8 +975,17 @@ def _run_python(code, character=None):
     except BaseException:
         error = traceback.format_exc()
     finally:
+        edited = bool(touched) or not watch_flag or cmds.file(query=True, modified=True)
+        if edited and not replaced:
+            try:
+                marker = _stamp_bump()
+            except Exception:
+                marker = None
         cmds.undoInfo(closeChunk=True)
+        if watch_flag and unsaved and not replaced:
+            cmds.file(modified=True)
         _run_started[0] = 0.0
+        _script_text[0] = ""
         if _lock_on() != lock_before:
             _set_lock(lock_before)
         for callback in callbacks:
@@ -850,13 +995,13 @@ def _run_python(code, character=None):
                 pass
     if heavy:  # take the half-done work back so the scene is as it was
         _close_new_windows(windows_before)
-        if not replaced and _undo_run(chunk):
+        if not replaced and _undo_run(marker):
             heavy += " The scene is as it was: the partial work was undone."
         return {"stdout": out.getvalue(), "result": None, "error": heavy}
     if touched and replaced:
         touched = set()  # a new or opened scene: the old bones were closed, not edited
     if touched:
-        undone = _undo_run(chunk)
+        undone = _undo_run(marker)
         names = ", ".join(sorted(n.split("|")[-1] for n in touched)[:8])
         error = "%s Touched: %s. %s" % (LOCKED, names, "The whole command was undone." if undone
                                         else "Maya could NOT undo it; check these nodes or use the backup.")
@@ -864,13 +1009,13 @@ def _run_python(code, character=None):
     elif outsiders and not replaced:
         moved = sorted(name for name, mark in _key_marks(outsiders).items() if mark != keys_before.get(name))
         if moved:
-            undone = _undo_run(chunk)
+            undone = _undo_run(marker)
             error = "This also changed another character (%s), so %s. Work only on %s." % (
                 ", ".join(moved[:3]), "all of it was undone" if undone else "check it: Maya could not undo it", character)
     reply = {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
     if not error and not replaced:
         after = _counts()
-        reply["changed"] = {"scene_edited": cmds.undoInfo(query=True, undoName=True) == chunk,
+        reply["changed"] = {"scene_edited": edited,
                             "keys": after["keys"] - before["keys"], "nodes": after["nodes"] - before["nodes"]}
         if len(people) > 1 and not character and reply["changed"]["scene_edited"]:
             reply["note"] = "Several characters are in this scene. Pass character= so the others are protected."
@@ -900,13 +1045,15 @@ def _screenshot(size="small"):
     path = os.path.join(tempfile.gettempdir(), "claude_maya_view.png")
     frame = cmds.currentTime(query=True)
     recording = cmds.undoInfo(query=True, stateWithoutFlush=True)
-    cmds.undoInfo(stateWithoutFlush=False)  # a screenshot must not add an undo entry
+    if not _looking[0]:
+        cmds.undoInfo(stateWithoutFlush=False)  # a screenshot must not add an undo entry
     try:
         cmds.playblast(frame=[frame], format="image", compression="png",
                        completeFilename=path, viewer=False, offScreen=True,
                        percent=100, widthHeight=wh, showOrnaments=True)
     finally:
-        cmds.undoInfo(stateWithoutFlush=recording)
+        if not _looking[0]:
+            cmds.undoInfo(stateWithoutFlush=recording)
     with open(path, "rb") as handle:
         data = base64.b64encode(handle.read()).decode("ascii")
     os.remove(path)
@@ -1110,9 +1257,15 @@ def _set_keyframes(keys):
     return {"requested": len(keys), "keys_set": done, "auto_backup": backup}
 
 
+_looking = [False]  # True while frames are being visited
+LOOK = "Claude look"
+
+
 @contextlib.contextmanager
 def _visit_frames(draw=False):
-    """Look at other frames and come back: no undo steps, no redraw, and a pose that is not keyed yet is put back."""
+    """Look at other frames and come back: no redraw, and a pose that is not keyed yet is put back.
+    Undo stays on: moving time while it is off makes Maya merge earlier undo steps. The visit is one named step
+    that is taken off the undo list again, so undo works exactly as it did before looking."""
     original, loose = cmds.currentTime(query=True), []
     for curve in (cmds.ls(type=list(TANGENT_NAMES)) or [])[:6000]:
         try:
@@ -1122,22 +1275,30 @@ def _visit_frames(draw=False):
                 loose.append((plug, value))
         except Exception:
             continue
-    recording = cmds.undoInfo(query=True, stateWithoutFlush=True)
-    cmds.undoInfo(stateWithoutFlush=False)
+    unsaved = cmds.file(query=True, modified=True)
+    chunk = "%s %d" % (LOOK, time.time_ns())
+    cmds.undoInfo(openChunk=True, chunkName=chunk)
+    _looking[0] = True
+    marker = _stamp_bump()
     if not draw:
         cmds.refresh(suspend=True)
     try:
         yield
     finally:
         cmds.currentTime(original)
+        _looking[0] = False
+        cmds.undoInfo(closeChunk=True)
+        _undo_run(marker)
+        if cmds.currentTime(query=True) != original:
+            cmds.currentTime(original)
         for plug, value in loose:
             try:
                 cmds.setAttr(plug, value)
             except Exception:
                 pass
+        cmds.file(modified=unsaved)
         if not draw:
             cmds.refresh(suspend=False)
-        cmds.undoInfo(stateWithoutFlush=recording)
 
 
 def _preview_frames(frames):
@@ -1197,53 +1358,91 @@ def _stamp_bump():
 
 
 def _mark_done(stamp=None):
-    """Remember what Claude's change looked like, so undo can tell it from a user action."""
-    _done["count"] += 1
-    _done["stamp"] = _stamp_value()
-    _done["name"] = cmds.undoInfo(query=True, undoName=True) or ""
+    """Remember the marker of Claude's change, so undo can find exactly that change again."""
+    now = _stamp_value()
+    if now is not None and now != _done.get("seen"):  # no new marker: nothing in the scene was changed
+        _done["edits"] = (_done.get("edits") or [])[-60:] + [now]
+        _done["count"] = len(_done["edits"])
+    _done["seen"] = now
 
 
-def _selection_step(name):
-    """Selecting or clearing the selection only changes what is selected, never the scene."""
-    return name.startswith("select") or name.startswith("Select") or name == "selectionMaskResetAll"
+def _work_mark():
+    """What a harmless step (moving time, selecting, another tool's unnamed step) must leave as it is: the nodes, the keys,
+    and every control value that nothing drives."""
+    curves = cmds.ls(type="animCurve") or []
+    times = cmds.keyframe(curves, query=True, timeChange=True) or [] if curves else []
+    keys = cmds.keyframe(curves, query=True, valueChange=True) or [] if curves else []
+    values = []
+    for control in _control_paths():
+        driven = {p.split(".", 1)[1] for p in (cmds.listConnections(control, source=True, destination=False, plugs=True, connections=True) or [])[::2]}
+        for kind in ("translate", "rotate", "scale"):
+            if kind not in driven:
+                values += [round(v, 4) for v, axis in zip(cmds.getAttr("%s.%s" % (control, kind))[0], "XYZ") if kind + axis not in driven]
+    loose = [n for n in cmds.ls(type=["locator", "mesh", "camera"], long=True) or []][:400]
+    places = [round(v, 3) for n in (cmds.listRelatives(loose, parent=True, fullPath=True) or [])
+              if not cmds.listConnections(n, source=True, destination=False) for v in cmds.getAttr(n + ".translate")[0]]
+    return len(cmds.ls() or []), len(keys), round(sum(keys), 3), round(sum(times), 3), values, places
 
 
-def _undo_through_selections():
-    """Claude's change is still in the scene but newer steps (selections) sit on top: step over them."""
-    taken = 0
-    while taken < 8 and _stamp_value() == _done["stamp"]:
-        name = cmds.undoInfo(query=True, undoName=True) or ""
-        if name and not (name.startswith("Claude") or _selection_step(name) or name == _done["name"]):
+def _redo(times):
+    for _ in range(times):
+        try:
+            cmds.redo()
+        except RuntimeError:
             break
-        cmds.undo()
-        taken += 1
-    if _stamp_value() != _done["stamp"]:
-        return taken
-    for _ in range(taken):  # not reachable safely: put everything back
-        cmds.redo()
-    return 0
+
+
+def _undo_one():
+    """Take back Claude's newest change, found by its marker. Every other step on top of it is replayed once: if it changes
+    anything (other than moving time or the selection) it is the person's, so all is put back and nothing is undone."""
+    marker, before = _done["edits"][-1], _work_mark()
+    for taken in range(60):
+        when = cmds.currentTime(query=True)
+        try:
+            cmds.undo()
+        except RuntimeError:
+            _redo(taken)
+            return False, "Maya's undo list does not reach this change any more."
+        if _stamp_value() != marker:
+            return True, ""
+        theirs = _work_mark() != before
+        if not theirs and cmds.currentTime(query=True) == when:
+            cmds.file(modified=False)
+            cmds.redo()
+            theirs = cmds.file(query=True, modified=True)
+            cmds.undo()
+        if theirs:
+            _redo(taken + 1)
+            return False, "The next undo is your own action, so nothing was undone."
+    _redo(60)
+    return False, "Too many other steps were made since."
 
 
 def _undo(steps=1, include_user_actions=False):
     undone = []
     for _ in range(max(1, min(int(steps), 20))):
-        name = cmds.undoInfo(query=True, undoName=True) or ""
-        if (not include_user_actions and _done["count"] > 0 and _done["stamp"] is not None
-                and _stamp_value() == _done["stamp"] and not name.startswith("Claude")):
-            if _undo_through_selections():
-                _done["count"] = max(0, _done["count"] - 1)
-                _done["stamp"] = None
-                undone.append("Claude change")
-                continue
-        ours = name.startswith("Claude") or (_done["count"] > 0 and name == _done["name"])
-        if not name:
-            return {"undone": undone, "stopped": "Maya has no named step to undo."}
-        if not include_user_actions and not ours:
-            return {"undone": undone, "stopped": "The next undo is your own action: %s" % name}
-        cmds.undo()
-        _done["count"] = max(0, _done["count"] - 1)
-        _done["stamp"] = None
-        undone.append(name if name.startswith("Claude") else "Claude change")
+        if include_user_actions:
+            name = cmds.undoInfo(query=True, undoName=True) or ""
+            try:
+                cmds.undo()
+            except RuntimeError:
+                return {"undone": undone, "stopped": "Maya has nothing left to undo."}
+            undone.append(name[:80] or "one step")
+            continue
+        edits = _done.get("edits") or []
+        while edits and _stamp_value() != edits[-1]:  # the person already undid that one
+            edits.pop()
+        _done["edits"] = edits
+        if not edits:
+            _done["count"] = 0
+            return {"undone": undone, "stopped": "There is no change of Claude left to undo."}
+        done, why = _undo_one()
+        cmds.file(modified=True)
+        if not done:
+            return {"undone": undone, "stopped": why}
+        edits.pop()
+        _done["count"], _done["seen"] = len(edits), _stamp_value()
+        undone.append("Claude change")
     return {"undone": undone}
 
 
@@ -1569,7 +1768,15 @@ _save_pending = [False]
 
 
 def _later(job, delay=0.5):
-    """Run job on Maya's main thread after a delay. executeDeferred can stay queued, this does not."""
+    """Run job on Maya's main thread after a delay. executeDeferred can stay queued, this does not.
+    Normally a Qt timer, so no extra thread is made inside Maya."""
+    try:
+        app = QtWidgets.QApplication.instance()
+        if app is not None and QtCore.QThread.currentThread() == app.thread():
+            QtCore.QTimer.singleShot(max(1, int(delay * 1000)), job)
+            return
+    except Exception:
+        pass
     timer = threading.Timer(delay, lambda: maya.utils.executeInMainThreadWithResult(job))
     timer.daemon = True
     timer.start()
@@ -1871,9 +2078,9 @@ def _animo(do="list", tool=None):
         raise ValueError("Nothing was run: select the controls to work on first. Animo acts on the selection.")
     path = os.path.join(root, *ANIMO_TOOLS[tool][0].split("/"))
     before = set(_windows_now())
-    _stamp_bump()
     chunk = "Claude Animo %d" % time.time_ns()
     cmds.undoInfo(openChunk=True, chunkName=chunk)
+    marker = _stamp_bump()
     touched = set()
     try:
         with _watch_rig() as touched:
@@ -1884,9 +2091,7 @@ def _animo(do="list", tool=None):
         cmds.undoInfo(closeChunk=True)
         _close_new_windows(before)
     if touched:
-        undone = cmds.undoInfo(query=True, undoName=True) == chunk
-        if undone:
-            cmds.undo()
+        undone = _undo_run(marker)
         _tell_locked(touched)
         raise ValueError("%s Touched: %s. %s" % (LOCKED, ", ".join(sorted(n.split("|")[-1] for n in touched)[:8]),
                                                  "The Animo run was undone." if undone else "Check these nodes or use the backup."))
@@ -2632,12 +2837,26 @@ def _key_marks(others):
 
 
 AS_ROLES = {  # AdvancedSkeleton control names -> what they do
-    "Main": "main", "RootX_M": "hips", "FKSpine01_M": "spine_1", "FKSpine1_M": "spine_1", "FKSpine02_M": "spine_2", "FKSpine2_M": "spine_2",
-    "FKchest_M": "chest", "FKChest_M": "chest", "FKNeck01_M": "neck", "FKNeck_M": "neck", "FKHead_M": "head", "FKJaw_M": "jaw", "AimEye_M": "eyes",
+    "Main": "main", "RootX_M": "hips", "AimEye_M": "eyes",
     "FKScapula": "clavicle", "FKShoulder": "fk_upper_arm", "FKElbow": "fk_elbow", "FKWrist": "fk_hand", "IKArm": "ik_hand", "PoleArm": "elbow_aim",
     "FKHip": "fk_upper_leg", "FKKnee": "fk_knee", "FKAnkle": "fk_foot", "FKToes": "fk_toes", "IKLeg": "ik_foot", "PoleLeg": "knee_aim",
     "RollHeel": "roll_heel", "RollToes": "roll_toes", "RollToesEnd": "roll_toe_tip", "FKIKArm": "arm_ik_fk_switch", "FKIKLeg": "leg_ik_fk_switch",
     "FKIKSpine_M": "spine_ik_fk_switch", "Fingers": "fingers"}
+MIDDLE_ROLE = re.compile(r"^FK(spine|chest|neck|head|jaw)_?0*([1-9]\d*)?_M$", re.I)  # any count and any spelling of the middle controls
+
+
+def _as_role(name):
+    """What an AdvancedSkeleton control does, or None."""
+    if name in AS_ROLES:
+        return AS_ROLES[name]
+    middle = MIDDLE_ROLE.match(name)
+    if middle:
+        part, number = middle.group(1).lower(), middle.group(2)
+        return "%s_%s" % (part, number or 1) if part == "spine" else part if number in (None, "1") else "%s_%s" % (part, number)
+    base, _, side = name.rpartition("_")
+    return "%s_%s" % (AS_ROLES[base], side) if base in AS_ROLES and side in ("L", "R") else None
+
+
 NAME_ROLES = (  # other rigs: words in the name, most exact first
     ("switch", r"(ik_?fk|fk_?ik|switch)"), ("elbow_aim", r"(pole|pv|pvec|aim).*(elbow|arm|hand)|(elbow|arm).*(pole|pv)"),
     ("knee_aim", r"(pole|pv|pvec|aim).*(knee|leg|foot)|(knee|leg).*(pole|pv)"), ("ik_hand", r"ik.*(hand|wrist|arm)|(hand|wrist|arm).*ik"),
@@ -2686,9 +2905,7 @@ def _roles(who):
     roles, how = {}, {}
     if who["type"] == "AdvancedSkeleton":
         for path in who["controls"]:
-            name = _short(path)
-            base, _, side = name.rpartition("_")
-            role = AS_ROLES.get(name) or (AS_ROLES.get(base) and "%s_%s" % (AS_ROLES[base], side))
+            role = _as_role(_short(path))
             if role:
                 roles[role] = path
         return roles, "AdvancedSkeleton"
@@ -2914,6 +3131,9 @@ def _check_quality(character=None, start=None, end=None, loop=False):
                     if slide > 0.0035 * size:
                         bad.append(frames[i])
                         most = max(most, slide)
+            near = {f: i for i, f in enumerate(frames)}
+            held = {near[f] for f in bad}
+            bad = [f for f in bad if near[f] - 1 in held or near[f] + 1 in held]  # one frame alone is the foot landing or lifting
             if bad:
                 issues.append({"problem": "foot sliding", "part": part, "frames": _ranges(bad), "worst_per_frame": round(most, 3),
                                "fix": "Hold the IK foot control still on these frames (same translate and rotate on every contact key, flat tangents)."
@@ -3194,9 +3414,9 @@ def _fix_skin(skin, fix, vertices=None, max_influences=4, confirmed=False):
     total = len(weights) // count
     ids = sorted({int(v) for v in (vertices or []) if 0 <= int(v) < total})
     chunk = "Claude skin %d" % time.time_ns()
-    _stamp_bump()
     changed = 0
     cmds.undoInfo(openChunk=True, chunkName=chunk)
+    _stamp_bump()
     try:
         if fix == "normalize":
             cmds.skinCluster(skin, edit=True, forceNormalizeWeights=True)
@@ -3425,6 +3645,14 @@ def _menu_bar(window, QtWidgets):
     return None
 
 
+def _drop(widget):
+    try:
+        widget.hide()
+        widget.deleteLater()
+    except RuntimeError:  # Maya already removed it
+        pass
+
+
 def _show_dot(running):
     """Dot beside the Wrapline MCP menu: blinking green when on, steady red when off."""
     _hide_dot()
@@ -3446,31 +3674,52 @@ def _show_dot(running):
         dot.setFixedSize(8, 8)
         dot.setToolTip("Wrapline MCP for Maya is running" if running
                        else "Wrapline MCP for Maya is off. Use Wrapline MCP > Start bridge.")
+        badge = QtWidgets.QLabel("UPDATE", window)
+        badge.hide()
+        badge.setAlignment(QtCore.Qt.AlignCenter)
+        badge.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents)  # a click opens the menu under it
+        badge.setFixedSize(50, 15)
+        badge.setStyleSheet("background: #E5484D; color: #FFFFFF; border-radius: 7px; font-size: 9px; font-weight: 700;")
+        dot.destroyed.connect(lambda *_: _drop(badge))
+        dot.wrapline_badge = badge
         timer = QtCore.QTimer(dot)
         bright = [False]
         title = [None]
+        painted = [None]
 
         def blink():
+            wanted = MENU_TITLE + (" " * 20 if _latest[0] and sys.platform != "darwin" else "")
             if running and _slept():
                 stop_bridge()  # turns the dot red
                 return
+            if cmds.play(query=True, state=True):  # nothing is redrawn while the animation plays
+                return
             bright[0] = not bright[0]
             colour = ("#35d065" if bright[0] else "#1e6b39") if running else "#e5484d"
-            dot.setStyleSheet("border-radius: 4px; background: %s;" % colour)
+            if painted[0] != colour:
+                dot.setStyleSheet("border-radius: 4px; background: %s;" % colour)
+                painted[0] = colour
             try:
                 bar = found[0] or _menu_bar(window, QtWidgets)  # searched once, then remembered
                 found[0] = bar
                 for action in bar.actions() if bar else []:  # follow the menu across menu sets
                     if action.text().split()[:2] == ["Wrapline", "MCP"]:
                         if bar.isNativeMenuBar() is True:  # macOS top bar: mark goes in the title
-                            mark = (u"\U0001F7E2" if bright[0] else u"\u26AA") if running else u"\U0001F534"
+                            mark = (u"\U0001F7E2" if bright[0] else u"\u26AA") if running else u"\u26AB"
+                            mark += u"  \U0001F534 UPDATE" if _latest[0] else ""
                             if title[0] != mark:
                                 cmds.menu(MENU, edit=True, label=u"Wrapline MCP " + mark)
                                 title[0] = mark
                             dot.hide()
                             return
+                        if action.text().replace("&", "") != wanted:
+                            action.setText(wanted)
                         area = bar.actionGeometry(action)
                         if area.width():
+                            if badge.parentWidget() != bar:
+                                badge.setParent(bar)
+                            badge.move(area.right() - 72, area.center().y() - 7)
+                            badge.setVisible(bool(_latest[0]))
                             if dot.parentWidget() != bar:
                                 dot.setParent(bar)
                             dot.move(area.right() - 11, area.center().y() - 3)
@@ -3530,51 +3779,49 @@ def start_bridge():
 
 
 MENU = "claudeBridgeMenu"
+MENU_TITLE = "Wrapline MCP    "  # the spaces leave room for the status dot, clear of the next menu
+START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wraplineCheckItem"
+_line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.5"
+VERSION = "1.5.6"
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
 
 LOGO = (
-    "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"
-    "+/Dn8ygAAAAASUVORK5CYII="
+    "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"
 )
 
 
@@ -3591,14 +3838,201 @@ def _qt():
 
 
 MENU_STYLE = """
-QMenu { background: #1F2022; border: 1px solid #34363A; border-radius: 10px; padding: 8px; color: #E3E7EE;
+QMenu { background: #2A2C30; border: 1px solid #42454B; border-radius: 10px; padding: 8px; color: #E3E7EE;
         font-family: "Segoe UI"; font-size: 13px; }
-QMenu::item { padding: 9px 28px 9px 30px; border-radius: 6px; background: transparent; }
-QMenu::item:selected { background: #3D8BFF; color: #FFFFFF; }
-QMenu::separator { height: 1px; background: #34363A; margin: 5px 8px; }
+QMenu::item { padding: 9px 28px 9px 30px; border-radius: 6px; background: transparent; color: #E3E7EE; }
+QMenu::item:selected { background: #3A3D43; color: #FFFFFF; }
+QMenu::separator { height: 1px; background: #42454B; margin: 5px 8px; }
 QMenu::indicator { width: 10px; height: 10px; left: 9px; border-radius: 3px; border: 1px solid #7C828D; }
 QMenu::indicator:checked { background: #48D1C9; border-color: #48D1C9; }
 """
+
+
+def _menu_head(menu, QtCore, QtGui, QtWidgets):
+    """The top of the menu: logo, name, version, state, and a red button when an update is out."""
+    Qt = QtCore.Qt
+
+    class Head(QtWidgets.QWidget):
+        def __init__(self):
+            super(Head, self).__init__(menu)
+            self.setStyleSheet("background: transparent;")
+            body = QtWidgets.QVBoxLayout(self)
+            body.setContentsMargins(10, 6, 10, 8)
+            body.setSpacing(10)
+            row = QtWidgets.QHBoxLayout()
+            row.setSpacing(10)
+            logo = QtGui.QPixmap()
+            logo.loadFromData(base64.b64decode(LOGO))
+            icon = QtWidgets.QLabel()
+            icon.setFixedSize(32, 32)
+            icon.setPixmap(logo.scaled(32, 32, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+            row.addWidget(icon)
+            names = QtWidgets.QVBoxLayout()
+            names.setSpacing(1)
+            title = QtWidgets.QLabel("Wrapline MCP")
+            title.setFont(_font(QtGui, 14, 600))
+            title.setStyleSheet("color: #F4F6FA; font-size: 14px;")
+            small = QtWidgets.QLabel("Version %s" % VERSION)
+            small.setFont(_font(QtGui, 11))
+            small.setStyleSheet("color: #8F96A3; font-size: 11px;")
+            names.addWidget(title)
+            names.addWidget(small)
+            row.addLayout(names)
+            row.addStretch(1)
+            self.state = QtWidgets.QLabel()
+            self.state.setAlignment(Qt.AlignCenter)
+            self.state.setFont(_font(QtGui, 11, 600))
+            self.state.setFixedHeight(22)
+            row.addWidget(self.state, 0, Qt.AlignVCenter)
+            body.addLayout(row)
+            self.update_button = QtWidgets.QPushButton()
+            self.update_button.setCursor(Qt.PointingHandCursor)
+            self.update_button.setFont(_font(QtGui, 12, 600))
+            self.update_button.setFixedHeight(32)
+            self.update_button.setStyleSheet(
+                "QPushButton { background: #E5484D; color: #FFFFFF; border: none; border-radius: 8px; font-size: 12px; }"
+                "QPushButton:hover { background: #F2666A; } QPushButton:pressed { background: #C93A3F; }")
+            self.update_button.clicked.connect(lambda *_: (self.window().close(), _open_update_page()))
+            body.addWidget(self.update_button)
+            self.setMinimumWidth(248)
+
+        def enterEvent(self, event):
+            self.parentWidget().setActiveAction(None)  # no line stays lit while the cursor is up here
+
+        def show_state(self, on, newer):
+            self.state.setText("On" if on else "Off")
+            self.state.setFixedWidth(44)
+            self.state.setStyleSheet("border-radius: 11px; font-size: 11px; %s" % (
+                "background: #17352A; color: #4ADE80;" if on else "background: #3A3D43; color: #9AA0AA;"))
+            self.update_button.setText("Update to %s" % newer if newer else "")
+            self.update_button.setVisible(bool(newer))
+            self.adjustSize()
+
+    return Head()
+
+
+def _mix(QtGui, start, end, part):
+    one, two = QtGui.QColor(start), QtGui.QColor(end)
+    return QtGui.QColor(*[int(round(a + (b - a) * part)) for a, b in
+                          ((one.red(), two.red()), (one.green(), two.green()), (one.blue(), two.blue()))])
+
+
+def _glide(motion, start, end):
+    """Start an animation cleanly: setting new values on a used one would first send its old end value, a flicker."""
+    motion.stop()
+    motion.blockSignals(True)
+    motion.setStartValue(float(start))
+    motion.setEndValue(float(end))
+    motion.setCurrentTime(0)
+    motion.blockSignals(False)
+    motion.start()
+
+
+def _menu_line(menu, QtCore, QtGui, QtWidgets, text, press=None, read=None, write=None):
+    """One line of the menu, drawn here so every line looks the same in every Maya. With read and write it has an
+    on/off button; with press as well, the words run it and only the button switches."""
+    Qt = QtCore.Qt
+
+    class Row(QtWidgets.QWidget):
+        def __init__(self):
+            super(Row, self).__init__(menu)
+            self.on, self.hover = bool(read and read()), False
+            self.line = None  # this row's place in the menu
+            self.place = 1.0 if self.on else 0.0  # where the knob is, 0 to 1
+            self.slide = QtCore.QVariantAnimation(self)
+            self.slide.setDuration(180)
+            self.slide.setEasingCurve(QtCore.QEasingCurve.InOutCubic)
+            self.slide.valueChanged.connect(self.moved)
+            self.glow = 0.0  # how strong the highlight is, 0 to 1
+            self.fade = QtCore.QVariantAnimation(self)
+            self.fade.setEasingCurve(QtCore.QEasingCurve.OutCubic)
+            self.fade.valueChanged.connect(self.shade)
+            self.setFixedHeight(35)
+            self.setMinimumWidth(248)
+            self.setCursor(Qt.PointingHandCursor)
+            self.setFont(_font(QtGui, 13))
+
+        def shade(self, value):
+            self.glow = float(value)
+            self.update()
+
+        def moved(self, value):
+            self.place = float(value)
+            self.update()
+
+        def show_state(self, slide=False):
+            if read is None:
+                return
+            self.on = bool(read())
+            goal = 1.0 if self.on else 0.0
+            self.slide.stop()
+            if slide and self.place != goal:
+                _glide(self.slide, self.place, goal)
+            else:
+                self.moved(goal)
+
+        def light(self, action):
+            """Lit only while the menu's own highlight is on this row, so two lines are never lit together."""
+            lit = action is not None and action == self.line
+            if lit != self.hover:
+                self.hover = lit
+                self.fade.stop()
+                self.fade.blockSignals(True)
+                self.fade.setDuration(130 if lit else 220)  # comes quickly, leaves softly
+                _glide(self.fade, self.glow, 1.0 if lit else 0.0)
+
+        def hideEvent(self, event):  # a closed menu never opens with an old highlight
+            self.fade.stop()
+            self.hover = False
+            self.shade(0.0)
+
+        def enterEvent(self, event):
+            self.parentWidget().setActiveAction(self.line)  # asked for each time: a kept menu object can go stale
+            self.light(self.line)
+
+        def leaveEvent(self, event):
+            menu = self.parentWidget()
+            if menu.activeAction() == self.line:
+                menu.setActiveAction(None)
+            self.light(None)
+
+        def mousePressEvent(self, event):
+            event.accept()
+
+        def mouseReleaseEvent(self, event):
+            if event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
+                if press and (read is None or event.pos().x() < self.width() - 56):
+                    self.parentWidget().close()
+                    _later(press, 0)  # after the menu is gone
+                else:
+                    write(not self.on)
+                    self.show_state(True)
+            event.accept()
+
+        def paintEvent(self, event):
+            painter = QtGui.QPainter(self)
+            painter.setRenderHint(QtGui.QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            if self.glow > 0:
+                colour = QtGui.QColor("#3A3D43")
+                colour.setAlphaF(min(1.0, self.glow))
+                painter.setBrush(colour)
+                painter.drawRoundedRect(QtCore.QRectF(self.rect()), 7, 7)
+            painter.setPen(_mix(QtGui, "#E3E7EE", "#FFFFFF", self.glow))
+            painter.drawText(self.rect().adjusted(34, 0, -56 if read else -8, 0), Qt.AlignVCenter | Qt.AlignLeft, text)
+            if read is None:
+                painter.end()
+                return
+            pill = QtCore.QRectF(self.width() - 46, self.height() / 2.0 - 9, 34, 18)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(_mix(QtGui, "#4A4E56", "#48D1C9", self.place))
+            painter.drawRoundedRect(pill, 9, 9)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(_mix(QtGui, "#C3C9D4", "#FFFFFF", self.place))
+            painter.drawEllipse(QtCore.QRectF(pill.left() + 2 + 16 * self.place, pill.top() + 2, 14, 14))
+            painter.end()
+
+    return Row()
 
 
 def _style_menu():
@@ -3613,6 +4047,13 @@ def _style_menu():
                 menu.setAttribute(QtCore.Qt.WA_TranslucentBackground)
                 menu.setCursor(QtCore.Qt.PointingHandCursor)
                 menu.setFont(_font(QtGui, 13))
+                plain = QtWidgets.QStyleFactory.create("Fusion")  # Maya's own style paints grey blocks behind the items
+                if plain is not None:
+                    plain.setParent(menu)  # lives exactly as long as the menu
+                    menu.setStyle(plain)
+                colours = menu.palette()
+                colours.setColor(QtGui.QPalette.Highlight, QtGui.QColor("#3A3D43"))
+                menu.setPalette(colours)
                 menu.setStyleSheet(MENU_STYLE.replace('font-family: "Segoe UI"; ', "") if sys.platform == "darwin"
                                    else MENU_STYLE)
                 fade = QtCore.QPropertyAnimation(menu, b"windowOpacity", menu)
@@ -3620,6 +4061,34 @@ def _style_menu():
                 fade.setStartValue(0.0)
                 fade.setEndValue(1.0)
                 menu.aboutToShow.connect(fade.start)
+                if sys.platform != "darwin":  # the macOS menu bar cannot hold widgets; it has a plain update item
+                    head = _menu_head(menu, QtCore, QtGui, QtWidgets)
+                    holder = QtWidgets.QWidgetAction(menu)
+                    holder.setDefaultWidget(head)
+                    first = menu.actions()[0] if menu.actions() else None
+                    menu.insertAction(first, holder)
+                    menu.insertSeparator(first)
+                    builtins._claude_maya_head = head
+                    rows, lines = [], {}
+                    switches = {LOCK_ITEM: (_lock_on, _set_lock), CHECK_ITEM: (_update_check_on, _update_notice)}
+                    for item, job in _line_jobs.items():
+                        text = cmds.menuItem(item, query=True, label=True)
+                        old = [a for a in menu.actions() if a.text() == text]
+                        if not old:
+                            continue
+                        row = _menu_line(menu, QtCore, QtGui, QtWidgets, text, job, *switches.get(item, (None, None)))
+                        holder = QtWidgets.QWidgetAction(menu)
+                        holder.setDefaultWidget(row)
+                        row.line = holder
+                        if job:
+                            holder.triggered.connect(lambda *_, job=job: _later(job, 0))  # Enter on the keyboard
+                        menu.hovered.connect(row.light)
+                        menu.insertAction(old[0], holder)
+                        cmds.menuItem(item, edit=True, visible=False)  # the drawn line takes its place
+                        rows.append(row)
+                        lines[item] = holder
+                    builtins._claude_maya_rows = rows
+                    builtins._claude_maya_lines = lines
     except Exception:  # keep Maya's plain menu if styling is not possible
         traceback.print_exc()
 
@@ -3649,7 +4118,7 @@ def _font(QtGui, size, weight=400):
     return font
 
 
-def _card(subtitle, message, buttons):
+def _card(subtitle, message, buttons, on_close=None, on_top=False, alert=False):
     """Wrapline pop-up: a dark frameless card. It never blocks Maya or the bridge."""
     QtCore, QtGui, QtWidgets, window = _qt()
     Qt = QtCore.Qt
@@ -3687,8 +4156,8 @@ def _card(subtitle, message, buttons):
             self.animate(0.0)
 
         def paintEvent(self, event):
-            low, high = {"primary": ("#3D8BFF", "#5AA0FF"), "plain": ("#17181A", "#2B2D31"),
-                         "close": ("#1F2022", "#34363A")}[self.kind]
+            low, high = {"primary": ("#3D8BFF", "#5AA0FF"), "danger": ("#E5484D", "#F2666A"), "plain": ("#17181A", "#3A3D43"),
+                         "close": ("#2A2C30", "#42454B")}[self.kind]
             a, b = QtGui.QColor(low), QtGui.QColor(high)
             fill = QtGui.QColor(*[int(x + (y - x) * self.glow) for x, y in
                                   ((a.red(), b.red()), (a.green(), b.green()), (a.blue(), b.blue()))])
@@ -3696,11 +4165,11 @@ def _card(subtitle, message, buttons):
                 fill = QtGui.QColor("#2F6FDB")
             painter = QtGui.QPainter(self)
             painter.setRenderHint(QtGui.QPainter.Antialiasing)
-            painter.setPen(QtGui.QPen(QtGui.QColor("#34363A")) if self.kind == "plain" else Qt.NoPen)
+            painter.setPen(QtGui.QPen(QtGui.QColor("#42454B")) if self.kind == "plain" else Qt.NoPen)
             radius = 12 if self.kind == "close" else 8
             painter.setBrush(fill)
             painter.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), radius, radius)
-            painter.setPen(QtGui.QColor("#FFFFFF" if self.kind == "primary" else "#E3E7EE"))
+            painter.setPen(QtGui.QColor("#FFFFFF" if self.kind in ("primary", "danger") else "#E3E7EE"))
             painter.drawText(self.rect(), Qt.AlignCenter, self.text())
             painter.end()
 
@@ -3713,14 +4182,18 @@ def _card(subtitle, message, buttons):
 
     class Card(QtWidgets.QDialog):
         def __init__(self):
-            super(Card, self).__init__(window, Qt.Tool | Qt.FramelessWindowHint)
+            flags = Qt.Tool | Qt.FramelessWindowHint | (Qt.WindowStaysOnTopHint if on_top else Qt.Widget)
+            super(Card, self).__init__(None if on_top and window.isMinimized() else window, flags)
+            if on_top:
+                self.setAttribute(Qt.WA_ShowWithoutActivating)
+                self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
             self.setAttribute(Qt.WA_TranslucentBackground)
             self.grab_at, self.leaving = None, False
             outer = QtWidgets.QVBoxLayout(self)
             outer.setContentsMargins(0, 0, 0, 0)
             frame = QtWidgets.QFrame()
             frame.setObjectName("wraplineCard")
-            frame.setStyleSheet("#wraplineCard { background: #1F2022; border: 1px solid #34363A;"
+            frame.setStyleSheet("#wraplineCard { background: #2A2C30; border: 1px solid #42454B;"
                                 " border-radius: 16px; }")
             outer.addWidget(frame)
             body = QtWidgets.QVBoxLayout(frame)
@@ -3736,11 +4209,11 @@ def _card(subtitle, message, buttons):
             titles = QtWidgets.QVBoxLayout()
             titles.setSpacing(2)
             titles.addWidget(label("Wrapline MCP for Maya", "#F4F6FA", 15, 600))
-            titles.addWidget(label(subtitle, "#8F96A3", 12))
+            titles.addWidget(label(subtitle, "#F2666A" if alert else "#8F96A3", 12, 600 if alert else 400))
             head.addLayout(titles)
             head.addStretch(1)
             close = Button(u"✕", "close")
-            close.clicked.connect(lambda *_: self.leave())
+            close.clicked.connect(lambda *_: self.leave(on_close))
             head.addWidget(close, 0, Qt.AlignTop)
             body.addLayout(head)
             parts = "".join('<p style="line-height: 145%%; margin: 0 0 %dpx 0;">%s</p>'
@@ -3758,7 +4231,7 @@ def _card(subtitle, message, buttons):
             row.setSpacing(10)
             row.addStretch(1)
             for name, primary, action in buttons:
-                button = Button(name, "primary" if primary else "plain")
+                button = Button(name, "danger" if primary == "danger" else "primary" if primary else "plain")
                 button.clicked.connect(lambda *_, run=action: self.leave(run))
                 row.addWidget(button)
             body.addLayout(row)
@@ -3779,7 +4252,11 @@ def _card(subtitle, message, buttons):
         def appear(self):
             self.adjustSize()
             self.setFixedSize(self.sizeHint())
-            self.move(window.frameGeometry().center() - self.rect().center())
+            place = window.frameGeometry()
+            if on_top and window.isMinimized():
+                screen = QtGui.QGuiApplication.primaryScreen()
+                place = screen.availableGeometry() if screen else place
+            self.move(place.center() - self.rect().center())
             self.setWindowOpacity(0.0)
             self.show()
             self.move_and_fade(0.0, 1.0, 18, 0, 280, QtCore.QEasingCurve.OutCubic)
@@ -3814,13 +4291,19 @@ def _screen_pos(event):
     return event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
 
 
-def _dialog(subtitle, message, buttons):
-    """Show a Wrapline pop-up. buttons: (name, is_primary, action or None)."""
+def _dialog(subtitle, message, buttons, on_close=None, on_top=False, alert=False, question=False):
+    """Show a Wrapline pop-up. buttons: (name, look, action or None); look is False, True (blue) or "danger" (red).
+    on_top: above other programs, with a flash in the taskbar, for a question that is waiting for the person."""
+    if not question and _delete_state.get("state") == "waiting" and getattr(builtins, "_claude_maya_dialog", None) is not None:
+        return  # a delete question is open: nothing else may cover or replace it
     _close_dialog()
     try:
-        card = _card(subtitle, message, buttons)
+        card = _card(subtitle, message, buttons, on_close, on_top, alert)
         card.appear()
         builtins._claude_maya_dialog = card
+        if on_top:
+            QtWidgets.QApplication.alert(_qt()[3], 0)
+            QtWidgets.QApplication.beep()
     except Exception:  # fall back to Maya's own pop-up
         traceback.print_exc()
         names = [b[0] for b in buttons]
@@ -3839,7 +4322,7 @@ def _report_problem():
              ("Contact", True, lambda: webbrowser.open(CONTACT_URL))])
 
 
-# --- Update notice: reads one small public version file from GitHub, once a day, sends nothing about the person ---
+# --- Update notice: reads one small public version file from GitHub, when Maya opens, sends nothing about the person ---
 UPDATE_VAR = "wraplineUpdateCheck"
 UPDATE_URL = "https://raw.githubusercontent.com/imajoy/wrapline-maya-mcp/main/version.json"
 RELEASE_URL = "https://wrapline.in/maya-mcp"  # the MCP page on the Wrapline site
@@ -3848,6 +4331,7 @@ _latest = [None]  # newer version number found, or None
 
 
 def _update_check_on():
+    """On unless the person switched it off with the button beside Check for updates."""
     return not cmds.optionVar(exists=UPDATE_VAR) or bool(cmds.optionVar(query=UPDATE_VAR))
 
 
@@ -3855,32 +4339,41 @@ def _version_tuple(text):
     return tuple(int(x) for x in re.findall(r"\d+", str(text))[:3])
 
 
-def _show_update(found):
-    """On Maya's main thread: show the menu item and, once per version, a pop-up."""
+_update_told = [False]
+
+
+def _known_update():
+    """A newer version seen earlier on this computer, so the red mark is there at once when Maya opens, also offline."""
+    found = cmds.optionVar(query="wraplineLatest") if cmds.optionVar(exists="wraplineLatest") else ""
+    return found if found and _update_check_on() and _version_tuple(found) > _version_tuple(VERSION) else None
+
+
+def _open_update_page():
+    webbrowser.open(RELEASE_URL)
+
+
+def _show_update(found, ask=False):
+    """On Maya's main thread: the red mark in the menu, and a pop-up once each time Maya is opened."""
     try:
         _latest[0] = found
+        cmds.optionVar(stringValue=("wraplineLatest", found))
         if cmds.menuItem(UPDATE_ITEM, exists=True):
-            cmds.menuItem(UPDATE_ITEM, edit=True, label="Update available: %s ..." % found, visible=True)
-        if not (cmds.optionVar(exists="wraplineUpdateShown") and cmds.optionVar(query="wraplineUpdateShown") == found):
-            cmds.optionVar(stringValue=("wraplineUpdateShown", found))
-            _dialog("Update available",
-                    "Wrapline MCP for Maya %s is out. You have %s.\n\nDownload it, then run the installer again." % (found, VERSION),
-                    [("Later", False, None), ("Download", True, lambda: webbrowser.open(RELEASE_URL))])
+            cmds.menuItem(UPDATE_ITEM, edit=True, label="Update to %s" % found, visible=sys.platform == "darwin")
+        if ask or not _update_told[0]:
+            _update_told[0] = True
+            _dialog("Update available", "Version %s is out. You have %s." % (found, VERSION),
+                    [("Later", False, None), ("Update", "danger", _open_update_page)], alert=True)
     except Exception:
         traceback.print_exc()
 
 
-def _check_update(force=False):
-    """At most once a day. Asks the system's own curl program (a separate process, not a Python thread) and polls it
+def _check_update(ask=False):
+    """Each time Maya opens, or when the person asks. Asks the system's own curl program (a separate process, not a Python thread) and polls it
     with a Qt timer on Maya's main thread. Nothing blocks and nothing runs in the background inside Maya; it never
     fails loudly: offline, blocked or no curl means no notice."""
     try:
-        if not _update_check_on():
+        if not ask and not _update_check_on():
             return
-        now = time.time()
-        if not force and cmds.optionVar(exists="wraplineUpdateAt") and now - cmds.optionVar(query="wraplineUpdateAt") < 86400:
-            return
-        cmds.optionVar(floatValue=("wraplineUpdateAt", now))
         curl = shutil.which("curl") or shutil.which("curl.exe")
         if not curl:
             return
@@ -3907,7 +4400,14 @@ def _check_update(force=False):
                 except Exception:
                     found = ""
                 if found and _version_tuple(found) > _version_tuple(VERSION):
-                    _show_update(found)
+                    _show_update(found, ask)
+                elif found:
+                    _latest[0] = None
+                    cmds.optionVar(remove="wraplineLatest")
+                    if ask:
+                        _dialog("Check for updates", "You have the newest version, %s." % VERSION, [("OK", True, None)])
+                elif ask:
+                    _dialog("Check for updates", "Could not check right now. Is this computer online?", [("OK", True, None)])
             except Exception:
                 pass
 
@@ -3974,29 +4474,71 @@ def _remove_files(path):
 
 
 def _remove_menu():
+    builtins._claude_maya_head = None
+    builtins._claude_maya_rows = None
+    builtins._claude_maya_lines = None
     if cmds.menu(MENU, exists=True):
         cmds.deleteUI(MENU)
+
+
+def _bridge_on():
+    return getattr(builtins, "_claude_maya_server", None) is not None
 
 
 def _add_menu():
     _remove_menu()
     window = maya.mel.eval("$claudeTmp = $gMainWindow")
-    # the spaces leave room for the status dot inside the menu title, clear of the next menu
-    cmds.menu(MENU, label="Wrapline MCP    ", parent=window, tearOff=False)
-    cmds.menuItem(label="Start bridge", command=lambda *_: start_bridge())
-    cmds.menuItem(label="Stop bridge", command=lambda *_: stop_bridge())
+    cmds.menu(MENU, label=MENU_TITLE, parent=window, tearOff=False, postMenuCommand=lambda *_: _refresh_menu())
+    cmds.menuItem(UPDATE_ITEM, label="Update to %s" % _latest[0], visible=bool(_latest[0]) and sys.platform == "darwin",
+                  command=lambda *_: _open_update_page())
+    _line_jobs.clear()
+
+    def line(item, label, job):
+        cmds.menuItem(item, label=label, command=lambda *_: job())
+        _line_jobs[item] = job
+    line(START_ITEM, "Start bridge", start_bridge)
+    line(STOP_ITEM, "Stop bridge", stop_bridge)
     cmds.menuItem(divider=True)
-    cmds.menuItem(LOCK_ITEM, label="Safety (protects bones and skin)", checkBox=_lock_on(),
+    cmds.menuItem(LOCK_ITEM, label="Safety for bones and skin", checkBox=_lock_on(),
                   command=lambda on, *_: _set_lock(on))
-    cmds.menuItem(label="Check for updates", checkBox=_update_check_on(),
-                  command=lambda on, *_: (cmds.optionVar(intValue=(UPDATE_VAR, int(on))), on and _check_update(True)))
-    cmds.menuItem(UPDATE_ITEM, label="Update available", visible=bool(_latest[0]), command=lambda *_: webbrowser.open(RELEASE_URL))
-    cmds.menuItem(label="Review animation", command=lambda *_: _review_menu())
-    cmds.menuItem(label="About", command=lambda *_: _about())
-    cmds.menuItem(label="Report a problem", command=lambda *_: _report_problem())
+    _line_jobs[LOCK_ITEM] = None  # only a switch
+    line("wraplineReviewItem", "Review animation", _review_menu)
     cmds.menuItem(divider=True)
-    cmds.menuItem(label="Remove from Maya...", command=lambda *_: _uninstall())
+    line(CHECK_ITEM, "Check for updates", lambda: _check_update(True))
+    cmds.menuItem(divider=True)
+    line("wraplineAboutItem", "About", _about)
+    line("wraplineReportItem", "Report a problem", _report_problem)
+    line("wraplineRemoveItem", "Remove from Maya...", _uninstall)
     _style_menu()
+    _refresh_menu()
+
+
+def _update_notice(on):
+    cmds.optionVar(intValue=(UPDATE_VAR, int(on)))
+    if on:
+        _check_update()
+    else:
+        _latest[0] = None
+
+
+def _refresh_menu():
+    """Before the menu opens: only the button that makes sense, the real state and any update."""
+    try:
+        on = _bridge_on()
+        lines = getattr(builtins, "_claude_maya_lines", None) or {}
+        for item, shown in ((START_ITEM, not on), (STOP_ITEM, on)):
+            if item in lines:
+                lines[item].setVisible(shown)
+                lines[item].defaultWidget().setVisible(shown)  # else its words stay behind under the other line
+            else:
+                cmds.menuItem(item, edit=True, visible=shown)
+        head = getattr(builtins, "_claude_maya_head", None)
+        if head is not None:
+            head.show_state(on, _latest[0])
+        for row in getattr(builtins, "_claude_maya_rows", None) or []:
+            row.show_state()
+    except Exception:
+        pass
 
 
 def maya_useNewAPI():
@@ -4010,6 +4552,8 @@ POPUP_ANSWERS = (("animation crash recovery", "maybe later"),)
 
 def _answer_popups():
     try:
+        if cmds.play(query=True, state=True):  # keep playback smooth
+            return
         for w in QtWidgets.QApplication.topLevelWidgets():
             if not w.isVisible():
                 continue
@@ -4052,7 +4596,8 @@ def initializePlugin(plugin):
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
-    _later(_check_update, 20.0)  # well after start-up, so it never slows Maya opening
+    _latest[0] = _known_update()
+    _later(_check_update, 8.0)  # after start-up, so it never slows Maya opening
 
 
 def uninitializePlugin(plugin):

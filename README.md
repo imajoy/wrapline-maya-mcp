@@ -12,7 +12,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## The Wrapline MCP menu in Maya
 
-![Wrapline MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+![Wrapline MCP menu in Maya with the version, bridge, Safety and update switches](docs/menu.png)
 
 ## Why choose this Wrapline MCP
 
@@ -34,7 +34,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
 - **Quality checks:** measures foot sliding, hands going into the body, joints bending the wrong way, pops and loops that do not close, and shows a pose from all sides in one picture
-- **Runs locally:** Wrapline collects no data. Once a day Maya reads one public version file from GitHub to tell you about updates (menu: Check for updates, can be switched off)
+- **Runs locally:** Wrapline collects no data. When Maya opens it reads one public version file from GitHub to tell you about updates
 - **Windows and macOS**, Maya 2022 or newer
 
 ## Maya versions
@@ -54,7 +54,7 @@ no account and no Wrapline server. The bridge listens only on your own computer
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
-The update notice only downloads a small public version file from GitHub and sends nothing about you. Switch it off in the Wrapline MCP menu.
+The update notice only downloads a small public version file from GitHub and sends nothing about you. On Windows, switch it off with the button beside Check for updates in the Wrapline MCP menu.
 Contact: support@wrapline.in
 
 ## What it can do
@@ -146,6 +146,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.5.6:** Fixes Safety stopping normal animation on rigs with a spline IK spine: movement made by the IK itself is no longer seen as a change to a bone, while real bone changes are still stopped. Safety now also stops every change to skin weights. Friendlier, shorter, wittier replies in your own language that match your mood; say "talk professionally" for a formal tone. Uses the animation and rigging skills installed in your app by itself when they fit. Recognises more spellings of rig controls. New logo. A clearer menu with the version and state at the top and easy-to-see on/off switches, and a red UPDATE mark plus a notice each time Maya opens while a newer version is out. Delete questions now appear above other windows, and the chat waits for your answer. Undo works again after a check. Faster on heavy scenes. Maya is protected better from overload: a job stops by itself when memory runs low or one command would make a huge mesh.
 - **1.5.5:** Safety now keeps bones selectable but unchanged until you unlock it, and tells you when it stops something. Files are only deleted after you confirm in Maya. New checks for animation quality, rigs, bones and skin weights, skin fixes, and a picture of a pose from all sides. Works on one character at a time in scenes with several. Lighter on heavy scenes, and stops earlier when Maya is at risk. No notes are saved on your computer apart from backups and the progress of a job. A connection check is included in the download.
 - **1.5.4:** Shows your version, whether both halves match, and whether an update is out.
 

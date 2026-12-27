@@ -12,7 +12,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## The Wrapline MCP menu in Maya
 
-![Wrapline MCP menu with Start bridge, Stop bridge and Safety lock](docs/menu.png)
+![Wrapline MCP menu in Maya with the version, bridge, Safety and update switches](docs/menu.png)
 
 ## Why choose this Wrapline MCP
 
