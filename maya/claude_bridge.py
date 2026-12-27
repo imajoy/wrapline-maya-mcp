@@ -5467,7 +5467,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.9"
+VERSION = "1.6.0"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
@@ -6010,6 +6010,7 @@ def _report_problem():
 # --- Update notice: reads one small public version file from GitHub, when Maya opens, sends nothing about the person ---
 UPDATE_VAR = "wraplineUpdateCheck"
 UPDATE_URL = "https://raw.githubusercontent.com/imajoy/wrapline-maya-mcp/main/version.json"
+UPDATE_API = "https://api.github.com/repos/imajoy/wrapline-maya-mcp/contents/version.json"  # the same file, for networks that block the first address
 RELEASE_URL = "https://wrapline.in/maya-mcp#download"  # the Download section of the MCP page on the Wrapline site
 UPDATE_ITEM = "wraplineUpdateItem"
 _latest = [None]  # newer version number found, or None
@@ -6057,7 +6058,7 @@ def _show_update(found, ask=False):
         traceback.print_exc()
 
 
-def _check_update(ask=False):
+def _check_update(ask=False, second=False):
     """Each time Maya opens, or when the person asks. Asks the system's own curl program (a separate process, not a Python thread) and polls it
     with a Qt timer on Maya's main thread. Nothing blocks and nothing runs in the background inside Maya; it never
     fails loudly: offline, blocked or no curl means no notice."""
@@ -6068,7 +6069,7 @@ def _check_update(ask=False):
         if not curl:
             return
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        proc = subprocess.Popen([curl, "-s", "-L", "-m", "12", UPDATE_URL], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        proc = subprocess.Popen([curl, "-s", "-f", "-L", "-m", "8", "-H", "accept: application/vnd.github.raw+json", "-A", "wrapline-maya-mcp", UPDATE_API if second else UPDATE_URL], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                 stdin=subprocess.DEVNULL, creationflags=flags)
         try:
             from PySide2 import QtCore
@@ -6079,8 +6080,12 @@ def _check_update(ask=False):
         def poll():
             try:
                 if proc.poll() is None:
-                    if time.time() - started > 15:
+                    if time.time() - started > 11:
                         proc.kill()
+                        if not second:
+                            _check_update(ask, True)
+                        elif ask:
+                            _dialog("Check for updates", "Could not check right now. Is this computer online?", [("OK", True, None)])
                         return
                     QtCore.QTimer.singleShot(700, poll)
                     return
@@ -6089,6 +6094,9 @@ def _check_update(ask=False):
                     found = str(json.loads(proc.stdout.read().decode("utf-8")).get("version", ""))
                 except Exception:
                     found = ""
+                if not found and not second:
+                    _check_update(ask, True)
+                    return
                 if found and _is_newer(found):
                     _show_update(found, ask)
                 elif found:

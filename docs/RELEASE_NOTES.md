@@ -15,11 +15,11 @@ After setup
 3. Say: check Maya
 
 What's new
-- Uses the right craft knowledge by itself: 16 public pages from walks and idles to rigging and FX, with the numbers turned into your character's height and frame rate. Works offline too
-- New: idles, transitions, walks and runs, jumps, game moves, faces, hands, creatures, tentacles, skin repair and LODs
-- The check after animating now understands walks, runs, idles, starts and stops, and puts the root cause first
-- Far fewer false warnings about feet sliding, going under the floor or floating
-- Better decisions: sees whether there is nothing yet, a few poses, hand keys or mocap, and works in the way that fits
+- Fixed: new knowledge pages and update messages now also arrive on networks that block one of GitHub's addresses
+- New frame-by-frame plans: punches, kicks, throws, blades, flips, cartwheels, rolls, lifting, pushing, stairs, getting up, talking hands and feelings
+- Less generic results: chooses weight, tempo and habit for this character before it animates
+- Uses the right craft knowledge by itself: 21 public pages, read live and never saved on your computer (needs internet)
+- The check after animating understands walks, runs, idles, starts and stops, puts the root cause first and gives far fewer false warnings about feet
 - Setup, Update and Repair really close Claude and ChatGPT and open them again; Maya is only asked to close, never forced
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).

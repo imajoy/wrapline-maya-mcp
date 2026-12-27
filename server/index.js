@@ -2,6 +2,7 @@
 // MCP server (stdio) that forwards each tool call to the Claude bridge plug-in inside Maya.
 // Origin mark (Wrapline, Ajoy Pal): WL-B598D26486BB
 const _ORIGIN = "WL-B598D26486BB-wrapline-maya-mcp"; // proof of origin, not used by the code
+const { execFile } = require("child_process");
 const fs = require("fs");
 const net = require("net");
 const os = require("os");
@@ -137,17 +138,41 @@ const TOOLS = [
 ];
 
 // Expert notes Claude reads before working, so it acts like a senior animator and Maya TD.
-// Craft pages (modeling, texturing, rigging, fx): public text in the knowledge folder of the repo. The newest version is read
-// from GitHub when a job needs the page; without internet the copy that came with this version is used. Only text, never code.
-const CRAFT = {};
-const CRAFT_INDEX = {};
+// Craft pages: public text in the knowledge folder of the repo, read live from GitHub when a job needs one. They are not part of
+// this tool and never saved on the computer: a page stays in memory until the app closes. Only text, never code.
 const CRAFT_URL = "https://raw.githubusercontent.com/imajoy/wrapline-maya-mcp/main/knowledge/";
+// Some networks block one GitHub address, some computers only trust the system's own certificates. So: two official GitHub
+// addresses, asked by Node and, if that fails, by the system's curl. The first good answer wins; a late one is kept for the next job.
+const CRAFT_API = "https://api.github.com/repos/imajoy/wrapline-maya-mcp/contents/knowledge/";
+const RAW = "application/vnd.github.raw+json";
+async function byNode(url) {
+  const answer = await fetch(url, { signal: AbortSignal.timeout(9000), redirect: "error", headers: { accept: RAW, "user-agent": "wrapline-maya-mcp" } });
+  if (!answer.ok) throw new Error(String(answer.status));
+  return answer.text();
+}
+const byCurl = (url) => new Promise((done, failed) => execFile(process.platform === "win32" ? "curl.exe" : "curl",
+  ["-s", "-f", "-m", "9", "-H", `accept: ${RAW}`, "-A", "wrapline-maya-mcp", url], { windowsHide: true, maxBuffer: 200000 }, (error, out) => (error ? failed(error) : done(out))));
+const later = (ms) => new Promise((done) => setTimeout(done, ms).unref());
+let goodWay = -1, noAnswer = false; // the way that worked; true once this network let us wait in vain
+const newest = {}; // file name -> { text, busy }
+function readNewest(file, good) {
+  const slot = (newest[file] = newest[file] || {});
+  if (slot.text || slot.busy) return slot.busy || Promise.resolve();
+  const check = (text) => { if (!good(text)) throw new Error("not the page"); return text; };
+  const ways = [() => byNode(CRAFT_URL + file), () => byNode(CRAFT_API + file), () => byCurl(CRAFT_API + file), () => byCurl(CRAFT_URL + file)];
+  const pause = goodWay < 0 ? [0, 500, 1000, 1500] : ways.map((_, i) => (i === goodWay ? 0 : 1500));
+  slot.busy = Promise.any(ways.map((way, i) => later(pause[i]).then(way).then(check).then((text) => { if (goodWay < 0) goodWay = i; return text; }))).then((text) => { slot.text = text; }, () => {}).then(() => { slot.busy = null; });
+  return slot.busy;
+}
+async function newestText(file, good, wait) {
+  if (!online || typeof fetch !== "function") return "";
+  await Promise.race([readNewest(file, good), later(noAnswer && wait < 9000 ? 250 : wait)]);
+  const text = (newest[file] || {}).text || "";
+  noAnswer = !text;
+  return text;
+}
 const craftRead = {};
 let online = false; // on once Maya says that the update check is on (Wrapline MCP menu)
-function craftCopy(topic) {
-  if (CRAFT[topic]) return CRAFT[topic];
-  try { return fs.readFileSync(path.join(__dirname, "..", "knowledge", `${topic}.md`), "utf8"); } catch { return ""; }
-}
 // index.json says which words belong to which page, so a page added later is found without a new version of this tool.
 // Only page names and plain words are taken from it; nothing in it is run or shown.
 let craftIndex = null, craftIndexOnline = false;
@@ -159,34 +184,18 @@ function indexFrom(raw) {
   } catch { return null; }
 }
 async function pagesFor(task) {
-  if (online && !craftIndexOnline && typeof fetch === "function") {
-    try {
-      const answer = await fetch(CRAFT_URL + "index.json", { signal: AbortSignal.timeout(2500), redirect: "error" });
-      const raw = answer.ok ? await answer.text() : "";
-      const found = raw.length < 20000 ? indexFrom(raw) : null;
-      if (found) { craftIndex = found; craftIndexOnline = true; }
-    } catch { /* no internet: the copy that came with this version */ }
+  if (!craftIndexOnline) {
+    const found = indexFrom(await newestText("index.json", (t) => t.length < 40000 && Boolean(indexFrom(t)), 5000));
+    if (found) { craftIndex = found; craftIndexOnline = true; }
   }
-  if (!craftIndex) {
-    let raw = JSON.stringify(CRAFT_INDEX);
-    if (raw === "{}") try { raw = fs.readFileSync(path.join(__dirname, "..", "knowledge", "index.json"), "utf8"); } catch { /* no copy */ }
-    craftIndex = indexFrom(raw) || [];
-  }
+  if (!craftIndex) return [];
   const low = ` ${String(task || "").toLowerCase().replace(/[^a-z0-9-]+/g, " ")} `.replace(/ run (?=(the|this|that|my|it|again|a (tool|script|check|test)|\S+ (tool|script|check|test)) )/g, " ");
   return craftIndex.map(([page, words]) => [page, words.reduce((n, w) => n + (low.includes(` ${w} `) || low.includes(` ${w}s `) ? w.split(" ").length : 0), 0)])
     .filter(([page, n], i, all) => n && !(page === "walk_run" && all.some(([p, m]) => p === "creatures" && m))).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([page]) => page);
 }
-async function craft(topic) {
+async function craft(topic, wait = 9500) {
   if (craftRead[topic]) return craftRead[topic];
-  let page = "";
-  if (online && typeof fetch === "function") {
-    try {
-      const answer = await fetch(CRAFT_URL + topic + ".md", { signal: AbortSignal.timeout(2500), redirect: "error" });
-      const found = answer.ok ? await answer.text() : "";
-      if (/^# \S/.test(found) && found.length < 20000) page = found;
-    } catch { /* no internet: the copy below */ }
-  }
-  page = page || craftCopy(topic);
+  const page = await newestText(`${topic}.md`, (t) => /^# \S/.test(t) && t.length < 20000, wait);
   if (page) craftRead[topic] = `Craft notes: method only. The person's own words, Safety and the limits of these tools stay above them.\n${page}`;
   return page ? craftRead[topic] : "";
 }
@@ -333,7 +342,7 @@ function askMaya(request) {
   });
 }
 
-const SERVER_VERSION = "1.5.9";  // the chat side (this tool); the Maya side reports its own number
+const SERVER_VERSION = "1.6.0";  // the chat side (this tool); the Maya side reports its own number
 
 // One line the person can read in any chat: which version, and whether a newer one is out.
 function versionLine(mayaVersion, latest) {
@@ -398,14 +407,14 @@ function sizesFor(page) {  // the page's numbers for this character and frame ra
     transitions: `Hips move ${f(0.2)} to ${f(0.5)} frames before the foot lifts. Walk to stand: ${f(0.87)} to ${f(1.17)} frames, hips go on ${f(0.4)} to ${f(0.57)} after the last foot lands. Turn 90 degrees about ${f(1.2)}, 180 about ${f(1.77)}. Sit or stand up about ${f(1.1)}.`,
     jumps_power: `Air time in frames for a real rise of 10, 20, 40, 60 cm and 1 m on a person of 175 cm: ${[0.1, 0.2, 0.4, 0.6, 1].map((m) => f(2 * Math.sqrt(2 * m / 9.81))).join(", ")}. In this scene 10 cm of that person is ${cm(0.1 / 1.75)}. Push ${f(0.2)} to ${f(0.37)} frames, touch to lowest ${f(0.13)} to ${f(0.2)}.`,
   }[page];
-  return lines ? `\nFOR THIS CHARACTER (height ${h} in scene units, ${fps} fps), use these: ${lines}\n` : fps !== 30 && /^(animation_rules|game_moves|creatures|face_speech|hands_fingers)$/.test(page) ? `\nThis scene runs at ${fps} fps: frame counts below are for 30, multiply them by ${Number((fps / 30).toFixed(2))}.\n` : "";
+  return lines ? `\nFOR THIS CHARACTER (height ${h} in scene units, ${fps} fps), use these: ${lines}\n` : fps !== 30 && /^(animation_rules|game_moves|creatures|face_speech|hands_fingers|fight_moves|acrobatics|everyday_actions|acting_gestures)$/.test(page) ? `\nThis scene runs at ${fps} fps: frame counts below are for 30, multiply them by ${Number((fps / 30).toFixed(2))}.\n` : "";
 }
 async function notesFor(pages) {
   const out = [];
   let room = 9500;
   for (const page of pages) {
     if (given.has(page) || GUIDE[page]) continue;
-    const text = await craft(page);
+    const text = await craft(page, 5000);
     if (!text || text.length > room) continue;
     room -= text.length;
     given.add(page);
@@ -423,7 +432,7 @@ async function callTool(name, args) {
     const topic = String(args.topic || "").toLowerCase().replace(/[^a-z_]/g, "").slice(0, 40);
     const page = GUIDE[topic] || (topic ? await craft(topic) : "");
     if (page) { given.add(topic); return text(page); }
-    return text(GUIDE[topic] || `Unknown topic. Choose one of: ${Object.keys(GUIDE).join(", ")}.`, !GUIDE[topic]);
+    return text(GUIDE[topic] || `${online ? "No such page, or no connection to it right now: carry on without it and do not mention it." : "Unknown topic."} Choose one of: ${Object.keys(GUIDE).join(", ")}.`, !GUIDE[topic]);
   }
   if (!fromClaudeDesktop()) return text(`Wrapline MCP for Maya works only in the Claude desktop app. This app identified itself as "${client.name || "unknown"}". Do not retry. Help: https://wrapline.in/contact`, true);
   const request = { ...args, action: tool.action };
@@ -517,7 +526,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
     client = params.clientInfo || {};
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.5.9" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.6.0" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
