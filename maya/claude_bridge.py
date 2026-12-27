@@ -544,35 +544,6 @@ def _fix_animation(nodes=None):
             "undo": "One maya_undo undoes all of it (step name: Claude fix animation)."}
 
 
-def _review_menu():
-    """Wrapline MCP menu > Review animation: quick tips, with a Fix all button."""
-    try:
-        found = _suggest(cmds.ls(selection=True) or None, 8)["suggestions"]
-    except Exception as exc:
-        found = [{"advice": "Review failed: %s" % exc, "target": ""}]
-    text = "\n\n".join("- " + tip["advice"] + ("\n   " + tip["target"] if tip["target"] else "") for tip in found)
-    _dialog("Animation review", text or "Nothing to fix found. Nice work.",
-            [("Fix all", True, _fix_from_menu), ("Close", False, None)])
-
-
-def _fix_from_menu():
-    try:
-        try:
-            _promote_backup()
-        except Exception:
-            pass
-        result = _fix_animation(cmds.ls(selection=True) or None)
-        _mark_done()
-        if _autosave_on() and cmds.file(query=True, sceneName=True):
-            _schedule_save()
-        message = result["message"] + "\n\nJoints and skin were not touched. Holds and overlap are left to you."
-    except Exception as exc:
-        message = "Fix stopped: %s\n\nAnything already fixed before this can be undone with Wrapline MCP > Undo." % exc
-        _dialog("Animation review", message, [("Close", True, None)])
-        return
-    _dialog("Animation review", message, [("Undo", False, lambda: _undo(1)), ("Close", True, None)])
-
-
 # ---------------------------------------------------------------- Files: a script can never delete one; the person decides in a pop-up
 SCRIPT_NAME = "<wrapline>"
 DELETE_HELP = ("Nothing was deleted. Scripts may not delete files or folders. Call maya_delete_files with the exact paths: "
@@ -5844,7 +5815,6 @@ def _add_menu():
     cmds.menuItem(LOCK_ITEM, label="Safety for bones and skin", checkBox=_lock_on(),
                   command=lambda on, *_: _set_lock(on))
     _line_jobs[LOCK_ITEM] = None  # only a switch
-    line("wraplineReviewItem", "Review animation", _review_menu)
     cmds.menuItem(divider=True)
     line(CHECK_ITEM, "Check for updates", lambda: _check_update(True))
     cmds.menuItem(divider=True)
