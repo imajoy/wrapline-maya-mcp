@@ -437,7 +437,7 @@ def _suggest(nodes=None, limit=12):
         if len(set(starts)) == 1:
             add("overlap", "", "Every control starts on the same frame. Offset secondary parts (head, arms, tail, cloth) by 1-3 frames for overlap and follow-through.")
     if not curves:
-        add("empty", "", "No animation found. Start with key poses on stepped tangents (blocking), then add breakdowns.")
+        add("empty", "", "No animation found. Realistic: start from mocap or a real take. Else key poses on stepped tangents (blocking), then breakdowns.")
     if not cmds.file(query=True, sceneName=True):  # last, so animation problems come first
         add("scene", "", "The scene has never been saved. Save it once so backups and auto-save can work.")
     limit = max(1, min(int(limit), 30))
@@ -3866,7 +3866,7 @@ def _reference_hint(task):
         return ("None given. A plain simple shape: just build it. Otherwise look at two or three pictures first (topic pinterest): "
                 "front or side for the proportions, three-quarter for the depth.")
     if any(re.search(r"\b%s" % re.escape(w), low) for w in MOVES):
-        return ("None given. A plain move you know well: just build it. Otherwise do not guess and do not ask for one: "
+        return ("None given. The working notes hold a real take or measured numbers for this move: use those. Otherwise do not guess and do not ask for one: "
                 "read maya_guide topic find_reference and find it yourself first.")
     return None
 
@@ -3887,7 +3887,7 @@ def _situation(who, start, end):
         half += any(abs(t - round(t)) > 1e-3 for t in times)
     span = max(1.0, end - start)
     if not counts:
-        return "Nothing is animated in this range: make it from key poses, hips and feet first."
+        return "Nothing is animated in this range. Realistic: start from their mocap or a real take with all body parts. Else key poses, hips and feet first."
     keys = sorted(counts)[len(counts) // 2]
     if keys > 0.7 * span and keys > 10:
         return ("Dense keys, about one on every frame (mocap or baked): do not re-key it. Clean the clear faults, put changes on a layer or "
@@ -5467,7 +5467,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
