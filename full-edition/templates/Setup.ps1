@@ -118,7 +118,14 @@ function Close-Apps {
     # Really closes Maya, Claude and ChatGPT, and says so only after looking again. Maya is only asked, never forced: it may hold unsaved work.
     $open = @(Open-Names)
     $script:wasOpen = $open
-    foreach ($x in (Get-OpenApps | Where-Object { $_.Path -and $_.Path -notmatch '\\WindowsApps\\' })) { if (-not $script:exe[$x.App]) { $script:exe[$x.App] = $x.Path } }
+    # remember which file to open again: the app itself, never one of its helpers; Microsoft Store apps are opened by their Start menu entry
+    $running = @(Get-OpenApps)
+    foreach ($app in @('Claude', 'ChatGPT')) {
+        $paths = @($running | Where-Object { $_.App -eq $app -and $_.Path } | ForEach-Object { $_.Path })
+        if ($paths -match '\\WindowsApps\\') { continue }
+        $main = @($paths | Where-Object { (Split-Path $_ -Leaf) -eq "$app.exe" -and $_ -notmatch '\\(bin|resources)\\' })
+        if ($main.Count) { $script:exe[$app] = $main[0] }
+    }
     if ($open.Count -eq 0) { Say '  Maya, Claude and ChatGPT are not running. Good.' 'Green'; return }
     Say ''
     Say "  Open right now: $(Join-Names $open)" 'Yellow'
@@ -160,7 +167,7 @@ function Reopen-Apps {
         if ($script:wasOpen -notcontains $app -or $script:stillOpen -contains $app) { continue }
         try {
             $id = ''
-            try { $id = [string](Get-StartApps | Where-Object { $_.Name -eq $app } | Select-Object -First 1).AppID } catch {}
+            try { $id = [string](Get-StartApps | Where-Object { $_.Name -eq $app -or ($app -eq 'ChatGPT' -and $_.AppID -match '^OpenAI\.Codex_') } | Select-Object -First 1).AppID } catch {}
             if ($script:exe[$app] -and (Test-Path $script:exe[$app])) { Start-Process -FilePath $script:exe[$app] -WorkingDirectory $env:USERPROFILE }
             elseif ($id) { Start-Process "shell:AppsFolder\$id" }
             else { continue }
