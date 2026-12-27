@@ -34,7 +34,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
 - **Quality checks:** measures foot sliding, hands going into the body, joints bending the wrong way, pops and loops that do not close, and shows a pose from all sides in one picture
-- **Runs locally:** Wrapline collects no data. When Maya opens it reads one public version file from GitHub to tell you about updates
+- **Runs locally:** Wrapline collects no data. It only reads public files from GitHub: the version number, and craft pages when a job needs one
 - **Windows and macOS**, Maya 2022 or newer
 
 ## Maya versions
@@ -54,7 +54,7 @@ no account and no Wrapline server. The bridge listens only on your own computer
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
-The update notice only downloads a small public version file from GitHub and sends nothing about you. On Windows, switch it off with the button beside Check for updates in the Wrapline MCP menu.
+The update notice downloads a small public version file from GitHub, and a modeling, texturing, rigging or FX job may read the matching public page of the [knowledge](knowledge) folder there. Nothing about you or your scene is sent. On Windows, switch both off with the button beside Check for updates in the Wrapline MCP menu.
 Contact: support@wrapline.in
 
 ## What it can do
@@ -146,6 +146,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.5.8:** Modeling, texturing, rigging and FX: public craft pages in the [knowledge](knowledge) folder, read in their newest version, and a check for models, UVs, textures and effect settings. Writes a whole animation in one step, with delay for overlap and clean loops. After animating, every frame is checked: gravity, push, landing, balance, arcs, jumps, floor contact, hands inside the body, stretched or wrongly bent limbs and missing overlap; what it finds is fixed and checked again. One picture shows the whole move and the path of every main part. Realistic unless you ask for cartoon. Without a reference it can study two itself; say "no search" to skip that. Limits follow how fast your scene runs. Maya's commands and tools can be searched in plain words. Undo really takes back a Wrapline tool run. Safety also guards bones that a constraint drives, no longer stops a foot roll and opens no pop-up.
 - **1.5.7:** The chat now waits until a long job or a Wrapline tool has really finished, then gives the result. Reads the warnings and errors Maya shows, so it finds the real cause when something fails. Looks up commands in your own Maya version instead of guessing, and suggests the right one after a mistake. New object check: what an object is, what drives it, its constraints, materials and history. New "Start with Maya" switch in the menu, off until you turn it on.
 - **1.5.6:** Fixes Safety stopping normal animation on rigs with a spline IK spine: movement made by the IK itself is no longer seen as a change to a bone, while real bone changes are still stopped. Safety now also stops every change to skin weights. Friendlier, shorter, wittier replies in your own language that match your mood; say "talk professionally" for a formal tone. Uses the animation and rigging skills installed in your app by itself when they fit. Recognises more spellings of rig controls. New logo. A clearer menu with the version and state at the top and easy-to-see on/off switches, and a red UPDATE mark plus a notice each time Maya opens while a newer version is out. Delete questions now appear above other windows, and the chat waits for your answer. Undo works again after a check. Faster on heavy scenes. Maya is protected better from overload: a job stops by itself when memory runs low or one command would make a huge mesh.
 - **1.5.5:** Safety now keeps bones selectable but unchanged until you unlock it, and tells you when it stops something. Files are only deleted after you confirm in Maya. New checks for animation quality, rigs, bones and skin weights, skin fixes, and a picture of a pose from all sides. Works on one character at a time in scenes with several. Lighter on heavy scenes, and stops earlier when Maya is at risk. No notes are saved on your computer apart from backups and the progress of a job. A connection check is included in the download.

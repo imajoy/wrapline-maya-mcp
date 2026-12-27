@@ -128,6 +128,26 @@ def _bone_state(joints):
     return state
 
 
+def _pushed(joints):
+    """Driven bone channels that do not hold the value their driver gives: someone set them by hand.
+    A bone can also hang on an IK handle (a foot roll turns the ankle that a constraint aims): the solver sets those, so they are left out."""
+    found, solved = set(), _moved_by_ik()
+    for joint in joints:
+        try:
+            own = solved.get(joint, ())
+            fn = om.MFnDependencyNode(om.MSelectionList().add(joint).getDependNode(0))
+            for group in ("translate", "rotate", "scale"):
+                for axis in "XYZ":
+                    plug = fn.findPlug(group + axis, False)
+                    if plug.isDestination and group + axis not in own:
+                        source = plug.source()
+                        if not source.node().hasFn(om.MFn.kAnimCurve) and abs(plug.asDouble() - source.asDouble()) > 1e-4:
+                            found.add((joint, group + axis))
+        except Exception:
+            pass
+    return found
+
+
 SKIN_FULL = 1000000  # weights read in full; above this a script that never mentions skin gets every 17th vertex checked
 _script_text = [""]
 
@@ -175,7 +195,8 @@ def _watch_rig():
         return
     kinds = om.MNodeMessage
     skins = cmds.ls(type="skinCluster", long=True) or []
-    before = _bone_state(_protected_joints())
+    bones = _protected_joints()
+    before, pushed_before = _bone_state(bones), _pushed(bones)
     weights_before = _skin_marks(skins)
     rig_nodes = {t: set(cmds.ls(cmds.ls(type=t) or [], uuid=True) or []) for t in ("joint", "skinCluster", "ikHandle")}
 
@@ -212,6 +233,7 @@ def _watch_rig():
             _, old_links, old_values = before[uid]
             if links != old_links or any(abs(v - old_values[k]) > 1e-5 for k, v in values.items() if k in old_values):
                 touched.add(joint)
+        touched.update(joint for joint, channel in _pushed(list(now.values())) if (joint, channel) not in pushed_before)
         left = [skin for skin in skins if cmds.objExists(skin)]
         for skin, mark in _skin_marks(left).items():
             if mark is not None and weights_before.get(skin) is not None and mark != weights_before[skin]:
@@ -221,22 +243,6 @@ def _watch_rig():
                 for node in cmds.ls(type=kind, long=True) or []:
                     if (cmds.ls(node, uuid=True) or [None])[0] not in old:
                         touched.add(node)
-
-
-_lock_told = [0.0]
-
-
-def _tell_locked(names):
-    """Pop-up in Maya: what Safety stopped and how to unlock it. At most once every 20 seconds."""
-    if time.time() - _lock_told[0] < 20 or cmds.about(batch=True):
-        return
-    _lock_told[0] = time.time()
-    shown = ", ".join(sorted(n.split("|")[-1] for n in names)[:4])
-    more = "" if len(names) <= 4 else " and %d more" % (len(names) - 4)
-    _later(lambda: _dialog("Safety is on",
-           "Bones can be selected but not changed, so nothing was changed on: %s%s.\n\n"
-           "To rig or edit bones, open the Wrapline MCP menu, untick Safety, then ask again." % (shown, more),
-           [("OK", True, None)]), 0.3)
 
 
 def _rig_controls(contains="", limit=150):
@@ -306,6 +312,14 @@ def _curve_issues(attribute, times, values):
             if span > 1e-3 and outside > 2 * span and not any(t == times[i] for t, _, _ in found):
                 found.append((times[i], "spike: one key far outside the rest",
                               value - sorted(others)[len(others) // 2]))
+    if rotate and 4 <= len(values) <= 200:  # one hand key far out, with the keys around it close together
+        for i in range(1, len(values) - 1):
+            low, mid, high = values[i - 1], values[i], values[i + 1]
+            out = min(abs(mid - low), abs(mid - high))
+            near = [v for j, v in enumerate(values) if j != i and abs(j - i) <= 4]
+            if ((mid - low) * (mid - high) > 0 and out > 120 and out > 3 * max(max(near) - min(near), 5.0)
+                    and times[i + 1] - times[i - 1] <= 24 and not any(t == times[i] for t, _, _ in found)):
+                found.append((times[i], "very large turn on one key, look at it", mid - low))
     return found
 
 
@@ -440,11 +454,8 @@ def _fix_animation(nodes=None):
         curves = sorted({c for n in nodes for c in (cmds.keyframe(n, query=True, name=True) or [])})
     else:
         curves = sorted(cmds.ls(type=list(TANGENT_NAMES)) or [])
-    done = {"static": [], "pop": [], "subframe": [], "linear": [], "flip": [], "range": []}
+    done = {"static": [], "pop": [], "subframe": [], "linear": [], "flip": []}
     skipped, skipped_keys, rotates = 0, 0, {}
-    start = cmds.playbackOptions(query=True, minTime=True)
-    end = cmds.playbackOptions(query=True, maxTime=True)
-    lo, hi = start, end
     cmds.undoInfo(openChunk=True, chunkName="Claude fix animation")
     _stamp_bump()
     try:
@@ -469,7 +480,6 @@ def _fix_animation(nodes=None):
                 except Exception:
                     skipped_keys += 1
                 continue
-            lo, hi = min(lo, times[0]), max(hi, times[-1])
             base = attribute.rstrip("XYZ")
             if base in ("translate", "rotate", "scale"):
                 for frame, issue, _ in _curve_issues(attribute, times, values):
@@ -523,10 +533,6 @@ def _fix_animation(nodes=None):
                 done["flip"].append(node)
             except Exception:
                 skipped += 1
-        if lo < start or hi > end:
-            cmds.playbackOptions(minTime=lo, maxTime=hi, animationStartTime=min(lo, cmds.playbackOptions(query=True, animationStartTime=True)),
-                                 animationEndTime=max(hi, cmds.playbackOptions(query=True, animationEndTime=True)))
-            done["range"].append("%g-%g" % (lo, hi))
     finally:
         cmds.undoInfo(closeChunk=True)
     fixed = {k: len(v) for k, v in done.items() if v}
@@ -722,8 +728,11 @@ def _delete_files(paths=None, do="ask"):
             "next": "NOT deleted yet: a pop-up in Maya is waiting for the person."}
 
 
-MAX_FRAME_CHANGES = 24   # time-slider moves per script; each one re-evaluates the whole rig
-MAX_KEY_CALLS = 400      # setKeyframe calls per script
+SAFE_FRAME_CHANGES = 24    # time-slider moves that are always allowed; each one re-evaluates the whole rig
+MOST_FRAME_CHANGES = 600   # never more in one script, however fast the scene is
+FRAME_SECONDS = 12.0       # in between, the scene's own measured speed decides: this much time may go into moving frames
+MAX_KEY_CALLS = 4000       # setKeyframe calls per script in a normal scene, less in a heavy one
+_frame_cost = [None]       # seconds one frame change takes in this scene, measured whenever frames are visited
 MAX_SCRIPT_SECONDS = 40  # stop well before Maya looks frozen
 
 
@@ -752,8 +761,17 @@ def _free_memory():
 
 
 def _limits():
-    factor = _scene_weight()
-    return {"frame_changes": max(6, int(MAX_FRAME_CHANGES * factor)), "keys": max(120, int(MAX_KEY_CALLS * factor)), "seconds": MAX_SCRIPT_SECONDS}
+    factor, cost = _scene_weight(), _frame_cost[0]
+    least = max(6, int(SAFE_FRAME_CHANGES * factor))
+    frames = min(MOST_FRAME_CHANGES, max(least, int(FRAME_SECONDS / max(cost, 0.004)))) if cost else least
+    return {"frame_changes": frames, "keys": max(600, int(MAX_KEY_CALLS * factor)), "seconds": MAX_SCRIPT_SECONDS}
+
+
+def _note_frame_cost(seconds, frames):
+    """Remember how long one frame change takes here; the slower of old and new counts, so a heavier scene is noticed at once."""
+    if frames >= 3:
+        now = seconds / frames
+        _frame_cost[0] = now if _frame_cost[0] is None else max(now, 0.5 * (_frame_cost[0] + now))
 
 
 MESH_COST = {  # command: (flags that multiply the faces, Maya's own values for them)
@@ -789,7 +807,7 @@ def _new_faces(name, args, kwargs):
 @contextlib.contextmanager
 def _heavy_guard():
     """Stop a script before it can freeze or crash Maya: no redraws, and hard limits on heavy calls."""
-    started, counts, limits = time.time(), {"time": 0, "keys": 0}, _limits()
+    started, counts, limits = time.time(), {"time": 0, "keys": 0, "moving": 0.0}, _limits()
     real_time, real_key = cmds.currentTime, cmds.setKeyframe
     looked = [started]
     meshes = {name: getattr(cmds, name) for name in MESH_COST if hasattr(cmds, name)}
@@ -804,13 +822,29 @@ def _heavy_guard():
                             "calls and save between them." % MAX_SCRIPT_SECONDS)
 
     def current_time(*args, **kwargs):
-        if not (kwargs.get("query") or kwargs.get("q")):
-            check("time", limits["frame_changes"], "Read values with cmds.getAttr(plug, time=frame) or "
-                  "cmds.keyframe(..., query=True) instead of moving the time slider.")
-        return real_time(*args, **kwargs)
+        if kwargs.get("query") or kwargs.get("q"):
+            return real_time(*args, **kwargs)
+        done, least = counts["time"], max(6, int(SAFE_FRAME_CHANGES * _scene_weight())) if counts["time"] == 0 else counts["least"]
+        counts["least"] = least
+        room = MOST_FRAME_CHANGES if done >= 3 and counts["moving"] + counts["moving"] / done <= FRAME_SECONDS else least
+        if done >= room > least or (done >= least and room == least):
+            raise _TooHeavy("Stopped to protect Maya: %d frame changes in one script%s. Read values with cmds.getAttr(plug, time=frame) or "
+                            "cmds.keyframe(..., query=True) instead of moving the time slider, or split the range."
+                            % (done, "" if room > least else " took %.0f seconds, this scene is slow" % counts["moving"]))
+        check("time", room, "Read values with cmds.getAttr(plug, time=frame) or "
+              "cmds.keyframe(..., query=True) instead of moving the time slider.")
+        if done % 20 == 19:
+            free = _free_memory()
+            if free is not None and free < LOW_MEMORY_MB:
+                raise _TooHeavy("Stopped to protect Maya: only %d MB of memory is left after visiting %d frames." % (free, done))
+        begun = time.time()
+        try:
+            return real_time(*args, **kwargs)
+        finally:
+            counts["moving"] += time.time() - begun
 
     def set_keyframe(*args, **kwargs):
-        check("keys", limits["keys"], "Key fewer frames (every 3-4 frames on smooth parts) and split the work.")
+        check("keys", limits["keys"], "Use maya_write_animation for a whole animation, or key every 3 to 4 frames on smooth parts.")
         return real_key(*args, **kwargs)
 
     def mesh_command(name, real):
@@ -856,6 +890,7 @@ def _heavy_guard():
         cmds.currentTime, cmds.setKeyframe = real_time, real_key
         for name, real in meshes.items():
             setattr(cmds, name, real)
+        _note_frame_cost(counts["moving"], counts["time"])
         try:
             cmds.refresh(suspend=False)
             if counts["time"]:
@@ -969,8 +1004,75 @@ def _said(heard):
     return lines[:10] + (["... and %d more" % (len(lines) - 10)] if len(lines) > 10 else [])
 
 
-def _command_help(command, flag=None):
-    """What a command accepts in this person's own Maya version, from Maya itself."""
+_manual = {}  # the index of this Maya: built on the first search, kept until Maya closes
+SAME_IDEA = {"soften": "smooth", "relax": "smooth", "duplicate": "copy", "clone": "copy", "erase": "delete", "remove": "delete", "spin": "rotate", "turn": "rotate",
+             "size": "scale", "resize": "scale", "join": "combine", "merge": "combine", "split": "separate", "hair": "xgen", "fluid": "bifrost", "arc": "trail",
+             "curve": "graph", "weights": "weight", "skinning": "skin", "timeline": "playback", "loop": "cycle", "render": "render", "bone": "joint", "bones": "joint"}
+
+
+def _words(text):
+    """polySmoothFace -> poly smooth face"""
+    return [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", str(text))]
+
+
+def _manual_index():
+    """Everything this Maya can do, by name and by its own description: commands, menu tools and node types."""
+    if _manual.get("maya") != cmds.about(version=True) or not _manual.get("items"):
+        items = [("command", n, "") for n in cmds.help("[a-z]*", list=True) or []]
+        for name in cmds.runTimeCommand(query=True, commandArray=True) or []:
+            try:
+                items.append(("menu tool", name, cmds.runTimeCommand(name, query=True, annotation=True) or ""))
+            except Exception:
+                pass
+        items += [("node", n, "") for n in cmds.allNodeTypes() or []]
+        _manual.update(maya=cmds.about(version=True), items=[(kind, name, text, set(_words(name)), set(_words(text))) for kind, name, text in items])
+    return _manual["items"]
+
+
+def _search_manual(search, limit=10):
+    """Find the command, menu tool or node for a job described in ordinary words, with its page in Autodesk's own manual."""
+    wanted = [w for w in _words(search) if len(w) > 2 and w not in ("the", "and", "for", "with", "how", "maya", "all", "this", "from", "into")]
+    if not wanted:
+        raise ValueError("Say in a few words what you want to do, for example: smooth skin weights.")
+    asked = [{w, SAME_IDEA.get(w, w), w[:-1] if w.endswith("s") else w, w + "s"} for w in wanted]
+    scored = []
+    for kind, name, text, in_name, in_text in _manual_index():
+        score = 0.0
+        for group in asked:
+            if group & in_name:
+                score += 3
+            elif any(len(g) > 3 and g in name.lower() for g in group):
+                score += 2
+            elif group & in_text:
+                score += 1.6
+        if score:
+            scored.append((score * (1.0 if score >= 1.6 * len(asked) else 0.6) - 0.02 * len(in_name), kind, name, text))
+    scored.sort(key=lambda x: (-x[0], x[2]))
+    base = "https://help.autodesk.com/cloudhelp/%s/ENU/Maya-Tech-Docs/" % cmds.about(version=True).split(" ")[0]
+    found, seen = [], set()
+    for _, kind, name, text in scored:
+        if name in seen or len(found) >= min(int(limit), 20):
+            continue
+        seen.add(name)
+        entry = {"kind": kind, "name": name}
+        if text:
+            entry["does"] = text[:160]
+        if kind == "command":
+            entry["page"] = base + "CommandsPython/%s.html" % name
+        elif kind == "node":
+            entry["page"] = base + "Nodes/%s.html" % name
+        else:
+            entry["run"] = "maya.mel.eval('%s')" % name
+        found.append(entry)
+    return {"search": search, "maya": cmds.about(version=True), "found": found, "looked_through": len(_manual["items"]),
+            "next": "Flags: maya_command_help command=NAME. For how a tool behaves, open its page, or search the web for: Autodesk Maya %s help %s." % (cmds.about(version=True), search)
+            if found else "Nothing by that name in this Maya. Search the web for: Autodesk Maya %s help %s." % (cmds.about(version=True), search)}
+
+
+def _command_help(command=None, flag=None, search=None):
+    """What a command accepts in this person's own Maya version, from Maya itself, or a search when the name is not known."""
+    if search:
+        return _search_manual(search)
     name = re.sub(r"^(maya\.)?cmds\.", "", str(command or "").strip()).strip("() ;")
     if not re.match(r"^\w+$", name):
         raise ValueError("Give one command name, for example polySmooth.")
@@ -1008,7 +1110,7 @@ def _command_help(command, flag=None):
 def _help_for(error, code):
     """After a wrong flag or command name: what this Maya really offers, so the next try is right."""
     try:
-        numbers = re.findall(r'File "%s", line (\d+)' % re.escape(SCRIPT_NAME), error)
+        numbers = re.findall(r"^Line (\d+):", error, re.M)
         lines = code.splitlines()
         line = lines[int(numbers[-1]) - 1] if numbers and int(numbers[-1]) <= len(lines) else ""
         if re.search(r"Invalid flag", error):
@@ -1151,8 +1253,8 @@ def _run_python(code, character=None):
         heavy = "STOP. %s" % exc
     except _NoDelete as exc:
         heavy = str(exc)
-    except BaseException:
-        error = traceback.format_exc()
+    except BaseException as exc:
+        error = _script_error(exc, code)
     finally:
         edited = bool(touched) or not watch_flag or cmds.file(query=True, modified=True)
         if edited and not replaced:
@@ -1184,7 +1286,6 @@ def _run_python(code, character=None):
         names = ", ".join(sorted(n.split("|")[-1] for n in touched)[:8])
         error = "%s Touched: %s. %s" % (LOCKED, names, "The whole command was undone." if undone
                                         else "Maya could NOT undo it; check these nodes or use the backup.")
-        _tell_locked(touched)
     elif outsiders and not replaced:
         moved = sorted(name for name, mark in _key_marks(outsiders).items() if mark != keys_before.get(name))
         if moved:
@@ -1404,18 +1505,15 @@ def _get_animation(nodes):
     return data
 
 
-MAX_KEYS_PER_CALL = 80
+MAX_KEYS_PER_CALL = 300
 
 
 def _set_keyframes(keys):
     if len(keys) > MAX_KEYS_PER_CALL:
         raise RuntimeError("Too many keys in one call (%d, limit %d). Nothing was set, so Maya is safe. "
-                           "Send a smaller batch, save, then send the next." % (len(keys), MAX_KEYS_PER_CALL))
+                           "Use maya_write_animation, which takes a whole animation at once." % (len(keys), MAX_KEYS_PER_CALL))
     problems = []
     protected = set(cmds.ls(_protected(), long=True) or []) if _lock_on() else set()
-    blocked = {n for k in keys for n in (cmds.ls(k["node"], long=True) or []) if n in protected}
-    if blocked:
-        _tell_locked(blocked)
     for key in keys:
         plug = "%s.%s" % (key["node"], key["attribute"])
         if not cmds.objExists(plug):
@@ -1437,6 +1535,144 @@ def _set_keyframes(keys):
     finally:
         cmds.undoInfo(closeChunk=True)
     return {"requested": len(keys), "keys_set": done, "auto_backup": backup}
+
+
+WRITE_TANGENTS = {"auto": ("auto", "auto"), "spline": ("spline", "spline"), "linear": ("linear", "linear"), "flat": ("flat", "flat"),
+                  "clamped": ("clamped", "clamped"), "plateau": ("plateau", "plateau"), "step": ("auto", "step"), "fast": ("fast", "fast"), "slow": ("slow", "slow")}
+
+
+def _write_plan(curves, delay, tangent, span):
+    """Turn the short form into clean lists: plug -> [(frame, value, tangent)]. Pure checking, nothing is changed."""
+    plan, wrong = {}, []
+    if tangent not in WRITE_TANGENTS:
+        wrong.append("tangent %s is not known: %s" % (tangent, ", ".join(sorted(WRITE_TANGENTS))))
+    for plug, keys in (curves or {}).items():
+        control = plug.rsplit(".", 1)[0]
+        late, rows = float((delay or {}).get(plug, (delay or {}).get(control, 0)) or 0), {}
+        for key in keys if isinstance(keys, (list, tuple)) else []:
+            try:
+                frame, value, kind = float(key[0]), float(key[1]), key[2] if len(key) > 2 else tangent
+            except (TypeError, ValueError, IndexError, KeyError):
+                wrong.append("%s: %s is not [frame, value]" % (plug, str(key)[:40]))
+                continue
+            if frame != frame or value != value or abs(value) > 1e9:
+                wrong.append("%s: %s is not a real number" % (plug, str(key)[:40]))
+                continue
+            if kind not in WRITE_TANGENTS:
+                wrong.append("%s: tangent %s is not known" % (plug, kind))
+                continue
+            if span and late:  # the first and last frame of the span keep their place, so the delay cannot leak out
+                frame = frame if frame <= span[0] or frame >= span[1] else min(max(frame + late, span[0]), span[1])
+            else:
+                frame += late
+            rows[frame] = (value, kind)
+        if span and any(f < span[0] - 1e-6 or f > span[1] + 1e-6 for f in rows):
+            wrong.append("%s has keys outside %g-%g" % (plug, span[0], span[1]))
+        if "." not in plug or not rows:
+            wrong.append("%s: write it as control.attribute with at least one [frame, value]" % plug)
+        else:
+            plan[plug] = [(f, v, k) for f, (v, k) in sorted(rows.items())]
+    return plan, wrong
+
+
+def _write_animation(curves, range=None, tangent="auto", delay=None, loop=False, character=None):
+    """A whole animation in one go: everything is checked first, then written as one undo step and read back."""
+    span = [float(min(range)), float(max(range))] if range and len(range) == 2 and range[0] != range[1] else None
+    if range and not span:
+        raise ValueError("range is [first frame, last frame].")
+    plan, wrong = _write_plan(curves, delay, tangent, span)
+    count, most = sum(len(k) for k in plan.values()), _limits()["keys"]
+    if count > most:
+        raise RuntimeError("Nothing was written: %d keys, and this scene takes %d in one go. Send it in two parts." % (count, most))
+    if loop and not span:
+        wrong.append("loop needs range=[first, last]")
+    protected = set(cmds.ls(_protected(), long=True) or []) if _lock_on() else set()
+    others = set()
+    if character:
+        others = {n for n in cmds.ls(list(_other_controls(_characters(), character)), long=True) or []}
+    real = {}
+    for plug in plan:
+        node, attribute = plug.rsplit(".", 1)
+        found = cmds.ls(node, long=True) or []
+        if len(found) != 1:
+            wrong.append("%s %s" % (node, "is not in the scene" if not found else "is there %d times: use the full path" % len(found)))
+            continue
+        full = "%s.%s" % (found[0], attribute)
+        if not cmds.objExists(full):
+            wrong.append("%s does not exist" % plug)
+        elif cmds.getAttr(full, lock=True):
+            wrong.append("%s is locked" % plug)
+        elif found[0] in protected:
+            wrong.append("%s: %s" % (plug, LOCKED))
+        elif found[0] in others:
+            wrong.append("%s belongs to another character" % plug)
+        else:
+            source = (cmds.listConnections(full, source=True, destination=False, skipConversionNodes=True) or [None])[0]
+            kind = cmds.nodeType(source) if source else ""
+            if source and not kind.startswith(("animCurve", "animBlend", "pairBlend", "character")):
+                wrong.append("%s is driven by %s (%s)" % (plug, source, kind))
+            else:
+                real[plug] = (found[0], cmds.attributeName(full, long=True))
+    if wrong:
+        raise RuntimeError("Nothing was written. " + "; ".join(wrong[:15]) + ("; and %d more" % (len(wrong) - 15) if len(wrong) > 15 else ""))
+    backup, begun, marker, error = _auto_backup(), time.time(), None, None
+    cmds.undoInfo(openChunk=True, chunkName="Claude")
+    try:
+        cmds.refresh(suspend=True)
+        marker = _stamp_bump()
+        for plug, keys in plan.items():
+            if time.time() - begun > 25:
+                raise RuntimeError("it took over 25 seconds. Send it in two parts")
+            node, attribute = real[plug]
+            on = {"attribute": attribute}
+            old = cmds.keyframe(node, query=True, timeChange=True, **on) or []
+            if span:
+                before, after = [t for t in old if t < span[0] - 1e-6], [t for t in old if t > span[1] + 1e-6]
+                if before:  # the curve outside the range keeps its shape
+                    cmds.keyTangent(node, edit=True, time=(max(before), max(before)), inTangentType="fixed", **on)
+                if after:
+                    cmds.keyTangent(node, edit=True, time=(min(after), min(after)), outTangentType="fixed", **on)
+                if len(before) + len(after) < len(old):
+                    if before or after:
+                        cmds.cutKey(node, time=(span[0], span[1]), clear=True, **on)
+                    else:
+                        cmds.cutKey(node, clear=True, **on)
+            for frame, value, kind in keys:
+                into, out = WRITE_TANGENTS[kind]
+                cmds.setKeyframe(node, time=frame, value=value, inTangentType=into, outTangentType=out, **on)
+            if loop and len(keys) >= 3 and keys[0][0] == span[0] and keys[-1][0] == span[1]:
+                length, grow = span[1] - span[0], keys[-1][1] - keys[0][1]
+                extra = [(keys[-2][0] - length, keys[-2][1] - grow), (keys[1][0] + length, keys[1][1] + grow)]
+                there = [t for t in cmds.keyframe(node, query=True, timeChange=True, **on) or [] if t < span[0] - 1e-6 or t > span[1] + 1e-6]
+                if not there:  # borrow the neighbours from the next round, so the seam is smooth, then take them away again
+                    for frame, value in extra:
+                        cmds.setKeyframe(node, time=frame, value=value, inTangentType="auto", outTangentType="auto", **on)
+                    for frame in span:
+                        cmds.keyTangent(node, edit=True, time=(frame, frame), inTangentType="spline", outTangentType="spline", **on)
+                        cmds.keyTangent(node, edit=True, time=(frame, frame), inTangentType="fixed", outTangentType="fixed", **on)
+                    for frame, value in extra:
+                        cmds.cutKey(node, time=(frame, frame), clear=True, **on)
+    except Exception as exc:
+        error = str(exc).strip()
+    finally:
+        cmds.undoInfo(closeChunk=True)
+        cmds.refresh(suspend=False)
+    if error:
+        raise RuntimeError("Stopped: %s. %s" % (error, "All of it was undone." if _undo_run(marker) else "Maya could not undo it: check these controls."))
+    missed = []
+    for plug, keys in plan.items():
+        node, attribute = real[plug]
+        for frame, value, _ in (keys[0], keys[len(keys) // 2], keys[-1]):
+            got = cmds.getAttr("%s.%s" % (node, attribute), time=frame)
+            if isinstance(got, (int, float)) and abs(got - value) > max(0.01, abs(value) * 1e-4):
+                missed.append("%s at %g is %.3f, not %.3f" % (plug, frame, got, value))
+                break
+    reply = {"keys_written": count, "channels": len(plan), "seconds": round(time.time() - begun, 2), "read_back": "every channel holds its values" if not missed else missed[:10]}
+    if missed:
+        reply["note"] = "These do not follow their keys: an animation layer, a limit on the control or a constraint is in the way."
+    if backup:
+        reply["auto_backup"] = backup
+    return reply
 
 
 _looking = [False]  # True while frames are being visited
@@ -1490,6 +1726,281 @@ def _preview_frames(frames):
             cmds.currentTime(frame)
             images.append({"frame": frame, "png_base64": _screenshot("small")["png_base64"]})
     return {"images": images}
+
+
+HEAVY_FACES = 200000  # above this only the quick checks run on a mesh
+COLOUR_INPUT = re.compile(r"(^|\.)(\w*color|outcolor|diffuse|albedo)[RGB]?$", re.I)
+DATA_INPUT = re.compile(r"rough|metal|normal|bump|displace|height|mask|weight|opacity|transpar|occlusion|gloss|anisotropy|thickness|specularIOR|cutout|subsurface$|transmission$|^coat$|^sheen$", re.I)
+DATA_NAME = re.compile(r"(rough|metal(ness|lic)?|normal|_nrm|_nor|_n\b|bump|height|disp|occlusion|_ao\b|_orm\b|mask|gloss)", re.I)
+
+
+def _asset_meshes(nodes):
+    """The meshes to check: the given ones, the selection, or everything that is not hidden history."""
+    picked = cmds.ls(nodes or cmds.ls(selection=True) or [], long=True, objectsOnly=True) or []
+    if nodes and not picked:
+        raise ValueError("Not in the scene: %s" % ", ".join(nodes[:5]))
+    shapes = cmds.ls(picked, dag=True, type="mesh", noIntermediate=True, long=True) if picked else []
+    if not shapes and not nodes:  # nothing useful is selected: the whole scene
+        shapes = cmds.ls(type="mesh", noIntermediate=True, long=True)
+    return list(dict.fromkeys(shapes or []))
+
+
+def _model_faults(shape):
+    """What a lead modeler finds on one mesh. Reads only."""
+    fn = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0))
+    counts, corners = fn.getVertices()
+    counts, corners = list(counts), list(corners)
+    sides = {3: 0, 4: 0, 5: 0}
+    for n in counts:
+        sides[min(n, 5)] = sides.get(min(n, 5), 0) + 1
+    points = fn.getPoints(om.MSpace.kWorld)
+    faults, about = [], {"faces": len(counts), "points": len(points), "triangles": sum(max(n - 2, 0) for n in counts),
+                         "four_sided_percent": round(100.0 * sides[4] / max(len(counts), 1))}
+    node = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
+    skinned = bool(cmds.ls(cmds.listHistory(shape, pruneDagObjects=True) or [], type="skinCluster"))
+
+    def add(problem, fix, faces=None):
+        faults.append(dict({"problem": problem, "fix": fix}, **({"where": faces} if faces else {})))
+
+    if not counts:
+        add("empty mesh", "Delete it.")
+        return faults, about
+    if sides[5]:
+        start = [i for i, n in enumerate(counts) if n > 4]
+        add("%d faces with five or more sides" % sides[5], "Cut them into four-sided faces (polyMultiCut or polyTriangulate then polyQuad). Flat, stiff parts can keep them if nothing is smoothed.",
+            ["%s.f[%d]" % (_short(node), i) for i in start[:6]])
+    if len(counts) <= HEAVY_FACES:
+        edges, at, zero, doubled, faces_seen = {}, 0, [], [], set()
+        volume = 0.0
+        for index, n in enumerate(counts):
+            ring = corners[at:at + n]
+            at += n
+            key = tuple(sorted(ring))
+            if key in faces_seen:
+                doubled.append(index)
+            faces_seen.add(key)
+            a = points[ring[0]]
+            area = om.MVector()
+            for k in range(n):
+                x, y = ring[k], ring[(k + 1) % n]
+                edges.setdefault((min(x, y), max(x, y)), []).append(x < y)
+                if 0 < k < n - 1:
+                    b, c = points[ring[k]], points[ring[k + 1]]
+                    cross = (b - a) ^ (c - a)
+                    area += cross
+                    volume += om.MVector(a) * cross
+            if area.length() < 1e-7:
+                zero.append(index)
+        open_edges = sum(1 for e in edges.values() if len(e) == 1)
+        shared = sum(1 for e in edges.values() if len(e) > 2)
+        turned = sum(1 for e in edges.values() if len(e) == 2 and e[0] == e[1])
+        about["open_edges"] = open_edges
+        if shared:
+            add("%d edges are shared by three or more faces" % shared, "Remove the inner faces or split the part: cmds.polyInfo(nonManifoldEdges=True) names the edges.")
+        if doubled:
+            add("%d doubled faces" % len(doubled), "Delete the copies.", ["%s.f[%d]" % (_short(node), i) for i in doubled[:6]])
+        if zero:
+            add("%d faces without any area" % len(zero), "Merge the points that lie on each other (polyMergeVertex distance 0.001) or delete these faces.", ["%s.f[%d]" % (_short(node), i) for i in zero[:6]])
+        if turned:
+            add("faces point different ways", "cmds.polyNormal(mesh, normalMode=2) makes them agree.")
+        elif not open_edges and volume < 0 and not shared and not any(v < 0 for v in cmds.getAttr(node + ".scale")[0]):
+            add("the whole mesh is inside out", "cmds.polyNormal(mesh, normalMode=0) turns it.")
+        # points on top of each other that are not joined
+        spots = {}
+        for p in points:
+            spots.setdefault((round(p.x, 3), round(p.y, 3), round(p.z, 3)), []).append(1)
+        loose = sum(len(v) - 1 for v in spots.values())
+        if loose and open_edges:
+            add("%d points lie on another point without being joined" % loose, "polyMergeVertex(mesh, distance=0.001) if the surface should be closed there.")
+    used = len(set(corners))
+    if used < len(points):
+        add("%d loose points" % (len(points) - used), "Delete them.")
+    scale = cmds.getAttr(node + ".scale")[0]
+    if any(v < 0 for v in scale):
+        add("negative scale", "Freeze transforms, then check that the faces point outward.")
+    elif not skinned and any(abs(v - 1) > 1e-3 for v in scale):
+        add("scale is not 1", "Freeze it with makeIdentity before UVs, rigging or export.")
+    steps = [h for h in cmds.listHistory(shape, pruneDagObjects=True) or [] if h != shape.split("|")[-1] and cmds.nodeType(h).startswith("poly")]
+    if len(steps) > 2 and not skinned:
+        add("%d modeling steps still in the history" % len(steps), "When the shape is final: cmds.delete(mesh, constructionHistory=True).")
+    if re.match(r"^(p(Sphere|Cube|Cylinder|Plane|Torus|Cone|Pipe|Disc)|polySurface|group|transform)\d*$", _short(node)):
+        add("still has Maya's own name", "Rename it after what it is.")
+    box = cmds.exactWorldBoundingBox(shape)
+    about["size"] = [round(box[i + 3] - box[i], 2) for i in range(3)]
+    # UVs
+    sets = fn.getUVSetNames()
+    if not sets or not fn.numUVs(sets[0]):
+        add("no UVs", "Needed before texturing: maya_guide topic texturing.")
+    else:
+        uv_counts, _ = fn.getAssignedUVs(sets[0])
+        bare = sum(1 for n in uv_counts if not n)
+        if bare:
+            add("%d faces have no UVs" % bare, "Project and sew them.")
+        us, vs = fn.getUVs(sets[0])
+        tiles = {(int(u // 1), int(v // 1)) for u, v in zip(us, vs) if 1e-4 < u % 1 < 0.9999 and 1e-4 < v % 1 < 0.9999}
+        about["uv_tiles"] = len(tiles) or 1
+        if any(t[0] < 0 or t[1] < 0 or t[0] > 9 for t in tiles):
+            add("UVs lie outside the usable tiles", "Move the shells into 0 to 1, or into UDIM tiles to the right and up.")
+        if len(counts) <= 20000 and not bare:
+            try:
+                over = cmds.polyUVOverlap(shape + ".f[*]", overlappingComponents=True) or []
+                hit = len(cmds.ls(over, flatten=True) or []) if over else 0
+                if hit:
+                    add("UVs of %d faces lie on each other" % hit, "Fine for mirrored or repeated parts, wrong before baking. Lay out again: polyMultiLayoutUV.")
+            except Exception:
+                pass
+    return faults, about
+
+
+def _texture_use(node):
+    """Where a texture ends up: (kind, input name). kind is colour, data or unknown."""
+    seen, open_list, first = set(), [(node, 0)], None
+    while open_list:
+        here, depth = open_list.pop(0)
+        if here in seen or depth > 5:
+            continue
+        seen.add(here)
+        pairs = cmds.listConnections(here, source=False, destination=True, plugs=True, connections=True) or []
+        for source, target in zip(pairs[::2], pairs[1::2]):
+            name, plug = target.split(".", 1)
+            kind = cmds.nodeType(name)
+            if kind in ("defaultTextureList", "defaultShaderList", "materialInfo", "nodeGraphEditorInfo", "hyperShadePrimaryNodeEditorSavedTabsInfo", "partition", "script"):
+                continue
+            leaf = plug.split(".")[-1]
+            if kind in ("bump2d", "aiNormalMap", "aiBump2d", "displacementShader") or DATA_INPUT.search(leaf):
+                return "data", target
+            if cmds.getClassification(kind, satisfies="shader/surface") or cmds.getClassification(kind, satisfies="light"):
+                return ("colour" if COLOUR_INPUT.search(leaf) else "unknown"), target
+            first = first or target
+            open_list.append((name, depth + 1))
+    return "unknown", first
+
+
+def _texture_faults():
+    """Files, colour spaces and connections of every texture, and what the meshes wear."""
+    faults, listed = [], []
+    root = os.path.normcase(os.path.normpath(cmds.workspace(query=True, rootDirectory=True) or ""))
+    for node in (cmds.ls(type="file") or [])[:300] + (cmds.ls(type="aiImage") or [] if "aiImage" in (cmds.allNodeTypes() or []) else [])[:300]:
+        arnold = cmds.nodeType(node) == "aiImage"
+        path = cmds.getAttr(node + (".filename" if arnold else ".fileTextureName")) or ""
+        space = cmds.getAttr(node + ".colorSpace") or ""
+        use, where = _texture_use(node)
+        entry = {"node": node, "file": os.path.basename(path), "colour_space": space, "goes_to": where}
+        listed.append(entry)
+
+        def add(problem, fix):
+            faults.append({"texture": node, "problem": problem, "fix": fix})
+        if not path:
+            add("no picture chosen", "Set the file, or delete the node.")
+            continue
+        real = cmds.workspace(expandName=path)
+        pattern = re.sub(r"<[^>]+>|(?<=[._])1\d{3}(?=\.\w+$)|%\(?\w*\)?0?\d*d", "*", real)
+        if not (os.path.exists(real) or glob.glob(pattern)):
+            add("the picture is missing: %s" % path, "Find it, or put it in the project's sourceimages folder.")
+        elif os.path.isabs(path) and root and not os.path.normcase(os.path.normpath(path)).startswith(root):
+            add("the picture lies outside the project", "Copy it into sourceimages, so it is not lost on another computer.")
+        if where is None:
+            add("not connected to anything", "Connect it or delete it.")
+        if use == "unknown" and DATA_NAME.search(entry["file"]):
+            use = "data"
+        raw = bool(re.search(r"\braw\b|linear", space, re.I))
+        if use == "data" and not raw:
+            add("this is data (%s), but it is read as %s" % ((where or "by its name").split(".")[-1], space),
+                "cmds.setAttr('%s.colorSpace', 'Raw', type='string')%s" % (node, "" if arnold else "; cmds.setAttr('%s.ignoreColorSpaceFileRules', 1)" % node))
+        elif use == "colour" and re.search(r"\braw\b", space, re.I) and not path.lower().endswith((".exr", ".hdr", ".tx")):
+            add("this is a colour, but it is read as Raw", "cmds.setAttr('%s.colorSpace', 'sRGB', type='string')" % node)
+        if use == "colour" and DATA_NAME.search(entry["file"]):
+            add("the file name says data, but it goes into a colour input", "Check the connection.")
+        for bump in cmds.listConnections(node, source=False, destination=True, type="bump2d") or []:
+            if re.search(r"normal|_nrm|_nor|_n\.", entry["file"], re.I) and cmds.getAttr(bump + ".bumpInterp") == 0:
+                add("a normal map is used as a grey bump", "cmds.setAttr('%s.bumpInterp', 1)" % bump)
+    bare = []
+    for shape in (cmds.ls(type="mesh", noIntermediate=True, long=True) or [])[:500]:
+        groups = cmds.listConnections(shape, type="shadingEngine") or []
+        if not groups or set(groups) == {"initialShadingGroup"}:
+            bare.append(_short(cmds.listRelatives(shape, parent=True, fullPath=True)[0]))
+    if bare:
+        faults.append({"problem": "%d meshes wear only Maya's default grey material" % len(bare), "meshes": bare[:10], "fix": "Give each a named material."})
+    unused = []
+    for material in cmds.ls(materials=True) or []:
+        if material in ("lambert1", "standardSurface1", "particleCloud1", "openPBR_surface1"):
+            continue
+        groups = cmds.listConnections(material, type="shadingEngine") or []
+        if not any(cmds.sets(g, query=True) for g in groups):
+            unused.append(material)
+    if unused:
+        faults.append({"problem": "%d materials are used by nothing" % len(unused), "materials": unused[:10], "fix": "Delete them when the work is final."})
+    return faults, listed
+
+
+def _fx_faults():
+    """Settings that make a simulation wrong before it is even played. Reads only, plays nothing."""
+    faults = []
+    solvers = cmds.ls(type="nucleus") or []
+    cloth, liquid = cmds.ls(type="nCloth") or [], cmds.ls(type="fluidShape") or []
+    grains = [p for p in (cmds.ls(type="nParticle") or [])]
+    if (solvers or liquid or grains) and cmds.playbackOptions(query=True, playbackSpeed=True) != 0:
+        faults.append({"problem": "Maya skips frames while playing, so simulations come out wrong", "fix": "cmds.playbackOptions(playbackSpeed=0) plays every frame."})
+    start, unit = cmds.playbackOptions(query=True, minTime=True), cmds.currentUnit(query=True, linear=True)
+    for node in solvers:
+        if unit == "cm" and cmds.getAttr(node + ".spaceScale") > 0.5 and (cloth or grains):
+            faults.append({"node": node, "problem": "space scale is %g in a centimetre scene: everything falls as if it were 100 times bigger" % cmds.getAttr(node + ".spaceScale"),
+                           "fix": "cmds.setAttr('%s.spaceScale', 0.01)" % node})
+        if cmds.getAttr(node + ".startFrame") > start:
+            faults.append({"node": node, "problem": "the solver starts at frame %g, after the timeline starts" % cmds.getAttr(node + ".startFrame"), "fix": "Set startFrame to %g." % start})
+        if cloth and cmds.getAttr(node + ".maxCollisionIterations") < cmds.getAttr(node + ".subSteps"):
+            faults.append({"node": node, "problem": "fewer collision iterations than substeps", "fix": "Raise maxCollisionIterations to at least the substeps."})
+    for node in cloth:
+        source = (cmds.listConnections(node + ".inputMesh", shapes=True, source=True, destination=False) or [None])[0]
+        faces = cmds.polyEvaluate(source, face=True) if source and cmds.nodeType(source) == "mesh" else 0
+        if isinstance(faces, int) and faces > 20000:
+            faults.append({"node": node, "problem": "%d faces is very heavy for cloth" % faces, "fix": "Simulate a low version and wrap or smooth the result."})
+    for node in liquid:
+        size = [cmds.getAttr(node + ".resolution" + a) for a in "WHD"]
+        if size[0] * size[1] * size[2] > 3000000:
+            faults.append({"node": node, "problem": "%d million voxels can freeze Maya" % round(size[0] * size[1] * size[2] / 1e6), "fix": "Halve the resolution until the timing is right."})
+    for node in grains:
+        if cmds.attributeQuery("maxCount", node=node, exists=True) and cmds.getAttr(node + ".maxCount") < 0:
+            faults.append({"node": node, "problem": "no maximum number of particles", "fix": "Set maxCount before playing."})
+    return faults, {"solvers": len(solvers), "cloth": len(cloth), "particles": len(grains), "fluids": len(liquid),
+                    "bifrost": len(cmds.ls(type="bifrostGraphShape") or []) if "bifrostGraphShape" in (cmds.allNodeTypes() or []) else 0}
+
+
+def _check_asset(what="model", nodes=None):
+    """Read only. A lead's check of a model, its textures or an effect, with the fix for each fault."""
+    began = time.time()
+    if what == "model":
+        shapes, meshes, found, skipped = _asset_meshes(nodes), [], 0, []
+        if not shapes:
+            raise ValueError("There is no polygon mesh to check.")
+        for shape in shapes:
+            if time.time() - began > 20 or len(meshes) >= 60:
+                skipped.append("%d of %d meshes: check them in a second call" % (len(shapes) - len(meshes), len(shapes)))
+                break
+            faults, about = _model_faults(shape)
+            found += len(faults)
+            meshes.append(dict({"mesh": _short(cmds.listRelatives(shape, parent=True, fullPath=True)[0])}, faults=faults, **about))
+        meshes.sort(key=lambda m: -len(m["faults"]))
+        reply = {"passed": not found and not skipped, "meshes": meshes[:25], "triangles_total": sum(m["triangles"] for m in meshes), "unit": cmds.currentUnit(query=True, linear=True)}
+        if len(meshes) > 25:
+            reply["clean_or_not_shown"] = len(meshes) - 25
+        if skipped:
+            reply["not_checked"] = skipped
+    elif what == "textures":
+        faults, listed = _texture_faults()
+        reply = {"passed": not faults, "faults": faults[:40], "textures": listed[:30], "colour_managed": bool(cmds.colorManagementPrefs(query=True, cmEnabled=True))}
+        found = len(faults)
+    elif what == "fx":
+        faults, about = _fx_faults()
+        reply, found = dict({"passed": not faults, "faults": faults[:30]}, **about), len(faults)
+    else:
+        raise ValueError("what is model, textures or fx.")
+    _job["asset"] = _job.get("asset", 0) + 1 if found else 0
+    reply["next"] = ("Fix what is wrong for this job, then check again. Not done yet." if found and _job["asset"] < 4 else
+                     "Faults are left after four rounds: tell the person exactly which." if found else
+                     "The numbers are clean. Now look before you say it is done: maya_view_sheet nodes=[...] views=[front, side]. Size, proportions, silhouette, and whether the material reads as what it is.")
+    reply["seconds"] = round(time.time() - began, 1)
+    return reply
 
 
 def _check_scene():
@@ -1600,8 +2111,137 @@ def _undo_one():
     return False, "Too many other steps were made since."
 
 
+_kept = {}  # the newest tool run: its marker, the animation before it and how the scene looked right after it
+
+
+def _curve_record(fn):
+    count = fn.numKeys
+    kinds = [(fn.inTangentType(i), fn.outTangentType(i)) for i in range(count)]
+    hand = {}
+    for i, pair in enumerate(kinds):  # tangents shaped by hand
+        for side, kind in ((True, pair[0]), (False, pair[1])):
+            if kind == fn.kTangentFixed:
+                hand[(i, side)] = fn.getTangentXY(i, side) + (fn.tangentsLocked(i),)
+    return {"times": [fn.input(i).value for i in range(count)], "values": [fn.value(i) for i in range(count)], "kinds": kinds,
+            "hand": hand, "ends": (fn.preInfinityType, fn.postInfinityType), "weighted": fn.isWeighted}
+
+
+def _same_curve(one, two):
+    return (len(one["times"]) == len(two["times"]) and one["kinds"] == two["kinds"]
+            and all(abs(a - b) < 1e-6 for a, b in zip(one["times"], two["times"]))
+            and all(abs(a - b) < 1e-6 for a, b in zip(one["values"], two["values"]))
+            and one["hand"].keys() == two["hand"].keys()
+            and all(abs(a - b) < 1e-4 for k, v in one["hand"].items() for a, b in zip(v[:2], two["hand"][k][:2])))
+
+
+def _curves_now():
+    """Animated plug -> (curve, its function set), time based curves only."""
+    import maya.api.OpenMayaAnim as oma
+    found = {}
+    for curve in cmds.ls(type=list(TANGENT_NAMES)) or []:
+        out = cmds.listConnections(curve + ".output", plugs=True, source=False, destination=True, skipConversionNodes=False) or []
+        if out:
+            path = out[0].split(".", 1)
+            node = (cmds.ls(path[0], long=True) or [path[0]])[0]
+            found["%s.%s" % (node, path[1])] = (curve, oma.MFnAnimCurve(om.MSelectionList().add(curve).getDependNode(0)))
+    return found
+
+
+def _keep_animation():
+    """Every key, every control value without keys, and the timeline, so a tool run can really be taken back."""
+    curves = _curves_now()
+    nodes = set(_control_paths()) | set(cmds.ls(assemblies=True, long=True) or []) | {p.split(".", 1)[0] for p in curves}
+    values = {}
+    for node in nodes:
+        if not cmds.objectType(node, isAType="transform"):
+            continue
+        for attr in cmds.listAttr(node, keyable=True, scalar=True) or []:
+            plug = "%s.%s" % (node, attr)
+            try:
+                if cmds.getAttr(plug, settable=True) and not cmds.listConnections(plug, source=True, destination=False):
+                    values[plug] = cmds.getAttr(plug)
+            except Exception:
+                pass
+    span = {k: cmds.playbackOptions(query=True, **{k: True}) for k in ("minTime", "maxTime", "animationStartTime", "animationEndTime")}
+    return {"curves": {plug: _curve_record(fn) for plug, (_, fn) in curves.items()}, "values": values, "span": span,
+            "nodes": set(cmds.ls(long=True) or [])}
+
+
+def _put_back(kept):
+    """Bring the animation back to a kept copy. Returns how many channels are still different, 0 when all is as it was."""
+    import maya.api.OpenMayaAnim as oma
+    unit = om.MTime.uiUnit()
+    now = _curves_now()
+    extra = [curve for plug, (curve, _) in now.items() if plug not in kept["curves"]]
+    if extra:
+        cmds.delete(extra)
+    for plug, record in kept["curves"].items():
+        if not cmds.objExists(plug) or not record["times"]:
+            continue
+        if plug in now:
+            fn = now[plug][1]
+            if _same_curve(_curve_record(fn), record):
+                continue
+        else:
+            cmds.setKeyframe(plug, time=record["times"][0])
+            curve = (cmds.listConnections(plug, source=True, destination=False, type="animCurve") or [None])[0]
+            if curve is None:
+                continue
+            fn = oma.MFnAnimCurve(om.MSelectionList().add(curve).getDependNode(0))
+        for i in reversed(range(fn.numKeys)):
+            if fn.numKeys > 1:
+                fn.remove(i)
+        usual = max(set(record["kinds"]), key=record["kinds"].count)
+        fn.addKeys(om.MTimeArray([om.MTime(t, unit) for t in record["times"]]), record["values"], usual[0], usual[1], False)
+        wanted = [round(t, 6) for t in record["times"]]
+        for i in reversed(range(fn.numKeys)):  # the one key that had to stay while the curve was emptied
+            if round(fn.input(i).value, 6) not in wanted:
+                fn.remove(i)
+        for i, pair in enumerate(record["kinds"]):
+            if pair[0] != usual[0]:
+                fn.setInTangentType(i, pair[0])
+            if pair[1] != usual[1]:
+                fn.setOutTangentType(i, pair[1])
+        if fn.isWeighted != record["weighted"]:
+            fn.setIsWeighted(record["weighted"])
+        for i in {i for i, _ in record["hand"]}:
+            fn.setTangentsLocked(i, False)  # or setting one side would turn the other
+        for (i, side), (x, y, _) in record["hand"].items():
+            fn.setTangent(i, x, y, side, convertUnits=False)
+        for (i, _), (_, _, locked) in record["hand"].items():
+            fn.setTangentsLocked(i, locked)
+        fn.setPreInfinityType(record["ends"][0])
+        fn.setPostInfinityType(record["ends"][1])
+    for plug, value in kept["values"].items():
+        try:
+            if cmds.objExists(plug) and cmds.getAttr(plug) != value and cmds.getAttr(plug, settable=True):
+                cmds.setAttr(plug, value)
+        except Exception:
+            pass
+    cmds.playbackOptions(**kept["span"])
+    after = _curves_now()
+    wrong = sum(1 for plug, record in kept["curves"].items() if plug not in after or not _same_curve(_curve_record(after[plug][1]), record))
+    return wrong + sum(1 for plug in after if plug not in kept["curves"])
+
+
+def _undo_tool():
+    """Take back a Wrapline tool run. Maya's undo does not record all that a tool does, so the kept copy decides."""
+    done, why = _undo_one() if _stamp_value() == _kept["marker"] else (False, "Maya's undo list does not reach this run any more.")
+    if not done:
+        if _work_mark() != _kept["after"]:
+            return False, why + " The scene was also changed after the tool ran, so its result was left as it is."
+        _done["seen"] = None
+    wrong = _put_back(_kept["before"])
+    new = sorted(n.split("|")[-1] for n in set(cmds.ls(long=True) or []) - _kept["before"]["nodes"]
+                 if cmds.objExists(n) and not cmds.nodeType(n).startswith("animCurve"))
+    _kept.clear()
+    if wrong:
+        return False, "%d channels could not be brought back. Tell the person, and reopen the saved scene if they matter." % wrong
+    return True, ("Checked: every key is as it was. New objects were left in the scene: %s." % ", ".join(new[:8])) if new else "Checked: every key is as it was."
+
+
 def _undo(steps=1, include_user_actions=False):
-    undone = []
+    undone, checked = [], None
     for _ in range(max(1, min(int(steps), 20))):
         if include_user_actions:
             name = cmds.undoInfo(query=True, undoName=True) or ""
@@ -1612,20 +2252,22 @@ def _undo(steps=1, include_user_actions=False):
             undone.append(name[:80] or "one step")
             continue
         edits = _done.get("edits") or []
-        while edits and _stamp_value() != edits[-1]:  # the person already undid that one
+        while edits and _stamp_value() != edits[-1] and edits[-1] != _kept.get("marker"):  # the person already undid that one
             edits.pop()
         _done["edits"] = edits
         if not edits:
             _done["count"] = 0
             return {"undone": undone, "stopped": "There is no change of Claude left to undo."}
-        done, why = _undo_one()
+        tool = bool(_kept) and edits[-1] == _kept.get("marker")
+        done, why = _undo_tool() if tool else _undo_one()
         cmds.file(modified=True)
         if not done:
             return {"undone": undone, "stopped": why}
+        checked = why if tool else checked
         edits.pop()
         _done["count"], _done["seen"] = len(edits), _stamp_value()
-        undone.append("Claude change")
-    return {"undone": undone}
+        undone.append("Wrapline tool run" if tool else "Claude change")
+    return {"undone": undone, "checked": checked} if checked else {"undone": undone}
 
 
 PLAN_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_plans.json")
@@ -1683,7 +2325,7 @@ def _plan(do="show", steps=None, step=0, status="done", note=""):
 
 WORK_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_working.json")
 RECOVERY_EVERY = 300  # seconds between recovery copies of the same scene
-CHANGING = ("python", "set_keyframes", "undo", "fix", "tool_run", "animo", "fix_skin")
+CHANGING = ("python", "set_keyframes", "write_animation", "undo", "fix", "tool_run", "animo", "fix_skin")
 _recovered = {}  # scene -> (time, file)
 
 
@@ -2276,7 +2918,6 @@ def _animo(do="list", tool=None):
         _close_new_windows(before)
     if touched:
         undone = _undo_run(marker)
-        _tell_locked(touched)
         raise ValueError("%s Touched: %s. %s" % (LOCKED, ", ".join(sorted(n.split("|")[-1] for n in touched)[:8]),
                                                  "The Animo run was undone." if undone else "Check these nodes or use the backup."))
     return {"ran": tool, "does": ANIMO_TOOLS[tool][1], "on": [n.split("|")[-1] for n in chosen][:12],
@@ -2713,8 +3354,10 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
 
     def job():
         error, heard = None, []
-        before_windows = pre_windows
+        before_windows, copy = pre_windows, None
         try:
+            _kept.clear()
+            copy = _keep_animation()
             with _journal("python"), _listen() as heard:
                 _stamp_bump()
                 cmds.undoInfo(openChunk=True, chunkName="Claude tool window")
@@ -2744,9 +3387,16 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
                     QtWidgets.QApplication.processEvents()
                 finally:
                     cmds.undoInfo(closeChunk=True)
-            _mark_done()
         except BaseException as exc:
             error = "%s: %s" % (type(exc).__name__, exc)
+        try:
+            if copy is not None and _work_mark() is not None:  # also after a failed run, which may have changed half
+                if _stamp_value() is None or _stamp_value() == _done.get("seen"):
+                    _stamp_bump()
+                _mark_done()
+                _kept.update(marker=(_done.get("edits") or [None])[-1], before=copy, after=_work_mark())
+        except Exception:
+            traceback.print_exc()
         try:
             _close_new_windows(before_windows)  # the job is over: close what it opened
         except Exception:
@@ -3173,7 +3823,9 @@ def _idle_keys(who):
             off, mode = (fk, "IK") if value >= 9.99 else (ik, "FK") if value <= 0.01 else ((), "")
             keyed = [names["%s_%s" % (n, side)] for n in off if "%s_%s" % (n, side) in names
                      and cmds.keyframe(names["%s_%s" % (n, side)], query=True, keyframeCount=True)]
-            if keyed:
+            shown = [names["%s_%s" % (n, side)] for n in (ik if mode == "IK" else fk) if "%s_%s" % (n, side) in names]
+            both = any(cmds.keyframe(c, query=True, keyframeCount=True) for c in shown)  # a matched retarget keys IK and FK alike
+            if keyed and not both:
                 found.append("%s is in %s mode, but these %s controls have keys that do not show: %s"
                              % (_short(switch), mode, "FK" if mode == "IK" else "IK", ", ".join(_short(k) for k in keyed)))
     return found
@@ -3181,22 +3833,60 @@ def _idle_keys(who):
 
 JOB_ROUTES = (  # words in the request -> guide topic and the route to take
     (("retarget", "mocap", "motion capture"), "retarget", "maya_detect_tools, then its retarget_route"),
-    (("weight paint", "skin", "weights", "bind"), "skinning", "maya_check_rig what=skin"),
-    (("joint", "bone", "rigging", "orient"), "joints", "maya_check_rig what=joints"),
+    (("weight paint", "skin", "weights", "bind"), "rigging", "maya_check_rig what=skin, then topic skinning"),
+    (("joint", "bone", "rig ", "rigging", "orient", "control"), "rigging", "maya_check_rig what=joints, then topic joints"),
+    (("texture", "texturing", "material", "shader", "uv", "unwrap", "look dev", "substance", "roughness", "normal map"), "texturing", "UVs first, then materials; then maya_check_asset what=textures"),
+    (("fx", "vfx", "effect", "smoke", "fire", "explosion", "explode", "particle", "spark", "dust", "splash", "water", "liquid", "ncloth", "cloth sim", "simulat", "bifrost", "destruction", "shatter", "magic"), "fx", "maya_check_asset what=fx before playing; low resolution first"),
     (("trail", "arc", "trajectory"), "motion_trail", "Agora first, then Animo, then Maya"),
     (("clean", "jitter", "smooth", "extra keys", "pops", "euler"), "cleanup", "maya_suggest, then maya_fix_animation"),
-    (("walk", "run", "idle", "attack", "punch", "jump", "cycle", "loop"), "recipes", "block key poses first, then maya_check_quality"),
+    (("walk", "run", "idle", "attack", "punch", "kick", "jump", "flip", "emote", "dance", "cycle", "loop"), "recipes", "hips and feet first, then the rest; then maya_check_quality until it passes"),
     (("tangent", "crop", "bake", "merge layer", "redundant"), "animo", "maya_run_animo when Animo is installed"),
-    (("pose", "finger", "hand shape", "expression"), "pinterest", "pose with the controls, then maya_view_sheet"),
+    (("pose", "finger", "hand shape", "expression"), "find_reference", "pose with the controls, then maya_view_sheet"),
     (("advanced skeleton", "advancedskeleton"), "advanced_skeleton", "maya_guide topic advanced_skeleton"),
-    (("model", "mesh", "topology", "uv"), "modeling", "maya_guide topic modeling"),
+    (("model", "mesh", "topology", "sculpt", "retopo", "prop", "low poly", "bevel"), "modeling", "block-out first, look, then detail; then maya_check_asset what=model"),
     (("light", "render", "arnold"), "lighting_render", "maya_guide topic lighting_render"))
+
+
+JOB_SKILLS = (  # the skill that fits best comes first
+    (r"\b(finger|hand pose|fist|grip|hold(ing)? )", "finger poses"),
+    (r"\b(rig|skin|weight|joint|bone|bind)", "rigging basics"),
+    (r"\b(realis|flip|jump|leap|attack|punch|kick|slash|sword|fight|fall|land|emote|dance|stunt|mocap|retarget|stiff|robotic|weak|flat|improve|polish|better|heavy|game|cinematic|camera|loop)", "advanced animation"),
+    (r"\b(anim|walk|run|idle|pose|act|move|gesture|wave|tail|cloth|bird|dog|horse|creature)", "animation basics"))
+
+
+MOVES = ("walk", "run", "sprint", "jog", "sneak", "dance", "emote", "jump", "land", "fall", "attack", "punch", "kick", "slash", "sword", "shoot", "reload",
+         "throw", "swing", "dodge", "roll", "climb", "swim", "fly", "flap", "idle", "sit", "stand up", "gesture", "wave", "clap", "salute", "acting", "expression",
+         "cry", "laugh", "angry", "sad", "happy", "tired", "pose", "finger", "hand", "grip", "hold", "stunt", "flip", "creature", "horse", "dog", "bird", "tail",
+         "chal", "daud", "naach", "nach", "kood", "maar", "baith", "haath")
+MAKES = r"\b(model|sculpt|build|create|make|design|banao|bana do)\b"
+MADE = (r"\b(model|prop|weapon|sword|katana|gun|rifle|axe|shield|armou?r|helmet|chair|table|house|building|room|car|vehicle|robot|tree|character|creature|monster|face|head|"
+        r"texture|material|smoke|fire|explosion|splash|magic|effect|fx)")
+HAS_REFERENCE = ("http", "www.", "reference", "ref ", "mocap", "motion capture", "attached", "this video", "this image", "this photo", "screenshot", "exactly like")
+TECHNICAL = ("retarget", "bake", "clean", "euler", "jitter", "snap", "undo", "check", "weights", "skin", "export", "import", "playblast", "save", "fix the key", "delete", "rig ", "rigging", "unwrap")
+
+
+def _reference_hint(task):
+    """A creative job without any reference: tell the AI to find one itself instead of guessing."""
+    low = " %s " % (task or "").lower()
+    if re.search(r"\b(no|without|don'?t|do not) (search|google|youtube|browse)|save (my |the )?(credit|token)", low):
+        return None
+    low = re.sub(r"\b(no|without|don'?t have|do not have|not have|not given)( any| a| the)? (ref|refs|reference|references|video|mocap)\b", " ", low)
+    if any(w in low for w in HAS_REFERENCE) or any(re.search(r"\b%s" % re.escape(w), low) for w in TECHNICAL):
+        return None
+    if re.search(MAKES, low) and re.search(MADE, low):
+        return ("None given. A plain simple shape: just build it. Otherwise look at two or three pictures first (topic pinterest): "
+                "front or side for the proportions, three-quarter for the depth.")
+    if any(re.search(r"\b%s" % re.escape(w), low) for w in MOVES):
+        return ("None given. A plain move you know well: just build it. Otherwise do not guess and do not ask for one: "
+                "read maya_guide topic find_reference and find it yourself first.")
+    return None
 
 
 def _start(task=""):
     """One read-only call at the start of a job: scene, characters, Safety, tools, limits and the best route."""
     people, limits = _characters(), _limits()
-    info = {"bridge_version": VERSION, "update_available": _latest[0], "maya": cmds.about(version=True),
+    _job.update(task=task or "", rounds=0)
+    info = {"may_go_online": _update_check_on(), "bridge_version": VERSION, "update_available": _latest[0], "maya": cmds.about(version=True),
             "scene": cmds.file(query=True, sceneName=True) or "not saved yet", "fps": cmds.currentUnit(query=True, time=True),
             "range": [cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True)],
             "selected": [n.split("|")[-1] for n in (cmds.ls(selection=True) or [])][:12],
@@ -3227,8 +3917,23 @@ def _start(task=""):
         info["note"] = "The scene has no file yet, so there is no backup and no auto-save. Ask the person once to save it before big work."
     low = " %s " % (task or "").lower()
     routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if any(re.search(r"\b%s" % re.escape(w), low) for w in words)]
+    if not routes and re.search(MAKES, low) and re.search(MADE, low):
+        routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if topic == "modeling"]
     if routes:
         info["route"] = routes[:3]
+    if re.search(r"\banim|" + "|".join(r"\b%s" % w for w in MOVES), low):
+        info["style"] = ("CARTOON, as asked: strong poses, squash and stretch, big overlap, snappy timing and holds; physics is not checked." if re.search(CARTOON, low, re.I) else
+                         "REALISTIC (also when no style is named): real weight, real timing, small overshoot, no squash and stretch, nothing snappy.")
+    skills = [name for words, name in JOB_SKILLS if re.search(words, low)][:2]
+    if skills:
+        info["open_skills"] = "Open now, if this app has them: " + ", ".join(skills)
+    if _job["unchecked"]:
+        info["unfinished_check"] = "The last animation was not checked yet: maya_check_quality."
+    if _job["learned"] and "style" in info:
+        info["avoid_this_time"] = ["%s. %s" % (p, x) for p, x in list(_job["learned"].items())[-6:]]  # mistakes found in earlier work today
+    hint = _reference_hint(task)
+    if hint:
+        info["reference"] = hint
     try:
         plan = _plan("show")
         if isinstance(plan, dict) and any(s.get("status") == "pending" for s in plan.get("steps", []) if isinstance(s, dict)):
@@ -3251,7 +3956,8 @@ def _gap(a, b):
 def _body(who):
     """Bones used for measuring. Falls back to the controls when the bones have no known names."""
     words = {"foot": r"^(ankle|foot|.*foot$|.*ankle$|foot_[lr]$)", "toe": r"(toes?|ball)(_?[lr])?$", "hand": r"^(wrist|hand|.*hand$|.*wrist$)",
-             "head": r"^head", "chest": r"^(chest|spine_?0?[23])", "hips": r"^(root|hips|pelvis)", "elbow": r"^(elbow|.*forearm$|lowerarm)"}
+             "head": r"^head", "chest": r"^(chest|spine_?0?[23])", "hips": r"^(root|hips|pelvis)", "elbow": r"^(elbow|.*forearm$|lowerarm)",
+             "shoulder": r"^(shoulder|upperarm|arm$)", "knee": r"^(knee|calf|shin|lowerleg|leg$)", "thigh": r"^(hip$|thigh|upleg|upperleg)"}
     found = {}
     skinned = set()
     for skin in cmds.ls(type="skinCluster") or []:
@@ -3267,6 +3973,10 @@ def _body(who):
         for part, pattern in words.items():
             if re.search(pattern, base, re.I):
                 found.setdefault(part + ("_" + side if side else ""), path)
+    for side in "LR":
+        tip = cmds.listRelatives(found.get("toe_" + side) or [], children=True, type="joint", fullPath=True) if "toe_" + side in found else None
+        if tip:
+            found["tip_" + side] = tip[0]
     roles, _ = _roles(who)
     for part, role in (("foot", "ik_foot"), ("hand", "ik_hand")):
         for side in "LR":
@@ -3278,8 +3988,236 @@ def _body(who):
     return found
 
 
+WALKS = r"\b(walk|run|jog|sprint|sneak|march|limp|chal|daud)"
+CARTOON = r"\b(cartoon|toon|exaggerat|squash|stylis|stylized|funny walk|snappy)"
+LEAPS = r"\b(jump|flip|leap|hop|somersault|kood)"
+
+
+BODY_WEIGHT = ((0.50, "hips", "chest"), (0.08, "head", "head"), (0.10, "thigh_L", "knee_L"), (0.10, "thigh_R", "knee_R"), (0.06, "knee_L", "foot_L"),
+               (0.06, "knee_R", "foot_R"), (0.03, "elbow_L", "elbow_L"), (0.03, "elbow_R", "elbow_R"), (0.02, "hand_L", "hand_L"), (0.02, "hand_R", "hand_R"))
+
+
+def _weight_centre(tracks, count):
+    """Where the body's weight sits on every frame: trunk, head, arms and legs by their share of the weight."""
+    parts = [(w, tracks[a], tracks[b]) for w, a, b in BODY_WEIGHT if a in tracks and b in tracks]
+    if "hips" not in tracks or sum(w for w, _, _ in parts) < 0.5:
+        return None
+    total = sum(w for w, _, _ in parts)
+    return [[sum(w * (a[k][i] + b[k][i]) / 2.0 for w, a, b in parts) / total for i in range(3)] for k in range(count)]
+
+
+def _path_corners(frames, spots, size, rate):
+    """Frames where a path turns a hard corner while it is moving fast on both sides: a broken arc."""
+    steps, found = [[y - x for x, y in zip(a, b)] for a, b in zip(spots, spots[1:])], []
+    for i in range(1, len(steps)):
+        a, b = steps[i - 1], steps[i]
+        x, y = sum(c * c for c in a) ** 0.5, sum(c * c for c in b) ** 0.5
+        if min(x, y) > 0.045 * size * rate and sum(p * q for p, q in zip(a, b)) < 0.45 * x * y:
+            found.append(frames[i])
+    return found
+
+
+def _motion_faults(frames, tracks, up, size, fps, job=""):
+    """Every frame, every tracked part: what a lead animator sees on playback. Plain numbers, no Maya calls.
+    Returns the faults, and how far each part travels (as a share of the body height)."""
+    faults, count, toon = [], len(frames), bool(re.search(CARTOON, job, re.I))
+    if count < 4 or not size:
+        return faults, {}
+    flat, rate = [i for i in range(3) if i != up], 30.0 / max(fps, 1.0)
+    per = float(frames[1] - frames[0]) or 1.0
+    speed = {p: [0.0] + [_gap(a, b) / per for a, b in zip(t, t[1:])] for p, t in tracks.items()}
+    reach = {p: max(max(q[i] for q in t) - min(q[i] for q in t) for i in range(3)) / size for p, t in tracks.items()}
+    # 1 one part jumps for a single frame, then goes on as before
+    if per == 1:
+        jumps = {}
+        watch = dict(tracks)
+        if "head" in tracks and "chest" in tracks:
+            watch["head against the chest"] = [[h[i] - c[i] for i in range(3)] for h, c in zip(tracks["head"], tracks["chest"])]
+        for part, spots in watch.items():
+            v = [_gap(a, b) for a, b in zip(spots, spots[1:])]
+            for i in range(1, len(v) - 1):
+                if v[i] > 0.06 * size * rate and v[i] > 2.2 * max(v[i - 1], v[i + 1]):
+                    jumps.setdefault(part, []).append(frames[i + 1])
+        if sum(len(j) for j in jumps.values()) > max(8, 0.25 * count):
+            faults.append({"problem": "poses jump from key to key", "part": "whole body", "fix": "Fine while blocking in steps. For a finished clip set the keys to auto or spline tangents."})
+        else:
+            for part, at in jumps.items():
+                if part == "head" and "head against the chest" in jumps:
+                    continue
+                faults.append({"problem": "jumps in one frame", "part": part, "frames": _ranges(at),
+                               "fix": "Find the control that flips there. If the body turns over (flip, roll, cartwheel), a half Global or follow setting on the neck, head or arms flips with it: key it to 0 for the turn."})
+    # the arc of every part, one at a time
+    if per == 1:
+        for part, spots in tracks.items():
+            if part.split("_")[0] in ("hips", "chest", "head", "elbow", "hand", "knee", "foot"):
+                corners = _path_corners(frames, spots, size, rate)
+                if corners and len(corners) < 0.15 * count:
+                    faults.append({"problem": "broken arc: the path turns a hard corner", "part": part, "frames": _ranges(corners),
+                                   "fix": "Smooth the path with one clean curve (spline tangents, or take out the key that breaks it). Fine only where something is hit."})
+    # 2 under the floor, against the height this part has while it stands
+    for part, spots in tracks.items():
+        if part.split("_")[0] not in ("foot", "toe", "tip"):
+            continue
+        rest = sorted(p[up] for p, v in zip(spots, speed[part]) if v < 0.0035 * size)
+        if len(rest) >= 4:
+            level = rest[len(rest) // 2]
+            under = [f for f, p in zip(frames, spots) if p[up] < level - 0.007 * size]
+            if under:
+                faults.append({"problem": "goes under the floor", "part": part, "frames": _ranges(under), "deepest": round(level - min(p[up] for p in spots), 2),
+                               "fix": "Lift the IK foot on these frames, or roll less."})
+    # broken-looking body: limbs that stretch, knees that bend the wrong way, a back or neck folded too far
+    for side in "LR":
+        for a, b, name in (("thigh", "knee", "upper leg"), ("knee", "foot", "lower leg"), ("shoulder", "elbow", "upper arm"), ("elbow", "hand", "forearm")):
+            one, two = tracks.get("%s_%s" % (a, side)), tracks.get("%s_%s" % (b, side))
+            if one and two and not toon:
+                long = [_gap(p, q) for p, q in zip(one, two)]
+                usual = sorted(long)[count // 2] or 1.0
+                off = [f for f, v in zip(frames, long) if abs(v / usual - 1) > 0.06]
+                if off:
+                    faults.append({"problem": "the %s stretches or shrinks" % name, "part": side, "frames": _ranges(off),
+                                   "fix": "The hand or foot is out of reach: bring the hips or the IK control closer, or turn stretch off."})
+        limb = [tracks.get("%s_%s" % (p, side)) for p in ("thigh", "knee", "foot")]
+        if all(limb) and all(p in tracks for p in ("thigh_L", "thigh_R", "hips", "chest")):
+            wrong = []
+            for k in range(count):
+                wide = [x - y for x, y in zip(tracks["thigh_L"][k], tracks["thigh_R"][k])]
+                tall = [x - y for x, y in zip(tracks["chest"][k], tracks["hips"][k])]
+                front = [wide[1] * tall[2] - wide[2] * tall[1], wide[2] * tall[0] - wide[0] * tall[2], wide[0] * tall[1] - wide[1] * tall[0]]
+                long = sum(x * x for x in front) ** 0.5 or 1.0
+                a, b, c = (t[k] for t in limb)
+                line = [y - x for x, y in zip(a, c)]
+                along = sum((b[i] - a[i]) * line[i] for i in range(3)) / max(sum(x * x for x in line), 1e-9)
+                off = [b[i] - a[i] - line[i] * along for i in range(3)]  # a bent knee points forward, or up to the chest when the leg is raised
+                trunk = sum(x * x for x in tall) ** 0.5 or 1.0
+                if sum(x * y for x, y in zip(off, front)) / long + max(0.0, sum(x * y for x, y in zip(off, tall)) / trunk) < -0.03 * size:
+                    wrong.append(frames[k])
+            if wrong:
+                faults.append({"problem": "the knee bends the wrong way", "part": "knee_" + side, "frames": _ranges(wrong), "fix": "Move the knee aim (pole) control back in front of the leg."})
+    if all(p in tracks for p in ("hips", "chest", "head")):
+        folded = []
+        for k in range(count):
+            low_part = [x - y for x, y in zip(tracks["chest"][k], tracks["hips"][k])]
+            top_part = [x - y for x, y in zip(tracks["head"][k], tracks["chest"][k])]
+            both = (sum(x * x for x in low_part) * sum(x * x for x in top_part)) ** 0.5 or 1.0
+            if sum(x * y for x, y in zip(low_part, top_part)) / both < 0.17:  # more than about 80 degrees
+                folded.append(frames[k])
+        if folded:
+            faults.append({"problem": "back and neck fold too far, it looks broken", "part": "chest and head", "frames": _ranges(folded), "fix": "Share the bend between hips, spine, neck and head."})
+    # 3 a hand inside a leg
+    for side in "LR":
+        hand = tracks.get("hand_" + side)
+        for leg in "LR":
+            limb = [tracks.get("%s_%s" % (p, leg)) for p in ("thigh", "knee", "foot")]
+            if not hand or not all(limb):
+                continue
+            inside = []
+            for i, spot in enumerate(hand):
+                for a, b in ((limb[0][i], limb[1][i]), (limb[1][i], limb[2][i])):
+                    line = [y - x for x, y in zip(a, b)]
+                    along = max(0.0, min(1.0, sum((spot[k] - a[k]) * line[k] for k in range(3)) / max(sum(x * x for x in line), 1e-9)))
+                    if _gap(spot, [a[k] + line[k] * along for k in range(3)]) < 0.03 * size:
+                        inside.append(frames[i])
+                        break
+            if inside:
+                faults.append({"problem": "hand may be inside the leg", "part": "hand_%s, leg_%s" % (side, leg), "frames": _ranges(inside), "fix": "Look with maya_view_sheet, then move the upper arm outward."})
+    # 4 faster than a person can move the hand (about 12.5 m/s at 1.8 m)
+    for side in "" if toon else "LR":
+        fast = [f for f, v in zip(frames, speed.get("hand_" + side, [])) if v > 0.232 * size * rate]
+        if fast:
+            faults.append({"problem": "moves faster than a person can", "part": "hand_" + side, "frames": _ranges(fast), "fix": "Start the swing earlier or make it smaller, unless the style wants it."})
+    # 5 off the ground: gravity and push
+    lows = [min(tracks[p][i][up] for p in tracks if p.split("_")[0] in ("toe", "foot")) if any(p.split("_")[0] in ("toe", "foot") for p in tracks) else 0 for i in range(count)]
+    ground = sorted(lows)[count // 10]
+    centre, air, i = _weight_centre(tracks, count), [], 0
+    while i < count:
+        if lows[i] > ground + 0.03 * size:
+            j = i
+            while j + 1 < count and lows[j + 1] > ground + 0.03 * size:
+                j += 1
+            if j - i >= 5 and i > 1 and j < count - 1:
+                air.append((i, j))
+            i = j
+        i += 1
+    real = 9.81 / 1.75 * size  # gravity, in units per second squared, for a body of this height
+    if centre and not toon:
+        for a, b in air:
+            n, span = b - a, _ranges(frames[a:b + 1])
+            high = [c[up] for c in centre[a:b + 1]]
+            # best parabola through all flight frames: x runs from -1 to 1
+            xs = [2.0 * k / n - 1 for k in range(n + 1)]
+            m, x2, x4 = n + 1.0, sum(x * x for x in xs), sum(x ** 4 for x in xs)
+            y0, y1, y2 = sum(high), sum(x * y for x, y in zip(xs, high)), sum(x * x * y for x, y in zip(xs, high))
+            bend = (m * y2 - x2 * y0) / (m * x4 - x2 * x2)
+            base, slope = (y0 - bend * x2) / m, y1 / x2
+            fall = -8.0 * bend / (n * per) ** 2 * fps ** 2
+            if fall < 0.6 * real:
+                faults.append({"problem": "floats: falls with %d%% of real gravity" % max(0, round(100 * fall / real)), "part": "whole body", "frames": span,
+                               "fix": "Fewer frames in the air, or a higher jump: height decides air time."})
+            elif fall > 1.7 * real:
+                faults.append({"problem": "falls with %d%% of real gravity" % round(100 * fall / real), "part": "whole body", "frames": span,
+                               "fix": "More frames in the air, or a lower jump."})
+            bump = max(abs(y - (base + slope * x + bend * x * x)) for x, y in zip(xs, high))
+            if bump > 0.032 * size:
+                faults.append({"problem": "the path in the air is not one clean arc", "part": "whole body", "frames": span, "off_by": round(bump, 1),
+                               "fix": "In the air nothing can push: hips follow one arc up and down, with no extra keys that lift or drop them."})
+            drift = max(_gap([centre[k][q] for q in flat], [centre[a][q] + (centre[b][q] - centre[a][q]) * (k - a) / float(n) for q in flat]) for k in range(a, b + 1))
+            if drift > 0.07 * size:
+                faults.append({"problem": "changes direction or speed in the air", "part": "whole body", "frames": span, "fix": "Travel at one constant speed from take-off to landing."})
+            before, after = centre[a - 1][up] - centre[a - 2][up], centre[a + 1][up] - centre[a][up]
+            if after > 0.015 * size * rate and before < 0.45 * after:
+                faults.append({"problem": "push is weaker than the jump", "part": "hips", "frames": _ranges([frames[a - 2], frames[a - 1], frames[a]]),
+                               "fix": "Let the hips speed up all the way to take-off, reaching the flying speed as the feet leave."})
+            touch = next((k for k in range(b + 1, count) if lows[k] < ground + 0.01 * size), None)
+            if touch and touch + 4 < count and centre[b - 1][up] - centre[b][up] > 0.02 * size * rate and min(c[up] for c in centre[touch:touch + 9]) > centre[touch][up] - 0.02 * size:
+                faults.append({"problem": "lands without weight", "part": "hips", "frames": _ranges([frames[b]]),
+                               "fix": "Let the hips go on sinking 4 to 6 frames after contact, chest and head later."})
+        # standing still with the weight outside the feet: a person would fall over
+        fall_over = []
+        for k in range(1, count):
+            down = [tracks[p][k] for p in tracks if p.split("_")[0] in ("foot", "toe", "tip") and tracks[p][k][up] < ground + 0.06 * size]
+            if len(down) >= 2 and _gap(centre[k], centre[k - 1]) / per < 0.0016 * size:
+                outside = max(max(min(p[q] for p in down) - centre[k][q], centre[k][q] - max(p[q] for p in down)) for q in flat)
+                if outside > 0.05 * size:
+                    fall_over.append(frames[k])
+        fall_over = [f for run in _runs(fall_over) if len(run) >= 5 for f in run]
+        if fall_over:
+            faults.append({"problem": "out of balance: the weight is not over the feet", "part": "hips", "frames": _ranges(fall_over), "fix": "Move the hips so the body's weight sits over the feet that carry it."})
+    # 6 robotic: frozen body, mirrored arms
+    big = [p for p in tracks if reach[p] > 0.03]
+    if big:
+        dead = [f for k, f in enumerate(frames[1:], 1) if all(speed[p][k] < 0.0003 * size for p in tracks)]
+        runs = _runs(dead)
+        moving = [f for k, f in enumerate(frames[1:], 1) if any(speed[p][k] > 0.004 * size for p in tracks)]
+        held = [r for r in runs if len(r) >= 4 and moving and moving[0] < r[0] and r[-1] < moving[-1]]
+        if held:
+            faults.append({"problem": "whole body freezes in the middle", "part": "whole body", "frames": _ranges([f for r in held for f in r]), "fix": "Keep a moving hold: hips, chest and head settle at different times."})
+    left, right = tracks.get("hand_L"), tracks.get("hand_R")
+    if left and right and reach["hand_L"] > 0.15 and reach["hand_R"] > 0.15:
+        a, b = speed["hand_L"], speed["hand_R"]
+        if sum(abs(x - y) for x, y in zip(a, b)) < 0.05 * sum(a):
+            faults.append({"problem": "left and right move as exact copies", "part": "arms", "fix": "Give one side 1 to 3 frames of delay and a slightly different size."})
+    # 7 it does not do what was asked
+    steps = {p[-1]: reach[p] for p in reach if p.startswith("foot_")}
+    if re.search(WALKS, job, re.I) and steps and count > 12 and min(steps.values()) < 0.05:
+        faults.append({"problem": "asked for a walk or run, but the feet do not step", "part": ", ".join("foot_" + k for k, v in steps.items() if v < 0.05), "fix": "Animate hips and feet first, then the rest."})
+    if re.search(LEAPS, job, re.I) and steps and count > 12 and max(lows) <= ground + 0.03 * size:
+        faults.append({"problem": "asked for a jump, but the feet never leave the floor together", "part": "feet", "fix": "Animate hips and feet first, then the rest."})
+    return faults, {p: round(v * 100) for p, v in sorted(reach.items(), key=lambda x: -x[1])}
+
+
+def _runs(numbers):
+    """1 2 3 7 8 -> [[1, 2, 3], [7, 8]]"""
+    out = []
+    for n in numbers:
+        if out and n - out[-1][-1] <= 1.0001:
+            out[-1].append(n)
+        else:
+            out.append([n])
+    return out
+
+
 def _check_quality(character=None, start=None, end=None, loop=False):
-    """Foot sliding, hands inside the body or head, hinge joints bending sideways, pops, hidden keys and loop ends."""
+    """Every frame: jumps, floor, hands, gravity, frozen or mirrored motion, foot sliding, hands inside the body or head, hinge joints bending sideways, pops, hidden keys and loop ends."""
     who = _character(character)
     start = cmds.playbackOptions(query=True, minTime=True) if start is None else start
     end = cmds.playbackOptions(query=True, maxTime=True) if end is None else end
@@ -3287,18 +4225,19 @@ def _check_quality(character=None, start=None, end=None, loop=False):
         raise ValueError("The end frame must be after the start frame.")
     began, issues, skipped = time.time(), [], []
     body = _body(who)
-    step = max(1, int((end - start) // 240) + 1)
+    step = int((end - start) // 480) + 1  # every frame, up to 480 in one check
     wanted = [start + i * step for i in range(int((end - start) / step) + 1)]
     up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
     flat = [i for i in range(3) if i != up]
     seen, order = {}, sorted(range(len(wanted)), key=lambda i: (i % 4 != 0, i % 2 != 0, i))  # coarse first, so a slow rig is still covered
     with _visit_frames():
         for i in order:
-            if time.time() - began > 10:
-                skipped.append("%d of %d frames (heavy rig, stopped after 10 seconds)" % (len(wanted) - len(seen), len(wanted)))
+            if time.time() - began > 18:
+                skipped.append("%d of %d frames (heavy rig, stopped after 18 seconds): check again in two halves" % (len(wanted) - len(seen), len(wanted)))
                 break
             cmds.currentTime(wanted[i])
             seen[wanted[i]] = {part: _place(node) for part, node in body.items()}
+    visited = time.time() - began
     frames = sorted(seen)
     tracks = {part: [seen[f][part] for f in frames] for part in body}
     size = 0.0
@@ -3343,6 +4282,13 @@ def _check_quality(character=None, start=None, end=None, loop=False):
                     issues.append({"problem": "hand may be inside the body", "part": "hand_" + side, "frames": _ranges(inside), "fix": "Look with maya_view_sheet, then move the hand away from the body."})
     else:
         skipped.append("feet and hands (the head or foot bones were not recognised)")
+    if step > 1:
+        skipped.append("every %d. frame only: check again in parts of 480 frames" % step)
+    even = [f for i, f in enumerate(frames) if i == 0 or abs(f - frames[i - 1] - step) < 1e-6]
+    faults, moves = _motion_faults(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"]) if len(even) == len(frames) else ([], {})
+    issues = faults + issues
+    if len(frames) >= 3:
+        _note_frame_cost(visited, len(frames))
     roles, _ = _roles(who)
     for role in ("fk_elbow_L", "fk_elbow_R", "fk_knee_L", "fk_knee_R"):
         control = roles.get(role)
@@ -3357,6 +4303,14 @@ def _check_quality(character=None, start=None, end=None, loop=False):
         if side_way:
             issues.append({"problem": "hinge joint bends sideways", "part": _short(control), "axes": side_way, "main_axis": main,
                            "fix": "Keep the bend on rotate%s; turn the limb with the control above it." % main})
+    same = {}  # curves that share exactly the same key frames
+    for curve in cmds.keyframe(who["controls"], query=True, name=True) or []:
+        times = tuple(cmds.keyframe(curve, query=True, timeChange=True, time=(start, end)) or [])
+        if len(times) >= 3 and len(times) < 0.5 * (end - start):
+            same[times] = same.get(times, 0) + 1
+    if sum(same.values()) >= 12 and max(same.values()) > 0.5 * sum(same.values()):
+        issues.append({"problem": "no overlap: most controls are keyed on the same frames, so everything starts and stops together", "part": "whole body",
+                       "fix": "Give delay where it belongs: hips lead, chest 1 to 3 frames later, head 2 to 4, elbow 1 to 2 after the shoulder, wrist 2 to 3, fingers, cloth and tail last. Keep contacts (feet, a hit) on their frames."})
     pops = _check_animation(who["controls"], start, end)
     for p in pops["issues"][:12]:
         issues.append({"problem": p["issue"], "part": "%s.%s" % (_short(p["node"]), p["attribute"]), "frames": p["frames"], "fix": "maya_fix_animation on this control, or fix the key."})
@@ -3373,16 +4327,117 @@ def _check_quality(character=None, start=None, end=None, loop=False):
             issues.append({"problem": "loop does not close", "part": ", ".join(off[:8]) + (" and %d more" % (len(off) - 8) if len(off) > 8 else ""),
                            "fix": "First and last frame must match, except the travel direction of a moving cycle."})
     keyed = len(cmds.keyframe(who["controls"], query=True, name=True) or [])
-    return {"character": who["name"], "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
+    if issues:
+        _job["rounds"] += 1
+        for item in issues:  # kept until Maya closes, never written to disk: the next job starts with it
+            _job["learned"][re.sub(r"\d+%", "too little or too much", item["problem"])] = item["fix"]
+        after = ("Not done. Fix the clear ones on the controls, then run this check again." if _job["rounds"] < 4 else
+                 "Fourth round with faults left: stop here and tell the person exactly what is still wrong.")
+    else:
+        _job.update(unchecked=False, rounds=0)
+        after = "The numbers are clean. Now look before you say it is done: maya_view_sheet with motion=[first, last frame] shows the whole motion and the path of every part; then the key poses."
+    return {"next": after, "character": who["name"], "moves_percent_of_height": moves, "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
             "issues": issues[:30], "passed": not issues, "not_checked": skipped, "seconds": round(time.time() - began, 1),
-            "note": "Measured, not seen: 'may be' items need a look. Fix clear mistakes on the controls, then check again."}
+            "note": "Measured, not seen: 'may be' items need a look."}
 
 
-def _view_sheet(frames=None, character=None, views=None):
+def _motion_sheet(who, span):
+    """The whole motion in one small picture, drawn from measured positions: the body as sticks on the frames that matter,
+    and below it the path of every main part, one dot per frame. The scene, the view and the time are not touched."""
+    _, QtGui, _, _ = _qt()
+    start, end = min(span), max(span)
+    body, step = _body(who), int((max(span) - min(span)) // 240) + 1
+    frames = [start + i * step for i in range(int((end - start) / step) + 1)]
+    if len(frames) < 3 or "hips" not in body:
+        raise ValueError("A motion sheet needs at least three frames and a character whose hips are known.")
+    tracks = {part: [] for part in body}
+    with _visit_frames():
+        for f in frames:
+            cmds.currentTime(f)
+            for part, node in body.items():
+                tracks[part].append(_place(node))
+    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
+    across = [1.0, 0.0, 0.0]
+    for pair in ("thigh", "shoulder", "foot"):
+        if pair + "_L" in tracks and pair + "_R" in tracks:
+            across = [a - b for a, b in zip(tracks[pair + "_L"][0], tracks[pair + "_R"][0])]
+            break
+    ahead = [-across[2], 0.0, across[0]] if up == 1 else [across[1], -across[0], 0.0]  # where the character looks
+    long = sum(a * a for a in ahead) ** 0.5 or 1.0
+    ahead = [a / long for a in ahead]
+    flat = {p: [(-sum(a * b for a, b in zip(q, ahead)), -q[up]) for q in t] for p, t in tracks.items()}  # looks to the left, like a side view
+    # frames for the poses: equal shares of all movement, so fast parts get more poses
+    total, sums = 0.0, [0.0]
+    for i in range(1, len(frames)):
+        total += sum(_gap(t[i], t[i - 1]) for t in tracks.values())
+        sums.append(total)
+    picks = sorted(set([0, len(frames) - 1] + [min(range(len(frames)), key=lambda i: abs(sums[i] - total * k / 13.0)) for k in range(1, 13)]))
+    wide, tall = 1400, 800
+    sheet = QtGui.QImage(wide, tall, QtGui.QImage.Format_RGB32)
+    sheet.fill(QtGui.QColor(24, 26, 30))
+    painter = QtGui.QPainter(sheet)
+    painter.setRenderHint(QtGui.QPainter.Antialiasing)
+    painter.setFont(_font(QtGui, 13, 500))
+    low, high = max(q[1] for t in flat.values() for q in t), min(q[1] for t in flat.values() for q in t)
+    cell = wide / float(len(picks))
+    reach = max(max(abs(t[i][0] - flat["hips"][i][0]) for t in flat.values()) for i in picks) or 1.0
+    scale = min(330.0 / max(low - high, 1e-3), cell * 0.62 / reach)
+    sticks = [("hips", "chest", None), ("chest", "head", None)] + [(a + "_" + s, b + "_" + s, s) for s in "LR" for a, b in
+              (("shoulder", "elbow"), ("elbow", "hand"), ("thigh", "knee"), ("knee", "foot"), ("foot", "toe"))]
+    tint = {None: QtGui.QColor(240, 240, 240), "L": QtGui.QColor(90, 170, 255), "R": QtGui.QColor(255, 150, 80)}
+    for column, i in enumerate(picks):
+        middle, base = cell * (column + 0.5), 375.0
+        spot = lambda q: (int(middle + (q[0] - flat["hips"][i][0]) * scale), int(base + (q[1] - low) * scale))
+        painter.setPen(QtGui.QPen(QtGui.QColor(80, 80, 80), 1))
+        painter.drawLine(int(cell * column) + 3, int(base), int(cell * (column + 1)) - 3, int(base))
+        for a, b, side in sticks:
+            if a in flat and b in flat:
+                painter.setPen(QtGui.QPen(tint[side], 3))
+                painter.drawLine(*(spot(flat[a][i]) + spot(flat[b][i])))
+        if "head" in flat:
+            painter.setPen(QtGui.QPen(tint[None], 3))
+            x, y = spot(flat["head"][i])
+            painter.drawEllipse(x - 5, y - 5, 10, 10)
+        painter.setPen(QtGui.QColor(255, 255, 255))
+        painter.drawText(int(cell * column) + 6, 20, "%g" % frames[i])
+    parts = [p for p in ("hips", "chest", "head", "hand_L", "hand_R", "elbow_L", "elbow_R", "knee_L", "knee_R", "foot_L", "foot_R") if p in flat][:12]
+    cell = wide / 6.0
+    for n, part in enumerate(parts):
+        track, left, top = flat[part], cell * (n % 6), 395 + 200 * (n // 6)
+        x0, x1, y0, y1 = min(q[0] for q in track), max(q[0] for q in track), min(q[1] for q in track), max(q[1] for q in track)
+        zoom = min((cell - 30) / max(x1 - x0, 1e-3), 160 / max(y1 - y0, 1e-3), 400.0 / max(low - high, 1e-3))
+        at = lambda q: (int(left + cell / 2 + (q[0] - (x0 + x1) / 2) * zoom), int(top + 108 + (q[1] - (y0 + y1) / 2) * zoom))
+        for i in range(1, len(track)):
+            painter.setPen(QtGui.QPen(QtGui.QColor.fromHsv(int(280.0 * i / len(track)), 200, 255), 2))
+            painter.drawLine(*(at(track[i - 1]) + at(track[i])))
+            x, y = at(track[i])
+            painter.drawEllipse(x - 1, y - 1, 3, 3)
+        painter.setPen(QtGui.QColor(255, 255, 255))
+        painter.drawText(int(left) + 8, int(top) + 16, part)
+    painter.end()
+    folder = tempfile.mkdtemp(prefix="wrapline_")
+    try:
+        path = os.path.join(folder, "motion.png")
+        sheet.save(path)
+        with open(path, "rb") as handle:
+            data = base64.b64encode(handle.read()).decode("ascii")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    return {"png_base64": data, "character": who["name"], "frames": [frames[i] for i in picks],
+            "how_to_read": "Top: side view poses, left side blue, right side orange. Below: the path of each part, a dot per frame, red first, violet last. "
+                           "Look at every path: clean curves, dots wide apart where fast and close together where slow, no corner, no stop everywhere at once."}
+
+
+def _view_sheet(frames=None, character=None, views=None, motion=None, nodes=None):
     """One small picture: rows are frames, columns are front, side, back and the game camera."""
     QtC, QtGui, QtW, _ = _qt()
-    who = _character(character)
-    frames = [float(f) for f in (frames or [cmds.currentTime(query=True)])][:3]
+    things = cmds.ls(nodes or [], long=True, objectsOnly=True) or []
+    if nodes and not things:
+        raise ValueError("Not in the scene: %s" % ", ".join(nodes[:5]))
+    who = {"name": ", ".join(_short(t) for t in things[:4]), "top": ""} if things else _character(character)
+    if motion and len(motion) == 2:
+        return _motion_sheet(who, [float(f) for f in motion])
+    frames = [float(f) for f in (frames or [cmds.currentTime(query=True)])][:6]
     panel = next((p for p in [cmds.getPanel(withFocus=True)] + (cmds.getPanel(visiblePanels=True) or [])
                   if p and cmds.getPanel(typeOf=p) == "modelPanel"), None)
     if not panel:
@@ -3390,22 +4445,31 @@ def _view_sheet(frames=None, character=None, views=None):
     games = [c for c in (cmds.listRelatives(cmds.ls(type="camera") or [], parent=True, fullPath=True) or [])
              if _short(c) not in ("persp", "top", "front", "side", "bottom", "back", "left")]
     views = [v for v in (views or ["front", "side", "back", "camera"]) if v in ("front", "side", "back") or (v == "camera" and games)] or ["front"]
-    cell, picks = 300, cmds.ls(selection=True, long=True) or []
+    cell, picks = 300 if len(frames) <= 3 else 220, cmds.ls(selection=True, long=True) or []
     old_camera = cmds.modelEditor(panel, query=True, camera=True)
     shown = {f: cmds.modelEditor(panel, query=True, **{f: True}) for f in ("nurbsCurves", "joints", "locators", "ikHandles", "grid", "cameras", "handles")}
     folder, made, cells = tempfile.mkdtemp(prefix="wrapline_"), [], []
     visit = _visit_frames(draw=True)
     visit.__enter__()
+    alone, sets = False, set(cmds.ls(type="objectSet") or [])
     try:
+        tops = things or ["|" + who["top"].lstrip("|")]
+        if (not cmds.isolateSelect(panel, query=True, state=True) and cmds.objExists(tops[0])
+                and (things or cmds.listRelatives(tops[0], allDescendents=True, type="mesh"))):  # only this character in the picture
+            cmds.isolateSelect(panel, state=1)
+            alone = True
+            for top in tops:
+                cmds.isolateSelect(panel, addDagObject=top)
         cmds.select(clear=True)
         cmds.modelEditor(panel, edit=True, nurbsCurves=False, joints=False, locators=False, ikHandles=False, grid=False, cameras=False, handles=False)
         z_up = cmds.upAxis(query=True, axis=True) == "z"
-        joints = [b for b in _body(who).values()]
+        joints = [] if things else [b for b in _body(who).values()]
         camera = cmds.camera(orthographic=True, name="wraplineView")[0]
         made.append(camera)
         for row, frame in enumerate(frames):
             cmds.currentTime(frame)
-            spots = [cmds.xform(j, query=True, worldSpace=True, translation=True) for j in joints] or [[0, 0, 0], [0, 180, 0]]
+            box = cmds.exactWorldBoundingBox(things) if things else None
+            spots = [box[:3], box[3:]] if box else [cmds.xform(j, query=True, worldSpace=True, translation=True) for j in joints] or [[0, 0, 0], [0, 180, 0]]
             low, high = [min(p[i] for p in spots) for i in range(3)], [max(p[i] for p in spots) for i in range(3)]
             mid = [(a + b) / 2.0 for a, b in zip(low, high)]
             wide = max(max(b - a for a, b in zip(low, high)) * 1.35, 1.0)
@@ -3445,6 +4509,12 @@ def _view_sheet(frames=None, character=None, views=None):
         with open(out, "rb") as handle:
             data = base64.b64encode(handle.read()).decode("ascii")
     finally:
+        if alone:
+            try:
+                cmds.isolateSelect(panel, state=0)
+                made += [n for n in cmds.ls(type="objectSet") or [] if n not in sets and "ViewSelectedSet" in n]
+            except Exception:
+                pass
         try:
             cmds.modelEditor(panel, edit=True, camera=old_camera, **shown)
         except Exception:
@@ -3591,7 +4661,6 @@ def _check_rig(what="roles", character=None, skin=None, frames=None, max_influen
 def _fix_skin(skin, fix, vertices=None, max_influences=4, confirmed=False):
     """Measured skin fixes, as one undo step. Refused while Safety is on."""
     if _lock_on():
-        _tell_locked([skin])
         raise ValueError(LOCKED)
     if not cmds.objExists(skin) or cmds.nodeType(skin) != "skinCluster":
         raise ValueError("%s is not a skin cluster. maya_check_rig what=skin lists them." % skin)
@@ -3666,8 +4735,10 @@ def _perform(request):
         "get_attributes": _get_attributes,
         "get_animation": _get_animation,
         "set_keyframes": _set_keyframes,
+        "write_animation": _write_animation,
         "preview_frames": _preview_frames,
         "check_scene": _check_scene,
+        "check_asset": _check_asset,
         "backup": _backup,
         "undo": _undo,
         "plan": _plan,
@@ -3695,11 +4766,55 @@ def _perform(request):
     return actions[action](**args)
 
 
+def _plain_error(exc):
+    """What went wrong in one line; the long version only for a fault in this tool itself."""
+    if isinstance(exc, (ValueError, RuntimeError)) and str(exc).strip():
+        return str(exc).strip()
+    return "%s: %s\n%s" % (type(exc).__name__, exc, "".join(traceback.format_tb(exc.__traceback__)[-2:]))
+
+
+def _script_error(exc, code):
+    """A script's mistake: the line it is on, and what Maya said."""
+    if isinstance(exc, SyntaxError):
+        return "Line %s: %s\nSyntaxError: %s" % (exc.lineno, (exc.text or "").strip(), exc.msg)
+    lines, shown = code.splitlines(), []
+    for step in traceback.extract_tb(exc.__traceback__):
+        if step.filename == SCRIPT_NAME:
+            shown.append("Line %d: %s" % (step.lineno, lines[step.lineno - 1].strip()[:160] if 0 < step.lineno <= len(lines) else ""))
+    return "\n".join(shown[-4:] + ["%s: %s" % (type(exc).__name__, str(exc).strip()[:1500])])
+
+
+_job = {"task": "", "unchecked": False, "rounds": 0, "learned": {}}  # what was asked, and whether the animation was checked since the last change
+MODELS = re.compile(r"\bpoly(?!Evaluate|Info|ListComponentConversion|ColorPerVertex|UVOverlap|Select|Options)[A-Z]\w+\s*\(")
+SHADES = re.compile(r"shadingNode|colorSpace|fileTextureName|\bhyperShade\s*\(")
+ANIMATES = re.compile(r"setKeyframe|pasteKey|cutKey|keyTangent|\bkeyframe\s*\([^)]*(edit|\be)\s*=\s*True")
+
+
+def _after_change(request, data):
+    """Remember that animation changed, and say in the reply that the job is not finished until it was checked."""
+    action = request.get("action")
+    if not isinstance(data, dict) or action not in ("python", "set_keyframes", "write_animation", "fix", "animo"):
+        return data
+    if data.get("error"):
+        if "undone" in str(data["error"]):
+            data["next"] = "That step was undone. If earlier steps of this job make no sense without it, take them out too with maya_undo, and tell the person."
+        return data
+    if action != "python" or (data.get("changed", {}).get("scene_edited") and ANIMATES.search(str(request.get("code", "")))):
+        _job["unchecked"] = True
+        data["next"] = "Not finished: when the parts are in, run maya_check_quality on the frames you animated. It plays every frame."
+    elif action == "python" and data.get("changed", {}).get("scene_edited"):
+        code = str(request.get("code", ""))
+        kind = "model" if MODELS.search(code) else "textures" if SHADES.search(code) else None
+        if kind:
+            data["next"] = "When this part is ready: maya_check_asset what=%s, fix, check again." % kind
+    return data
+
+
 def _safe_handle(request):
     try:
-        return {"ok": True, "data": _handle(request)}
-    except BaseException:
-        return {"ok": False, "error": traceback.format_exc()}
+        return {"ok": True, "data": _after_change(request, _handle(request))}
+    except BaseException as exc:
+        return {"ok": False, "error": _plain_error(exc)}
 
 
 START_WAIT = 10  # seconds for Maya to pick a command up
@@ -3715,6 +4830,8 @@ def _status():
     tool_run = {k: v for k, v in _tool_state.items() if k in ("state", "tool", "button", "seconds", "error", "maya_says") and v not in (None, [])}
     if _tool_state.get("state") == "running":
         tool_run["seconds"] = int(time.time() - _tool_state.get("started", time.time()))
+    if last and last.get("action") == "tool_run":
+        last = {"action": "tool_run", "ok": last["ok"]}  # tool_run below has the real state
     return {"bridge_version": VERSION, "update_available": _latest[0], "running": running,
             "running_seconds": int(time.time() - since) if running else 0,
             "last_finished": last, "tool_run": tool_run, "delete_question": _delete_state.get("state")}
@@ -3983,7 +5100,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.7"
+VERSION = "1.5.8"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"

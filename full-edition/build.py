@@ -29,6 +29,8 @@ def once(text, old, new):
 version = json.loads(read(ROOT, ".claude-plugin", "plugin.json"))["version"]
 server = read(ROOT, "server", "index.js")
 plugin = read(ROOT, "maya", "claude_bridge.py")
+CRAFT = {n[:-3]: read(ROOT, "knowledge", n) for n in sorted(os.listdir(os.path.join(ROOT, "knowledge"))) if n.endswith(".md") and n != "README.md"}
+server = once(server, "const CRAFT = {};", "const CRAFT = %s;" % json.dumps(CRAFT, ensure_ascii=False))  # the offline copy of the craft pages
 if 'version: "%s"' % version not in server or 'VERSION = "%s"' % version not in plugin:
     sys.exit("build failed: versions in plugin.json, server and plug-in do not match (%s)" % version)
 
