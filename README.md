@@ -33,6 +33,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
+- **Craft knowledge:** public notes on [walks and runs, creatures, tentacles, modeling, game models, texturing, rigging and FX](knowledge), kept up to date for every version
 - **Quality checks:** measures foot sliding, hands going into the body, joints bending the wrong way, pops and loops that do not close, and shows a pose from all sides in one picture
 - **Runs locally:** Wrapline collects no data. It only reads public files from GitHub: the version number, and craft pages when a job needs one
 - **Windows and macOS**, Maya 2022 or newer
@@ -54,7 +55,7 @@ no account and no Wrapline server. The bridge listens only on your own computer
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
-The update notice downloads a small public version file from GitHub, and a modeling, texturing, rigging or FX job may read the matching public page of the [knowledge](knowledge) folder there. Nothing about you or your scene is sent. On Windows, switch both off with the button beside Check for updates in the Wrapline MCP menu.
+The update notice downloads a small public version file from GitHub, and a job may read the matching public page of the [knowledge](knowledge) folder there. Nothing about you or your scene is sent. On Windows, switch both off with the button beside Check for updates in the Wrapline MCP menu.
 Contact: support@wrapline.in
 
 ## What it can do
@@ -107,7 +108,8 @@ in a file on your computer, so work can continue in a later chat.
 
 © 2026 Ajoy Pal (Wrapline). All rights reserved. The Wrapline™ name and this logo are trademarks of
 Wrapline. The tool is free to use, but you may not modify, resell or redistribute the tool or the logo
-without written permission. See [LICENSE](LICENSE.md). Permission: support@wrapline.in
+without written permission. The notes in [knowledge](knowledge) may be read and used for your own work, not resold or
+republished. See [LICENSE](LICENSE.md). Permission: support@wrapline.in
 
 The user interface design is protected by copyright. You may not copy it or make a similar one without written permission. Wrapline may take legal action against violations.
 
@@ -139,6 +141,7 @@ The setup is built from [`full-edition/`](full-edition/) in this repo.
 | `full-edition/` | The one-click setup for Windows and Mac: `templates/` (setup scripts, read-me files) and `build.py` |
 | `version.json` | Current version, download links and "what's new"; the website reads it, and changing it starts the release robot |
 | `.github/workflows/release.yml` | The release robot: builds both zips and publishes the GitHub release |
+| `knowledge/` | The public craft notes, grouped by subject, with their sources; `index.json` lists the words for each page |
 | `docs/` | Release notes (used as the release description) and images |
 | `SECURITY.md` | How to report a problem |
 
