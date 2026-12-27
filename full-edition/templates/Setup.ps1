@@ -1,5 +1,5 @@
 # Wrapline MCP for Maya - one-click setup (Windows)
-param([switch]$Remove, [switch]$Repair, [switch]$Update, [switch]$KeepDownload, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
+param([switch]$Remove, [switch]$Repair, [switch]$Update, [switch]$KeepDownload, [switch]$LeaveAppsOpen, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
       [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -81,6 +81,101 @@ function Claude-ConfigDirs([switch]$All) {
     $real = @($cand | Where-Object { (Test-Path (Join-Path $_ 'Local State')) -or (Test-Path (Join-Path $_ 'Network')) -or (Test-Path (Join-Path $_ 'Cookies')) -or (Test-Path (Join-Path $_ 'Preferences')) })
     if ($real.Count -gt 0) { return $real }
     return $cand
+}
+function Get-OpenApps {
+    # The desktop apps that hold the old version in memory. Told apart from other programs of the same name by their folder.
+    $found = @()
+    foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {
+        $n = $p.ProcessName; $app = ''
+        if ($n -notmatch '^(maya|claude|chatgpt|codex)$') { continue }
+        $path = ''; try { $path = [string]$p.Path } catch {}
+        if ($n -eq 'maya') { $app = 'Maya' }
+        elseif ($n -eq 'claude') {
+            if ($path -match '\\AnthropicClaude\\|\\WindowsApps\\Claude_|\\Programs\\Claude\\|\\AppData\\Local\\Claude\\' -or (-not $path -and $p.MainWindowTitle -match 'Claude')) { $app = 'Claude' }
+        }
+        elseif ($path -match '\\WindowsApps\\OpenAI|\\Programs\\(ChatGPT|OpenAI)|\\AppData\\Local\\(ChatGPT|OpenAI)\\' -or (-not $path -and $p.MainWindowTitle -match 'ChatGPT|Codex')) { $app = 'ChatGPT' }
+        if ($app) { $found += [pscustomobject]@{ App = $app; Id = $p.Id; Path = $path } }
+    }
+    return $found
+}
+function Open-Names { return @(Get-OpenApps | ForEach-Object { $_.App } | Select-Object -Unique) }
+function Join-Names([string[]]$names) {
+    if ($names.Count -lt 2) { return [string]($names -join '') }
+    return (($names[0..($names.Count - 2)] -join ', ') + ' and ' + $names[-1])
+}
+function Wait-Closed([string]$app, [int]$seconds, [string]$label) {
+    $end = (Get-Date).AddSeconds($seconds)
+    while ((Get-Date) -lt $end) {
+        if ((Open-Names) -notcontains $app) { return $true }
+        Pulse $label 600
+    }
+    return ((Open-Names) -notcontains $app)
+}
+$script:wasOpen = @()
+$script:stillOpen = @()
+$script:exe = @{}
+function Close-Apps {
+    # Really closes Maya, Claude and ChatGPT, and says so only after looking again. Maya is only asked, never forced: it may hold unsaved work.
+    $open = @(Open-Names)
+    $script:wasOpen = $open
+    # remember which file to open again: the app itself, never one of its helpers; Microsoft Store apps are opened by their Start menu entry
+    $running = @(Get-OpenApps)
+    foreach ($app in @('Claude', 'ChatGPT')) {
+        $paths = @($running | Where-Object { $_.App -eq $app -and $_.Path } | ForEach-Object { $_.Path })
+        if ($paths -match '\\WindowsApps\\') { continue }
+        $main = @($paths | Where-Object { (Split-Path $_ -Leaf) -eq "$app.exe" -and $_ -notmatch '\\(bin|resources)\\' })
+        if ($main.Count) { $script:exe[$app] = $main[0] }
+    }
+    if ($open.Count -eq 0) { Say '  Maya, Claude and ChatGPT are not running. Good.' 'Green'; return }
+    Say ''
+    Say "  Open right now: $(Join-Names $open)" 'Yellow'
+    Say '  They keep the old version until they are closed.' 'DarkGray'
+    if ($LeaveAppsOpen) { $script:stillOpen = $open; return }
+    Say '  Save your work first. Then press Enter and this setup closes them. (Type S to leave them open.)' 'Cyan'
+    $a = ([string](Read-Host '  Enter = close them')).Trim()
+    if ($a -match '^[Ss]') { $script:stillOpen = $open; Say '  Left open. Close them yourself when the setup is finished.' 'Yellow'; return }
+    foreach ($app in @('Claude', 'ChatGPT')) {
+        if ($open -notcontains $app) { continue }
+        foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq $app })) { try { [void](Get-Process -Id $x.Id -ErrorAction Stop).CloseMainWindow() } catch {} }
+        if (-not (Wait-Closed $app 3 "Closing $app")) {
+            # the window is gone, but the app lives on beside the clock: end it there too (it has no work to save)
+            for ($try = 0; $try -lt 4 -and (Open-Names) -contains $app; $try++) {
+                foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq $app })) { try { Stop-Process -Id $x.Id -Force -ErrorAction Stop } catch {} }
+                [void](Wait-Closed $app 3 "Closing $app")
+            }
+        }
+    }
+    while ($open -contains 'Maya' -and (Open-Names) -contains 'Maya') {
+        foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Maya' })) { try { [void](Get-Process -Id $x.Id -ErrorAction Stop).CloseMainWindow() } catch {} }
+        Say '  Maya: if it asks whether to save, answer in the Maya window. It is never forced to close.' 'Cyan'
+        if (Wait-Closed 'Maya' $script:mayaWait 'Waiting for Maya') { break }
+        $a = ([string](Read-Host '  Maya is still open. Close it, then press Enter. (Type S to go on without closing it)')).Trim()
+        if ($a -match '^[Ss]') { break }
+    }
+    # helper programs of this tool that lost their app
+    Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
+    $script:stillOpen = @(Open-Names)
+    $closed = @($open | Where-Object { $script:stillOpen -notcontains $_ })
+    if ($closed.Count) { Say "  Closed: $(Join-Names $closed)" 'Green' }
+    if ($script:stillOpen.Count) { Say "  Still open: $(Join-Names $script:stillOpen). Close it yourself and open it again when the setup is finished." 'Yellow' }
+}
+$script:mayaWait = $(if ($env:WRAPLINE_MAYA_WAIT) { [int]$env:WRAPLINE_MAYA_WAIT } else { 60 })
+function Reopen-Apps {
+    # Claude and ChatGPT come back by themselves if the setup closed them. Returns the ones that started.
+    $back = @()
+    foreach ($app in @('Claude', 'ChatGPT')) {
+        if ($script:wasOpen -notcontains $app -or $script:stillOpen -contains $app) { continue }
+        try {
+            $id = ''
+            try { $id = [string](Get-StartApps | Where-Object { $_.Name -eq $app -or ($app -eq 'ChatGPT' -and $_.AppID -match '^OpenAI\.Codex_') } | Select-Object -First 1).AppID } catch {}
+            if ($script:exe[$app] -and (Test-Path $script:exe[$app])) { Start-Process -FilePath $script:exe[$app] -WorkingDirectory $env:USERPROFILE }
+            elseif ($id) { Start-Process "shell:AppsFolder\$id" }
+            else { continue }
+            for ($i = 0; $i -lt 12 -and (Open-Names) -notcontains $app; $i++) { Pulse "Opening $app" 700 }
+            if ((Open-Names) -contains $app) { $back += $app }
+        } catch {}
+    }
+    return $back
 }
 function Claude-Installed {
     if (Claude-ConfigDirs) { return $true }
@@ -217,9 +312,10 @@ try {
             catch { Say "      Could not finish: $what ($($_.Exception.Message))" 'Yellow'; [void]$problems.Add($what) }
         }
         # stop the helper programs that Claude / ChatGPT started from this tool's own folder, so the folder can be deleted
-        Step 'Stopping the tool in the background' {
+        Step 'Stopping this tool''s own helper program' {
             Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
             Start-Sleep -Milliseconds 700
+            if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) }) { throw 'it is still running' }
         }
         foreach ($d in (Claude-ConfigDirs -All)) {
             Step 'Removing it from Claude (settings file)' { Set-ClaudeConfig $d $node $server $false }
@@ -329,6 +425,7 @@ try {
     elseif ($mode -eq 'update') { Say '  Updating. This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
     else { Say '  This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
     Say '  A moving line and a progress bar show that it is still working.' 'DarkGray'
+    Close-Apps
 
     if ($mode -eq 'repair') {
         Stage 'Removing the old install first (Maya, Claude, ChatGPT and the tool folder)'
@@ -457,7 +554,7 @@ try {
             if ($okReg -and $okDir) { Say "      Checked: $d" 'DarkGray' } else { Say "      Not confirmed in: $d" 'Yellow' }
         }
         try { [System.IO.File]::WriteAllText((Join-Path $InstallDir 'claude_path.txt'), ((Claude-ConfigDirs) -join "`r`n") + "`r`n") } catch {}
-        [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.')
+        if ($script:stillOpen -contains 'Claude') { [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.') }
         if ($extFound -and -not $failed) { [void]$notes.Add('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.') }
     } elseif (Claude-Installed) {
         Say '      Claude is installed but has never been opened.' 'Yellow'
@@ -474,7 +571,7 @@ try {
         Set-CodexConfig $node $server $true
         if ((Test-Path (Join-Path $CodexDir 'config.toml')) -and ([IO.File]::ReadAllText((Join-Path $CodexDir 'config.toml')) -match 'mcp_servers\.wrapline_maya')) { Say "      Added to ChatGPT ($CodexDir)." 'Green' }
         else { Say "      Could not confirm it was added in $CodexDir" 'Yellow' }
-        [void]$notes.Add('ChatGPT: quit it completely and open it again.')
+        if ($script:stillOpen -contains 'ChatGPT') { [void]$notes.Add('ChatGPT: quit it completely and open it again.') }
     } else {
         Say '      The ChatGPT desktop app was not found.' 'Yellow'
         [void]$todo.Add('To use ChatGPT too (handy when one app hits its limit): install the ChatGPT desktop app from https://openai.com/chatgpt/download, open it once and sign in, then run this setup again.')
@@ -483,6 +580,10 @@ try {
     Say ''
     Say ('      ' + (Bar 1 1)) 'Green'
     Say $(if ($mode -eq 'repair') { '  Repair finished.' } elseif ($mode -eq 'update') { '  Update finished.' } else { '  Setup finished.' }) 'Green'
+    $back = @(Reopen-Apps)
+    if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' }
+    $mine = @($script:wasOpen | Where-Object { $_ -ne 'Maya' -and $script:stillOpen -notcontains $_ -and $back -notcontains $_ })
+    if ($mine.Count) { [void]$notes.Add("Open $(Join-Names $mine) again.") }
     Set-Title 'Wrapline MCP for Maya - finished'
     if ($todo.Count) {
         Say ''; Say '  STILL TO DO:' 'Yellow'

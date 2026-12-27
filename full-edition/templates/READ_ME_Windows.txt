@@ -22,7 +22,7 @@ SET UP (once, about 2 minutes)
   2. Double-click   1_START_HERE_Windows.bat
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
-  4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
+  4. The setup closes Claude and ChatGPT and opens them again. Open Maya again.
   5. At the end the setup deletes this download folder and the zip by itself (right after you press a key to close its window).
      It only does this for a normal download (a folder inside Downloads, Desktop or Temp). To keep a folder for sure,
      put an empty file named KEEP_THIS_FOLDER.txt in it or in any folder above it: the setup then never deletes anything there.

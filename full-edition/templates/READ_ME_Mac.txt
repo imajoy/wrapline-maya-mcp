@@ -18,7 +18,7 @@ SET UP (once, about 2 minutes)
      (if the Mac refuses: right-click it > Open > Open)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
-  4. Quit Claude / ChatGPT completely and open them again. Restart Maya.
+  4. The setup closes Claude and ChatGPT and opens them again. Open Maya again.
 
 EVERY TIME YOU USE IT
   1. Open Maya. Click  Wrapline MCP > Start bridge  (the dot beside the menu blinks green).

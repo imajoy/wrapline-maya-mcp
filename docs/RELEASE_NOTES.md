@@ -10,7 +10,7 @@ You need
 - Extract the zip first (right-click > Extract All) to any normal folder on any drive; Maya can be installed later and the setup run again
 
 After setup
-1. Quit Claude and ChatGPT completely and reopen them. Restart Maya.
+1. The setup closes and reopens Claude and ChatGPT for you. Open Maya again.
 2. In Maya choose Wrapline MCP > Start bridge (the dot blinks green).
 3. Say: check Maya
 
@@ -19,8 +19,8 @@ What's new
 - Much faster: writes a whole animation in one step, limits follow your scene's real speed, and Maya's manual can be searched in plain words
 - Checks every frame by itself after animating, with real physics (gravity, push, landing, balance) and the path of every part, fixes what it finds and checks again
 - With no reference given, it can study two itself (YouTube, Pinterest, web) when your app can browse. Say "no search" to skip it
-- Fixed: undo really takes back a retarget or another Wrapline tool run; Safety also guards bones that a constraint drives, and no longer stops a foot roll
-- No more Safety pop-up, clearer error messages, and fixing animation no longer changes your timeline
+- Setup, Update and Repair now really close Claude and ChatGPT and open them again. Maya is only asked to close, never forced, so unsaved work is safe
+- Fixed: undo takes back a retarget or tool run, Safety no longer stops a foot roll or opens a pop-up, saving no longer blocks another tool's own clean-up, and Update opens the download page
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

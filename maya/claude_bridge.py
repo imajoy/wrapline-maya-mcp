@@ -605,7 +605,13 @@ def _made_by_this_run(path):
         return False
 
 
+_saving = [0]  # above 0 while a script saves the scene: other tools of the person then tidy up their own files
+SETS_CALLBACK = re.compile(r"callback|scriptJob|evalDeferred|settrace|atexit|executeInMainThread|executeDeferred", re.I)
+
+
 def _file_guard(event, args):
+    if _saving[0] and not SETS_CALLBACK.search(_script_text[0]):
+        return  # Maya is saving, so this comes from a tool the person installed, not from the script
     if event in ("os.remove", "os.rmdir", "shutil.rmtree"):
         if _from_script() and not (event == "os.remove" and _made_by_this_run(args[0])):
             raise _NoDelete(DELETE_HELP)
@@ -872,8 +878,19 @@ def _heavy_guard():
     def calls(frame, event, arg):
         return lines if frame.f_code.co_filename == SCRIPT_NAME else None
 
+    real_file = cmds.file
+
+    def file_command(*args, **kwargs):
+        saves = kwargs.get("save") or kwargs.get("s")
+        _saving[0] += 1 if saves else 0
+        try:
+            return real_file(*args, **kwargs)
+        finally:
+            _saving[0] -= 1 if saves else 0
+
     original = cmds.currentTime(query=True)
     old_trace = sys.gettrace()
+    cmds.file = file_command
     cmds.currentTime, cmds.setKeyframe = current_time, set_keyframe
     for name, real in meshes.items():
         setattr(cmds, name, mesh_command(name, real))
@@ -887,7 +904,7 @@ def _heavy_guard():
         yield
     finally:
         sys.settrace(old_trace)
-        cmds.currentTime, cmds.setKeyframe = real_time, real_key
+        cmds.currentTime, cmds.setKeyframe, cmds.file = real_time, real_key, real_file
         for name, real in meshes.items():
             setattr(cmds, name, real)
         _note_frame_cost(counts["moving"], counts["time"])
@@ -5643,7 +5660,7 @@ def _report_problem():
 # --- Update notice: reads one small public version file from GitHub, when Maya opens, sends nothing about the person ---
 UPDATE_VAR = "wraplineUpdateCheck"
 UPDATE_URL = "https://raw.githubusercontent.com/imajoy/wrapline-maya-mcp/main/version.json"
-RELEASE_URL = "https://wrapline.in/maya-mcp"  # the MCP page on the Wrapline site
+RELEASE_URL = "https://wrapline.in/maya-mcp#download"  # the Download section of the MCP page on the Wrapline site
 UPDATE_ITEM = "wraplineUpdateItem"
 _latest = [None]  # newer version number found, or None
 
