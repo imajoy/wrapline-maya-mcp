@@ -311,7 +311,7 @@ function versionLine(mayaVersion, latest) {
   const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
   if (!mayaVersion) return `Wrapline MCP for Maya ${SERVER_VERSION} (chat side); the Maya side did not report its version.`;
   if (mayaVersion !== SERVER_VERSION) return `Wrapline MCP: the chat side is ${SERVER_VERSION} but the plug-in in Maya is ${mayaVersion}. They differ: run the installer (1_START_HERE) again, then restart Maya and the chat app.`;
-  if (latest) return `Wrapline MCP for Maya ${mayaVersion}. Update ${latest} is available: download it at https://wrapline.in/maya-mcp and run the installer again.`;
+  if (latest) return `Wrapline MCP for Maya ${mayaVersion}. Update ${latest} is available: download it at https://wrapline.in/maya-mcp#download and run the installer again.`;
   return `Wrapline MCP for Maya ${mayaVersion} (chat side and Maya side match). No newer version found by the last check.`;
 }
 
