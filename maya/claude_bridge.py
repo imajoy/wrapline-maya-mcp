@@ -7,6 +7,7 @@ import glob
 import html
 import io
 import json
+import math
 import os
 import re
 import secrets
@@ -3870,6 +3871,47 @@ def _reference_hint(task):
     return None
 
 
+def _situation(who, start, end):
+    """What is already there, so the way of working is chosen from facts: nothing, a few poses, hand keys or dense keys."""
+    curves = (cmds.keyframe(who["controls"], query=True, name=True) or [])[:1500] if who["controls"] else []
+    counts, moving, half = [], 0, 0
+    for curve in curves:
+        times = cmds.keyframe(curve, query=True, timeChange=True, time=(start, end)) or []
+        if len(times) < 2:
+            continue
+        values = cmds.keyframe(curve, query=True, valueChange=True, time=(start, end)) or [0]
+        if max(values) - min(values) < 1e-4:
+            continue
+        moving += 1
+        counts.append(len(times))
+        half += any(abs(t - round(t)) > 1e-3 for t in times)
+    span = max(1.0, end - start)
+    if not counts:
+        return "Nothing is animated in this range: make it from key poses, hips and feet first."
+    keys = sorted(counts)[len(counts) // 2]
+    if keys > 0.7 * span and keys > 10:
+        return ("Dense keys, about one on every frame (mocap or baked): do not re-key it. Clean the clear faults, put changes on a layer or "
+                "over a short range, keep the timing.")
+    if keys <= 5 or keys < 0.06 * span:
+        return "A few key poses, %d moving channels: keep these poses, add breakdowns, then spacing and delay." % moving
+    return "Hand keys, about %d on a channel, %d moving channels: keep the poses, change timing, curves and offsets first.%s" % (
+        keys, moving, " Some keys lie between frames." if half else "")
+
+
+# What to repair first: a fault higher up often makes the ones below it.
+ROOTS = (r"jump from key|jumps in one frame|flip|pop|spike", r"level|wrong time|foot lifts before|both feet|not step|leave the floor|feet do not",
+         r"sliding|under the floor|slide", r"weight|balance|falls|floats|clean arc|push|lands|direction or speed|stops on the frame|away from",
+         r"trunk|block|sway|bounce|same side|different time|frozen|freezes|dead still", r"stretch|wrong way|fold|inside|sideways", r"arc|overlap|copies|faster")
+
+
+def _root_first(issues):
+    """The same list, root causes first."""
+    def rank(item):
+        text = str(item.get("problem", ""))
+        return next((k for k, words in enumerate(ROOTS) if re.search(words, text, re.I)), len(ROOTS))
+    return sorted(issues, key=rank)
+
+
 def _start(task=""):
     """One read-only call at the start of a job: scene, characters, Safety, tools, limits and the best route."""
     people, limits = _characters(), _limits()
@@ -3879,11 +3921,18 @@ def _start(task=""):
             "range": [cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True)],
             "selected": [n.split("|")[-1] for n in (cmds.ls(selection=True) or [])][:12],
             "safety": "on: bones can be selected, not changed" if _lock_on() else "OFF: the person unlocked bones and skin",
-            "characters": []}
+            "characters": [], "frames_per_second": round(om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), 3)}
     for who in people[:8]:
         entry = {"name": who["name"], "type": who["type"], "controls": len(who["controls"])}
         if len(people) <= 2:
             entry["switches"] = _switches(who)[:8]
+            try:
+                entry["now"] = _situation(who, info["range"][0], info["range"][1])
+                spots, axis = {p: _place(n) for p, n in _body(who).items() if p in ("head", "foot_L", "foot_R", "toe_L", "toe_R")}, 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
+                if "head" in spots and len(spots) > 1:
+                    entry["height"] = round((spots["head"][axis] - min(v[axis] for p, v in spots.items() if p != "head")) * 1.12, 2)
+            except Exception:
+                pass
             entry["warnings"] = _idle_keys(who)
         info["characters"].append(entry)
     if len(people) > 1:
@@ -3978,6 +4027,7 @@ def _body(who):
 
 WALKS = r"\b(walk|run|jog|sprint|sneak|march|limp|chal|daud)"
 CARTOON = r"\b(cartoon|toon|exaggerat|squash|stylis|stylized|funny walk|snappy)"
+HELD_UP = re.compile(r"\b(sit|sits|sitting|seat|chair|stool|lean|leans|leaning|climb|hang|hold on|wall|ladder|ride|riding|baith)", re.I)
 LEAPS = r"\b(jump|flip|leap|hop|somersault|kood)"
 
 
@@ -4046,10 +4096,14 @@ def _motion_faults(frames, tracks, up, size, fps, job=""):
     for part, spots in tracks.items():
         if part.split("_")[0] not in ("foot", "toe", "tip"):
             continue
+        if part.startswith("foot") and part.replace("foot", "toe") in tracks:
+            continue  # the ankle sinks when the foot rolls
         rest = sorted(p[up] for p, v in zip(spots, speed[part]) if v < 0.0035 * size)
         if len(rest) >= 4:
-            level = rest[len(rest) // 2]
-            under = [f for f, p in zip(frames, spots) if p[up] < level - 0.007 * size]
+            level = rest[len(rest) // 10]  # a rolling foot sinks and rises while it stands: its low resting place counts
+            spread = rest[len(rest) * 4 // 5] - level  # clean contacts are measured strictly, uneven recordings loosely
+            under = [f for f, p in zip(frames, spots) if p[up] < level - 0.009 * size - 1.5 * spread]
+            under = [f for run in _runs(under) if len(run) >= 3 for f in run] if per == 1 else under
             if under:
                 faults.append({"problem": "goes under the floor", "part": part, "frames": _ranges(under), "deepest": round(level - min(p[up] for p in spots), 2),
                                "fix": "Lift the IK foot on these frames, or roll less."})
@@ -4096,14 +4150,14 @@ def _motion_faults(frames, tracks, up, size, fps, job=""):
         hand = tracks.get("hand_" + side)
         for leg in "LR":
             limb = [tracks.get("%s_%s" % (p, leg)) for p in ("thigh", "knee", "foot")]
-            if not hand or not all(limb):
+            if not hand or not all(limb) or HELD_UP.search(job):
                 continue
             inside = []
             for i, spot in enumerate(hand):
                 for a, b in ((limb[0][i], limb[1][i]), (limb[1][i], limb[2][i])):
                     line = [y - x for x, y in zip(a, b)]
                     along = max(0.0, min(1.0, sum((spot[k] - a[k]) * line[k] for k in range(3)) / max(sum(x * x for x in line), 1e-9)))
-                    if _gap(spot, [a[k] + line[k] * along for k in range(3)]) < 0.03 * size:
+                    if _gap(spot, [a[k] + line[k] * along for k in range(3)]) < 0.02 * size:
                         inside.append(frames[i])
                         break
             if inside:
@@ -4117,16 +4171,29 @@ def _motion_faults(frames, tracks, up, size, fps, job=""):
     lows = [min(tracks[p][i][up] for p in tracks if p.split("_")[0] in ("toe", "foot")) if any(p.split("_")[0] in ("toe", "foot") for p in tracks) else 0 for i in range(count)]
     ground = sorted(lows)[count // 10]
     centre, air, i = _weight_centre(tracks, count), [], 0
+    # in the air: every foot part is up and none of them rests (a foot on a step, a seat or its toes is not in the air)
+    lower = [p for p in tracks if p.split("_")[0] in ("toe", "foot", "tip")]
+    rests = [False] * count
+    for p in lower:  # a real rest lasts; the top of a jump is only a moment
+        for run in _runs([k for k in range(count) if speed[p][k] < 0.0045 * size * rate]):
+            if len(run) >= 0.3 * fps / per:
+                for k in run:
+                    rests[k] = True
+    seat = max(p[up] for p in tracks["hips"]) - ground if "hips" in tracks else 0
+    off = [lows[k] > ground + 0.03 * size and not rests[k] for k in range(count)]
     while i < count:
-        if lows[i] > ground + 0.03 * size:
+        if off[i]:
             j = i
-            while j + 1 < count and lows[j + 1] > ground + 0.03 * size:
+            while j + 1 < count and off[j + 1]:
                 j += 1
             if j - i >= 5 and i > 1 and j < count - 1:
                 air.append((i, j))
             i = j
         i += 1
     real = 9.81 / 1.75 * size  # gravity, in units per second squared, for a body of this height
+    calm = re.search(r"\b(walk|march|sneak|limp|chal|idle|wait|stand|sit|sitting|turn in place|breath)", job, re.I) or HELD_UP.search(job)
+    if calm and not re.search(LEAPS + r"|\b(run|jog|sprint|attack|skip)", job, re.I):
+        air = []  # nobody flies here: a lifted heel is not a jump
     if centre and not toon:
         for a, b in air:
             n, span = b - a, _ranges(frames[a:b + 1])
@@ -4163,7 +4230,7 @@ def _motion_faults(frames, tracks, up, size, fps, job=""):
         fall_over = []
         for k in range(1, count):
             down = [tracks[p][k] for p in tracks if p.split("_")[0] in ("foot", "toe", "tip") and tracks[p][k][up] < ground + 0.06 * size]
-            if len(down) >= 2 and _gap(centre[k], centre[k - 1]) / per < 0.0016 * size:
+            if len(down) >= 2 and _gap(centre[k], centre[k - 1]) / per < 0.0016 * size and tracks["hips"][k][up] - ground > 0.8 * seat and not HELD_UP.search(job):
                 outside = max(max(min(p[q] for p in down) - centre[k][q], centre[k][q] - max(p[q] for p in down)) for q in flat)
                 if outside > 0.05 * size:
                     fall_over.append(frames[k])
@@ -4191,6 +4258,308 @@ def _motion_faults(frames, tracks, up, size, fps, job=""):
     if re.search(LEAPS, job, re.I) and steps and count > 12 and max(lows) <= ground + 0.03 * size:
         faults.append({"problem": "asked for a jump, but the feet never leave the floor together", "part": "feet", "fix": "Animate hips and feet first, then the rest."})
     return faults, {p: round(v * 100) for p, v in sorted(reach.items(), key=lambda x: -x[1])}
+
+
+# ---------------------------------------------------------------- Walks, runs, standing, starts and stops: plain numbers, no Maya calls
+def _peaks(v, apart):
+    out = []
+    for i in range(1, len(v) - 1):
+        if v[i] >= v[i - 1] and v[i] > v[i + 1]:
+            if out and i - out[-1] < apart:
+                if v[i] > v[out[-1]]:
+                    out[-1] = i
+            else:
+                out.append(i)
+    return out
+
+
+def _soften(v, r=2):
+    n = len(v)
+    return [sum(v[max(0, i - r):i + r + 1]) / len(v[max(0, i - r):i + r + 1]) for i in range(n)]
+
+
+def _middle(v):
+    s = sorted(v)
+    return s[len(s) // 2] if s else None
+
+
+def _gait(T, up, size, fps):
+    n = len(T["hips"])
+    flat = [i for i in range(3) if i != up]
+    # facing: along the thighs, turned a quarter; smoothed over about a stride
+    side = []
+    for k in range(n):
+        d = [T["thigh_L"][k][i] - T["thigh_R"][k][i] for i in flat]
+        side.append(d)
+    r = int(0.5 * fps)
+    side = list(zip(*[_soften([s[j] for s in side], r) for j in (0, 1)]))
+    side = [(a / ((a * a + b * b)**.5 or 1), b / ((a * a + b * b)**.5 or 1)) for a, b in side]      # points to the body's left
+    # front = left x up
+    front = [(b, -a) for a, b in side] if up == 2 else [(-b, a) for a, b in side]
+    def rel(p, k, axis, ref="hips"): return sum((T[p][k][i] - T[ref][k][i]) * axis[k][j] for j, i in enumerate(flat))
+    F = {s: [rel("foot_" + s, k, front) for k in range(n)] for s in "LR"}
+    hips = [T["hips"][k][up] for k in range(n)]
+    apart = max(3, int(0.35 * fps))
+    hits = []
+    for s in "LR":
+        f = _soften(F[s], 1)
+        for i in _peaks(f, apart):
+            lo = min(f[max(0, i - int(1.2 * fps)):i + int(1.2 * fps)])
+            if f[i] - lo > 0.10 * size:
+                hits.append((i, s))
+    hits.sort()
+    steps = []
+    for (a, s), (b, t) in zip(hits, hits[1:]):
+        if s == t or not 0.15 * fps <= b - a <= 2.2 * fps:
+            continue
+        o = t
+        m = b - a
+        h = hips[a:b + 1]
+        e = {"a": a, "b": b, "lead": s, "n": m, "sec": m / fps, "len": (F[t][b] - F[s][b]) / size}
+        e["low"] = h.index(min(h)) / m
+        e["high"] = h.index(max(h)) / m
+        e["bob"] = (max(h) - min(h)) / size
+        mid = range(a + max(1, round(.3 * m)), a + max(2, round(.75 * m)) + 1)
+        sg = 1 if s == "L" else -1
+        def lat(p, k): return rel(p, k, side)
+        # how far the standing foot lies beside the hips in the middle, and at contact
+        e["foot_out"] = _middle([sg * lat("foot_" + s, k) for k in mid]) / size
+        e["speed"] = sum((T["hips"][b][i] - T["hips"][a][i]) * front[(a + b) // 2][j] for j, i in enumerate(flat)) / size / (m / fps)
+        e["yaw_h"] = sg * (rel("thigh_L", a, front) - rel("thigh_R", a, front)) / size
+        if "shoulder_L" in T:
+            e["yaw_s"] = sg * (rel("shoulder_L", a, front, "shoulder_R")) / size
+        e["swing_lift"] = (max(T["foot_" + t][k][up] for k in range(a, b + 1)) - min(T["foot_" + t][k][up] for k in range(max(0, a - m), b + 1))) / size
+        steps.append(e)
+    arms = {}
+    for s, o in ("LR", "RL"):
+        if "hand_" + s in T and "shoulder_" + s in T:
+            h = [rel("hand_" + s, k, front, "shoulder_" + s) for k in range(n)]
+            f = F[o]
+
+            def cor(x, y):
+                mx, my = sum(x) / n, sum(y) / n
+                sx = sum((a - mx)**2 for a in x)**.5
+                sy = sum((b - my)**2 for b in y)**.5
+                return sum((a - mx) * (b - my) for a, b in zip(x, y)) / ((sx * sy) or 1)
+            arms[s] = (cor(h, f), (sorted(h)[int(.95 * n) - 1] - sorted(h)[int(.05 * n)]) / size)
+    return steps, arms
+
+
+UNEVEN = r"limp|hurt|injur|wound|drag|drunk|stagger|zombie|langda|clumsy|tired|old"
+BOUNCY = r"bounc|sneak|creep|crouch|tiptoe|on toes|march|skip|wild|mickey|stealth"
+
+
+def _walk_faults(T, up, size, fps, job="", raw=False):
+    steps, arms = _gait(T, up, size, fps)
+    steps = steps[1:-1] if len(steps) >= 5 else steps
+    if len(steps) < 3:
+        return [], {"steps": len(steps)}
+    flat = [i for i in range(3) if i != up]
+    n = len(T["hips"])
+    def m(k): return _middle([e[k] for e in steps])
+    hips = [T["hips"][k][up] for k in range(n)]
+    ground = sorted(min(T[p][k][up] for p in ("foot_L", "foot_R")) for k in range(n))[n // 10]
+    c = s_ = 0.0
+    for e in steps:     # where in the step the hips are high: first wave of the height, without the slow drift
+        h = hips[e["a"]:e["b"] + 1]
+        N = len(h) - 1
+        h = [v - (h[0] + (h[-1] - h[0]) * i / N) for i, v in enumerate(h)][:N]
+        mean = sum(h) / N
+        c += sum((v - mean) * math.cos(2 * math.pi * i / N) for i, v in enumerate(h)) * 2 / N / size
+        s_ += sum((v - mean) * math.sin(2 * math.pi * i / N) for i, v in enumerate(h)) * 2 / N / size
+    c /= len(steps)
+    s_ /= len(steps)
+    amp = 2 * math.hypot(c, s_)
+    peak = (math.atan2(s_, c) / (2 * math.pi)) % 1
+    air = 0
+    for e in steps:
+        air += sum(1 for k in range(e["a"], e["b"]) if min(T["foot_L"][k][up], T["foot_R"][k][up]) > ground + 0.022 * size) / e["n"]
+    air /= len(steps)
+    # side shift of the hips between the two standing legs, against the line between
+
+    def lat(k, e):
+        d = [T["thigh_L"][k][i] - T["thigh_R"][k][i] for i in flat]
+        q = math.hypot(*d) or 1
+        return [x / q for x in d]
+    shift = []
+    for x, y, z in zip(steps, steps[1:], steps[2:]):
+        mids = [(e["a"] + e["b"]) // 2 for e in (x, y, z)]
+        ax = [sum(lat(k, None)[j] for k in range(y["a"], y["b"] + 1)) for j in (0, 1)]
+        q = math.hypot(*ax) or 1
+        p = [sum(T["hips"][k][i] * ax[j] / q for j, i in enumerate(flat)) for k in mids]
+        w = (mids[1] - mids[0]) / float(mids[2] - mids[0])
+        v = p[1] - (p[0] + (p[2] - p[0]) * w)
+        shift.append(v * (1 if y["lead"] == "L" else -1) / size / 2)
+    shift = _middle(shift)
+
+    def turn(a, b, k, ref=None):
+        d = [T[a][k][i] - T[b][k][i] for i in flat]
+        return math.atan2(d[1], d[0])
+    tw = []
+    if "shoulder_L" in T:
+        for k in range(steps[0]["a"], steps[-1]["b"] + 1):
+            v = turn("shoulder_L", "shoulder_R", k) - turn("thigh_L", "thigh_R", k)
+            tw.append(math.degrees((v + math.pi) % (2 * math.pi) - math.pi))
+    tw = sorted(tw)
+    twist = tw[int(.95 * len(tw)) - 1] - tw[int(.05 * len(tw))] if tw else None
+    tl = [e["n"] for e in steps if e["lead"] == "L"]
+    tr = [e["n"] for e in steps if e["lead"] == "R"]
+    un = abs(_middle(tl) - _middle(tr)) / (sum(tl + tr) / len(tl + tr)) if len(tl) > 1 and len(tr) > 1 else 0
+    M = dict(steps=len(steps), amp=amp, peak=peak, air=air, shift=shift, twist=twist, uneven=un, sec=m("sec"), len=m("len"),
+             speed=m("speed"), arm=max((a[1] for a in arms.values()), default=0), armcor=max((a[0] for a in arms.values()), default=0))
+    M["bob"] = m("bob")
+    out = []
+    job = job.lower()
+    limp = re.search(UNEVEN, job)
+    loose = re.search(BOUNCY, job)
+    run = bool(re.search(r"\b(run|jog|sprint|daud)", job)) or (not re.search(r"walk|march|sneak|chal|limp", job) and air > .25 and M["len"] > .35)
+    def add(p, part, fix): out.append({"problem": p, "part": part, "fix": fix})
+    if run:
+        if air < .01:
+            add("asked for a run, but one foot is always on the floor", "feet",
+                "A run has a moment with both feet off the floor between the steps: lift the hips a little and let the back foot leave earlier.")
+        elif amp > .012 and .30 < peak < .60:
+            add("run: hips go up and down at the wrong time", "hips", "In a run the hips are lowest in the middle of each step, with the foot under the body, and highest in the air.")
+    else:
+        if amp > .006 and (peak < .28 or peak > .955) and not loose and air < .35:
+            add("walk: hips go up and down at the wrong time", "hips",
+                "In a walk the hips are lowest just after the foot lands and highest about the middle of the step, when the other leg passes.")
+        if M["len"] > .2 and M["bob"] < .004:
+            add("walk: hips stay level, no weight", "hips", "Let the hips sink just after each contact and rise as the other leg passes, about 0.017 of the height in all.")
+        if amp > .06 and not loose:
+            add("walk: hips bounce too much", "hips", "A real walk goes up and down only about 0.014 to 0.021 of the height.")
+        if M["speed"] > 1.72 and air < .25:
+            add("walk: faster than a person can walk", "whole body", "More frames for each step or shorter steps, or make it a run.")
+        if abs(shift) < .002 and M["len"] > .2 and _side_range(T, flat, steps) < .007 * size:
+            add("walk: weight never moves over the standing foot", "hips", "Move the hips to the side of the standing foot in the middle of each step, about 0.012 of the height.")
+        elif shift < -.006 and len(steps) >= 6 and not limp and not loose:
+            add("walk: hips move away from the standing foot", "hips", "The hips go to the side of the foot that carries, not to the lifted one.")
+    if twist is not None and twist < 3.5 and M["len"] > .2:
+        add("stiff trunk: chest and hips turn as one block", "chest", "Turn the chest against the hips: 13 to 19 degrees from end to end in a normal walk.")
+    if arms and M["armcor"] < -.5 and M["arm"] > .08:
+        add("arms swing with the leg of the same side", "arms", "The left arm goes forward with the right leg: swap the arms, or move their keys by half a cycle.")
+    if un > .4 and len(steps) >= 5 and not limp and not loose and not re.search(r"start|stop|turn|search|careful", job):
+        add("left and right steps take a different time", "feet", "Give both steps the same number of frames, unless it is a limp.")
+    return out, M
+
+
+def _side_range(T, flat, steps):
+    a, b = steps[0]["a"], steps[-1]["b"]
+    ax = [sum(T["thigh_L"][k][i] - T["thigh_R"][k][i] for k in range(a, b + 1)) for i in flat]
+    q = math.hypot(*ax) or 1
+    v = [sum(T["hips"][k][i] * ax[j] / q for j, i in enumerate(flat)) for k in range(a, b + 1)]
+    N = len(v) - 1
+    v = [x - (v[0] + (v[-1] - v[0]) * i / N) for i, x in enumerate(v)]
+    return max(v) - min(v)
+
+
+STAND = r"\b(idle|wait|waiting|stand|standing|breath|breathing|bored|loiter|khada)"
+
+
+def _still_runs(T, up, size, fps):
+    """Frames where a foot is on its way."""
+    out = {}
+    for s in "LR":
+        p = "toe_" + s if "toe_" + s in T else "foot_" + s
+        v = [0.0] + [sum((a - b)**2 for a, b in zip(x, y))**.5 * fps / size for x, y in zip(T[p], T[p][1:])]
+        v = _soften(v, 1)
+        out[s] = [x > .17 for x in v]          # faster than about 30 cm a second
+    return out
+
+
+def _stand_faults(T, up, size, fps, frames, job="", loop=False):
+    n = len(T["hips"])
+    out = []
+    flat = [i for i in range(3) if i != up]
+    def add(p, part, fr, fix, page): return out.append((p, part, fr, fix, page))
+    if n < 20:
+        return out
+    go = _still_runs(T, up, size, fps)
+    moving = [a or b for a, b in zip(go["L"], go["R"])]
+    def span(p, ref=None): return max(max(v) - min(v) for v in zip(*[[a - b for a, b in zip(x, y)] for x, y in zip(T[p], T[ref])] if ref else T[p])) / size
+    def travel(a, b): return sum((T["hips"][b][i] - T["hips"][a][i])**2 for i in flat)**.5 / size
+    if re.search(STAND, job, re.I) and not any(moving) and n >= 1.5 * fps:
+        if span("hips") < .0008 and ("chest" not in T or span("chest") < .0012) and ("head" not in T or span("head") < .0015):
+            add("frozen: nothing moves", "whole body", None,
+                "Nobody stands dead still: breath from the ribs, hips 0.006 to 0.009 of the height of slow uneven sway, head a little more, hands late.", "idles")
+        else:
+            h = [p for p in ("hand_L", "hand_R") if p in T and span(p) < .0015]
+            if h:
+                add("hands are dead still while the body lives", ", ".join(h), None, "Let the hands follow the chest, small and 2 to 4 frames late, not both the same.", "idles")
+            if "chest" in T and "head" in T and span("hips") > .006 and span("chest", "hips") < .0012 and span("head", "hips") < .0012:
+                add("hips, chest and head sway as one block", "hips, chest, head", None,
+                    "The sway starts at the ankles: the head travels more than the hips and later, the chest breathes on its own time.", "idles")
+        if loop and span("hips") > .17:
+            add("the sway is too large for a loop", "hips", None, "Keep the base loop small. A step to the other leg belongs in its own clip.", "idles")
+        w = [T["hips"][k] for k in range(n)]
+        for ax in range(3):   # how fast it swings: turns of the slow path
+            v = _soften([p[ax] for p in w], 2)
+            big = max(v) - min(v)
+            if big < .006 * size:
+                continue
+            turns = []
+            last = v[0]
+            d = 0
+            for k, x in enumerate(v):
+                if d >= 0 and x > last or d <= 0 and x < last:
+                    if d == 0:
+                        d = 1 if x > last else -1
+                    last = x
+                    ls = k
+                elif abs(x - last) > .4 * big:
+                    turns.append(ls)
+                    d = -d
+                    last = x
+                    ls = k
+            if len(turns) >= 4 and _middle([b - a for a, b in zip(turns, turns[1:])]) < .45 * fps:
+                add("sways too quickly", "hips", None, "Real sway takes 2 seconds and more from side to side, uneven.", "idles")
+                break
+    # from standing to moving, and back. A foot must rest first, then really travel
+    first = next((k for k, m in enumerate(moving) if m), None)
+    if first is not None and first >= .25 * fps and not loop:
+        end = min(n - 1, first + int(1.2 * fps))
+        base = max(0, first - int(.8 * fps))
+        if travel(first, end) > .25 and first + int(.5 * fps) < n and travel(base, first) < .004:
+            add("the foot lifts before the hips have moved", "hips", [frames[max(0, first - 3)], frames[first]],
+                "Move the hips over the standing leg and forward 6 to 15 frames before the foot leaves the floor.", "transitions")
+    last = next((k for k in range(n - 1, -1, -1) if moving[k]), None)
+    if last is not None and n - 1 - last >= .5 * fps and not loop:
+        before = max(0, last - int(1.2 * fps))
+        q = min(n - 1, last + int(.8 * fps))
+        if travel(before, last) > .25 and sum((T["hips"][k][i] - T["hips"][k - 1][i])**2 for k in (last,) for i in flat)**.5 * fps / size >= 0:
+            reach = max(travel(last + 1, k) for k in range(last + 1, q + 1))
+            up_ = [T["hips"][k][up] for k in range(last + 1, q + 1)]
+            if reach < .004 and (max(up_) - min(up_)) / size < .003:
+                add("the body stops on the frame the last foot lands", "hips", [frames[last], frames[min(
+                    n - 1, last + 4)]], "Let the hips go on for 12 to 17 frames after the last foot stands, forward and back; chest, head and arms later.", "transitions")
+    return out
+
+
+def _fps():
+    return om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit())
+
+
+def _moving_or_standing(frames, tracks, up, size, fps, job, loop=False):
+    """The checks that fit what the feet really do. Returns the faults and the craft page with the right numbers."""
+    need = ("hips", "thigh_L", "thigh_R", "foot_L", "foot_R")
+    found, page = [], None
+    if not all(p in tracks for p in need):
+        return found, page
+    for problem, part, at, fix, where in _stand_faults(tracks, up, size, fps, frames, job, loop):
+        found.append(dict({"problem": problem, "part": part, "fix": fix}, **({"frames": _ranges([int(f) for f in at])} if at else {})))
+        page = page or where
+    walk, asked = tracks, bool(re.search(WALKS, job, re.I))
+    if loop and asked:  # one closed cycle, laid end to end
+        flat = [i for i in range(3) if i != up]
+        first, last = tracks["hips"][0], tracks["hips"][-1]
+        go = [last[i] - first[i] if i in flat else 0.0 for i in range(3)]
+        walk = {p: [[x + go[i] * turn for i, x in enumerate(spot)] for turn in range(4) for spot in t[:-1]] for p, t in tracks.items()}
+    if asked and not re.search(r"\b(dog|cat|horse|wolf|lion|tiger|bear|dragon|creature|animal|spider|insect|monster|stairs?|climb|crawl|swim|jump|turn|start|stop|idle)", job, re.I):
+        steps = _walk_faults(walk, up, size, fps, job)[0]
+        if steps:
+            page = page or "walk_run"
+        found += steps
+    return found, page
 
 
 def _runs(numbers):
@@ -4239,15 +4608,17 @@ def _check_quality(character=None, start=None, end=None, loop=False):
             if part.startswith("foot") and part.replace("foot", "toe") in tracks:
                 continue  # the toe stays down longest, so it shows sliding best
             spots, floor, bad, most = tracks[part], min(p[up] for p in tracks[part]), [], 0.0
-            for i in range(1, len(spots)):
-                if spots[i][up] < floor + 0.012 * size and spots[i - 1][up] < floor + 0.012 * size:
-                    slide = _gap([spots[i][a] for a in flat], [spots[i - 1][a] for a in flat]) / (frames[i] - frames[i - 1])
-                    if slide > 0.0035 * size:
-                        bad.append(frames[i])
-                        most = max(most, slide)
-            near = {f: i for i, f in enumerate(frames)}
-            held = {near[f] for f in bad}
-            bad = [f for f in bad if near[f] - 1 in held or near[f] + 1 in held]  # one frame alone is the foot landing or lifting
+            edge = max(1, int(round(0.1 * _fps() / step)))  # landing and lifting are not sliding
+            slow = [0.0] + [_gap([a[q] for q in flat], [b[q] for q in flat]) / (f - e) for a, b, e, f in zip(spots, spots[1:], frames, frames[1:])]
+            for run in _runs([i for i, p in enumerate(spots) if p[up] < floor + 0.012 * size]):
+                core = run[edge:len(run) - edge]
+                if len(core) < 2:
+                    continue
+                gone = _gap([spots[core[0]][q] for q in flat], [spots[core[-1]][q] for q in flat])
+                over = [i for i in core[1:] if slow[i] > 0.0035 * size]
+                if len(over) >= 3 / step and gone > 0.015 * size:
+                    bad += [frames[i] for i in over]
+                    most = max([most] + [slow[i] for i in over])
             if bad:
                 issues.append({"problem": "foot sliding", "part": part, "frames": _ranges(bad), "worst_per_frame": round(most, 3),
                                "fix": "Hold the IK foot control still on these frames (same translate and rotate on every contact key, flat tangents)."
@@ -4274,6 +4645,13 @@ def _check_quality(character=None, start=None, end=None, loop=False):
         skipped.append("every %d. frame only: check again in parts of 480 frames" % step)
     even = [f for i, f in enumerate(frames) if i == 0 or abs(f - frames[i - 1] - step) < 1e-6]
     faults, moves = _motion_faults(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"]) if len(even) == len(frames) else ([], {})
+    page = None
+    if len(even) == len(frames) and size and step == 1 and not re.search(CARTOON, _job["task"], re.I):
+        try:
+            more, page = _moving_or_standing(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"], loop)
+            faults = faults + more
+        except Exception:
+            skipped.append("walk and standing details (unusual rig)")
     issues = faults + issues
     if len(frames) >= 3:
         _note_frame_cost(visited, len(frames))
@@ -4316,17 +4694,18 @@ def _check_quality(character=None, start=None, end=None, loop=False):
                            "fix": "First and last frame must match, except the travel direction of a moving cycle."})
     keyed = len(cmds.keyframe(who["controls"], query=True, name=True) or [])
     if issues:
+        issues = _root_first(issues)
         _job["rounds"] += 1
         for item in issues:  # kept until Maya closes, never written to disk: the next job starts with it
             _job["learned"][re.sub(r"\d+%", "too little or too much", item["problem"])] = item["fix"]
-        after = ("Not done. Fix the clear ones on the controls, then run this check again." if _job["rounds"] < 4 else
+        after = ("Not done. The list starts with the root cause: fix that one first, on the controls, then check again. It often clears the ones below it. Skip what the person asked for on purpose." if _job["rounds"] < 4 else
                  "Fourth round with faults left: stop here and tell the person exactly what is still wrong.")
     else:
         _job.update(unchecked=False, rounds=0)
         after = "The numbers are clean. Now look before you say it is done: maya_view_sheet with motion=[first, last frame] shows the whole motion and the path of every part; then the key poses."
     return {"next": after, "character": who["name"], "moves_percent_of_height": moves, "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
             "issues": issues[:30], "passed": not issues, "not_checked": skipped, "seconds": round(time.time() - began, 1),
-            "note": "Measured, not seen: 'may be' items need a look."}
+            "note": "Measured, not seen: 'may be' items need a look.", **({"page": page} if page and issues else {})}
 
 
 def _motion_sheet(who, span):
@@ -5088,7 +5467,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.8"
+VERSION = "1.5.9"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
