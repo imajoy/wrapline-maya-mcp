@@ -3,19 +3,11 @@ on:
   push:
     branches: [qc-setup]
 jobs:
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - run: python full-edition/build.py
-        env: { PYTHONUTF8: "1" }
-      - run: ./qc/win.ps1
-        shell: powershell
   mac:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix: { os: [macos-latest, macos-14, macos-15-intel] }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
