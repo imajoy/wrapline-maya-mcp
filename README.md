@@ -40,7 +40,9 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## Maya versions
 
-Supports Windows and macOS, with Maya 2022 or newer (Python 3).
+Works with Maya 2022, Maya 2023, Maya 2024, Maya 2025, Maya 2026 and Maya 2027, on Windows and macOS. One download covers all of them.
+
+See the [Maya MCP versions table and setup guide](https://wrapline.in/maya-mcp).
 
 ## Not an Autodesk product
 
