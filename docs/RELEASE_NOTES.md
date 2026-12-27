@@ -15,11 +15,12 @@ After setup
 3. Say: check Maya
 
 What's new
-- The chat waits until a long job or a Wrapline tool has really finished, then gives the result
-- Reads the warnings and errors Maya shows, so it finds the real cause when something fails
-- Looks up commands in your own Maya version, so it makes fewer mistakes in every version
-- New object check: what an object is, what drives it, its constraints, materials and history
-- New "Start with Maya" switch in the menu, off until you turn it on
+- Better at modeling, texturing, rigging and FX: public craft pages that stay up to date, and a new check for models, UVs, textures and effect settings
+- Much faster: writes a whole animation in one step, limits follow your scene's real speed, and Maya's manual can be searched in plain words
+- Checks every frame by itself after animating, with real physics (gravity, push, landing, balance) and the path of every part, fixes what it finds and checks again
+- With no reference given, it can study two itself (YouTube, Pinterest, web) when your app can browse. Say "no search" to skip it
+- Fixed: undo really takes back a retarget or another Wrapline tool run; Safety also guards bones that a constraint drives, and no longer stops a foot roll
+- No more Safety pop-up, clearer error messages, and fixing animation no longer changes your timeline
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

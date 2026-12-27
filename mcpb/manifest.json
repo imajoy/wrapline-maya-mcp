@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.5.7",
+  "version": "1.5.8",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -73,6 +73,10 @@
       "description": "Scene path, unsaved state, frame range, top nodes and selection in Maya."
     },
     {
+      "name": "maya_check_asset",
+      "description": "Check a model, its textures or an effect."
+    },
+    {
       "name": "maya_check_scene",
       "description": "Report units, frame rate, missing references and textures, and unknown nodes."
     },
@@ -87,6 +91,10 @@
     {
       "name": "maya_get_animation",
       "description": "Keyframes (frame, value) on the keyable attributes of nodes."
+    },
+    {
+      "name": "maya_write_animation",
+      "description": "Write a whole animation at once."
     },
     {
       "name": "maya_set_keyframes",
