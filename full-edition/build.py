@@ -32,6 +32,12 @@ plugin = read(ROOT, "maya", "claude_bridge.py")
 if 'version: "%s"' % version not in server or 'VERSION = "%s"' % version not in plugin:
     sys.exit("build failed: versions in plugin.json, server and plug-in do not match (%s)" % version)
 
+TEST = "--test" in sys.argv  # a copy for testing: Maya then says when the final release of the same number is out
+if TEST:
+    plugin = once(plugin, "TEST_COPY = False", "TEST_COPY = True")
+elif "TEST_COPY = False" not in plugin:
+    sys.exit("build failed: TEST_COPY must be False in a release.")
+
 # Keep the README and release notes up to date: the build stops if they do not mention this version.
 _readme = read(ROOT, "README.md")
 if "**%s:**" % version not in _readme:

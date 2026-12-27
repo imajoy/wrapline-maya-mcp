@@ -874,7 +874,7 @@ _CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked on the
 )
 _CRASH_TEXT_PATTERNS = (  # these live inside a string by nature, so they are checked on the whole script
     (r"mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
-    (r"claudeSafetyLock|wraplineSafetyItem|_claude_maya_dialog|_claude_maya_rows|_claude_maya_lines|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
+    (r"claudeSafetyLock|wraplineSafetyItem|wraplineStartWithMaya|wraplineUpdateCheck|_claude_maya_dialog|_claude_maya_rows|_claude_maya_lines|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
      "touches Wrapline's own safety, which only the person may change"),
     (r"sysFile[^\n]*(-del|-delete|delete\s*=|-red\b|removeEmptyDir)|mel\.eval\([^\n]*\bsystem\s*\(",
      "can delete files. Use maya_delete_files, which asks the person first; the script"),
@@ -931,6 +931,185 @@ def _undo_run(marker):
 def _counts():
     curves = cmds.ls(type="animCurve") or []
     return {"nodes": len(cmds.ls() or []), "keys": (cmds.keyframe(curves, query=True, keyframeCount=True) or 0) if curves else 0}
+
+
+@contextlib.contextmanager
+def _listen():
+    """Collect the warnings and errors Maya shows while a job runs; people see them in red and yellow, a script does not."""
+    heard, handle = [], None
+    kinds = {om.MCommandMessage.kWarning: "Warning", om.MCommandMessage.kError: "Error"}
+
+    def note(message, kind, *_):
+        try:
+            text = str(message).strip()
+            if kind in kinds and text and len(heard) < 200:
+                heard.append("%s: %s" % (kinds[kind], text[:300]))
+        except Exception:
+            pass
+    try:
+        handle = om.MCommandMessage.addCommandOutputCallback(note)
+    except Exception:
+        pass
+    try:
+        yield heard
+    finally:
+        if handle is not None:
+            try:
+                om.MMessage.removeCallback(handle)
+            except Exception:
+                pass
+
+
+def _said(heard):
+    """Each message once, with how often it came, 10 at most."""
+    counts = {}
+    for line in heard:
+        counts[line] = counts.get(line, 0) + 1
+    lines = [line if n == 1 else "%s (%d times)" % (line, n) for line, n in counts.items()]
+    return lines[:10] + (["... and %d more" % (len(lines) - 10)] if len(lines) > 10 else [])
+
+
+def _command_help(command, flag=None):
+    """What a command accepts in this person's own Maya version, from Maya itself."""
+    name = re.sub(r"^(maya\.)?cmds\.", "", str(command or "").strip()).strip("() ;")
+    if not re.match(r"^\w+$", name):
+        raise ValueError("Give one command name, for example polySmooth.")
+    if not hasattr(cmds, name):
+        import difflib
+        names = [n for n in dir(cmds) if not n.startswith("_")]
+        close = [n for n in names if name.lower() in n.lower()][:12] or difflib.get_close_matches(name, names, 8, 0.6)
+        return {"command": name, "exists": False, "maya": cmds.about(version=True), "similar": close,
+                "note": "This Maya has no such command. It may belong to a plug-in that is not loaded, or to another Maya version."}
+    try:
+        text = cmds.help(name, language="python") or ""
+    except Exception as exc:
+        text = ""
+        note = "Maya has no quick help for it (%s)." % str(exc).strip()[:120]
+    else:
+        note = None
+    flags = {}
+    for line in text.splitlines():
+        found = re.match(r"^\s*-(\w+)\s+-(\w+)\s*(.*)$", line)
+        if found:
+            flags[found.group(2)] = "%s %s" % (found.group(1), re.sub(r"\s+", " ", found.group(3)).strip())
+    if flag:
+        want = str(flag).strip("- ")
+        flags = {k: v for k, v in flags.items() if want.lower() in k.lower() or v.split(" ")[0] == want}
+        if not flags:
+            note = "No flag like %s in this Maya." % want
+    reply = {"command": name, "exists": True, "maya": cmds.about(version=True), "flags": {k: v.strip() for k, v in flags.items()}}
+    if not flags and text and not flag:
+        reply["text"] = text.strip()[:1500]
+    if note:
+        reply["note"] = note
+    return reply
+
+
+def _help_for(error, code):
+    """After a wrong flag or command name: what this Maya really offers, so the next try is right."""
+    try:
+        numbers = re.findall(r'File "%s", line (\d+)' % re.escape(SCRIPT_NAME), error)
+        lines = code.splitlines()
+        line = lines[int(numbers[-1]) - 1] if numbers and int(numbers[-1]) <= len(lines) else ""
+        if re.search(r"Invalid flag", error):
+            names = re.findall(r"cmds\.(\w+)\s*\(", line)
+            if names:
+                known = _command_help(names[0])
+                if known.get("flags"):
+                    return {"command": names[0], "flags_in_this_maya": sorted(known["flags"])}
+        found = re.search(r"maya\.cmds'? has no attribute '(\w+)'", error)
+        if found:
+            known = _command_help(found.group(1))
+            return {"command": found.group(1), "not_in_this_maya": True, "similar": known.get("similar", [])}
+    except Exception:
+        pass
+    return None
+
+
+def _object_info(nodes=None):
+    """One look at what an object is and what holds it, before it is changed. Read only."""
+    names = nodes or cmds.ls(selection=True) or []
+    if not names:
+        raise ValueError("Name the objects, or ask the person to select them.")
+    if len(names) > 8:
+        raise ValueError("8 objects at most in one call (%d given)." % len(names))
+    reply = {}
+    for name in names:
+        found = cmds.ls(name, long=True) or []
+        if len(found) != 1:
+            reply[name] = "does not exist" if not found else {"several_with_this_name": found[:10]}
+            continue
+        node, info = found[0], {}
+        shapes = [] if cmds.nodeType(node) == "joint" else (cmds.listRelatives(node, shapes=True, noIntermediate=True, fullPath=True) or [])
+        info["type"] = cmds.nodeType(shapes[0]) if shapes else cmds.nodeType(node)
+        parent = cmds.listRelatives(node, parent=True)
+        if parent:
+            info["parent"] = parent[0]
+        children = [c for c in (cmds.listRelatives(node, children=True, type="transform") or [])
+                    if not cmds.objectType(c, isAType="constraint")]
+        if children:
+            info["children"] = {"count": len(children), "first": children[:6]}
+        if cmds.referenceQuery(node, isNodeReferenced=True):
+            info["referenced"] = cmds.referenceQuery(node, filename=True, shortName=True)
+        moves = cmds.objectType(node, isAType="transform")
+        if moves:
+            for attr, usual in (("translate", 0), ("rotate", 0), ("scale", 1)):
+                value = [round(v, 4) for v in cmds.getAttr("%s.%s" % (node, attr))[0]]
+                if any(abs(v - usual) > 1e-4 for v in value):
+                    info[attr] = value
+            if not cmds.getAttr(node + ".visibility"):
+                info["hidden"] = True
+        locked = cmds.listAttr(node, locked=True, keyable=True) or cmds.listAttr(node, locked=True) or []
+        if locked:
+            info["locked"] = locked[:12]
+        driven, keyed = {}, []
+        pairs = cmds.listConnections(node, source=True, destination=False, connections=True, plugs=True, skipConversionNodes=True) or []
+        for into, source in zip(pairs[::2], pairs[1::2]):
+            attr, origin = into.split(".", 1)[1], source.split(".")[0]
+            kind = cmds.nodeType(origin)
+            if kind.startswith("animCurveT"):
+                keyed.append(attr)
+            elif attr != "drawOverride" and "instObjGroups" not in attr and not kind.startswith("animCurveU"):
+                driven.setdefault("%s (%s)" % (origin, kind), []).append(attr)
+            elif kind.startswith("animCurveU"):
+                driven.setdefault("%s (driven key)" % origin, []).append(attr)
+        if keyed:
+            info["keyed"] = keyed[:20]
+        if driven:
+            info["driven_by"] = {k: v[:6] for k, v in list(driven.items())[:12]}
+        constraints = {}
+        for one in set(cmds.listRelatives(node, children=True, type="constraint", fullPath=True) or []):
+            kind = cmds.nodeType(one)
+            try:
+                constraints[one.split("|")[-1]] = {"type": kind, "follows": getattr(cmds, kind)(one, query=True, targetList=True) or []}
+            except Exception:
+                constraints[one.split("|")[-1]] = {"type": kind}
+        if constraints:
+            info["constraints"] = constraints
+        layers = cmds.listConnections(node, type="displayLayer") or []
+        if layers:
+            info["display_layer"] = layers[0]
+        if shapes and info["type"] == "mesh":
+            info["mesh"] = {"vertices": cmds.polyEvaluate(node, vertex=True), "faces": cmds.polyEvaluate(node, face=True)}
+        if shapes:
+            groups = set()
+            for shape in shapes:
+                groups.update(cmds.listConnections(shape, type="shadingEngine") or [])
+            mats = sorted(set(m for g in groups for m in (cmds.listConnections(g + ".surfaceShader") or [])))
+            if mats:
+                info["materials"] = mats[:10]
+            history = [h for h in (cmds.listHistory(shapes[0], pruneDagObjects=True) or []) if h != shapes[0].split("|")[-1]]
+            steps = {}
+            for h in history:
+                kind = cmds.nodeType(h)
+                if kind not in ("groupId", "groupParts", "shadingEngine", "objectSet", "tweak", "dagPose") and not kind.startswith("animCurve"):
+                    steps[kind] = steps.get(kind, 0) + 1
+            if steps:
+                info["history"] = steps
+            for skin in [h for h in history if cmds.nodeType(h) == "skinCluster"][:1]:
+                info["skin"] = {"node": skin, "joints": len(cmds.skinCluster(skin, query=True, influence=True) or [])}
+        reply[name] = info
+    return reply
 
 
 def _run_python(code, character=None):
@@ -1013,6 +1192,9 @@ def _run_python(code, character=None):
             error = "This also changed another character (%s), so %s. Work only on %s." % (
                 ", ".join(moved[:3]), "all of it was undone" if undone else "check it: Maya could not undo it", character)
     reply = {"stdout": out.getvalue(), "result": scope.get("result"), "error": error}
+    tip = _help_for(error, code) if error else None
+    if tip:
+        reply["help"] = tip
     if not error and not replaced:
         after = _counts()
         reply["changed"] = {"scene_edited": edited,
@@ -1750,8 +1932,10 @@ def _handle(request):
         _save_before_batch(action)
         _activity[0] = time.time()
     try:
-        with _journal(action):
+        with _journal(action), _listen() as heard:
             reply = _perform(request)
+        if heard and action in CHANGING and isinstance(reply, dict):
+            reply["maya_says"] = _said(heard)
     finally:
         _activity[0] = time.time()
     if action in CHANGING and action not in ("undo", "tool_run"):  # a tool run is marked done when it finishes
@@ -2468,16 +2652,18 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
         _tool_state.update(state="running", tool=tool, button=popup or "run", started=started)
 
         def action_job():
-            error = None
+            error, heard = None, []
             try:
                 import importlib
                 if popup:
                     _press_popup(popup)
-                importlib.import_module("%s.tool.%s" % (package, tool)).launch()
-                QtWidgets.QApplication.processEvents()
+                with _listen() as heard:
+                    importlib.import_module("%s.tool.%s" % (package, tool)).launch()
+                    QtWidgets.QApplication.processEvents()
             except BaseException as exc:
                 error = "%s: %s" % (type(exc).__name__, exc)
-            _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
+            _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), maya_says=_said(heard),
+                           seconds=round(time.time() - started, 1))
 
         _later(action_job, 0.5)
         return {"started": True, "tool": tool, "pressing": popup or "run", "auto_backup": backup,
@@ -2526,10 +2712,10 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
     _tool_state.update(state="running", tool=tool, button=target["label"], started=started)
 
     def job():
-        error = None
+        error, heard = None, []
         before_windows = pre_windows
         try:
-            with _journal("python"):
+            with _journal("python"), _listen() as heard:
                 _stamp_bump()
                 cmds.undoInfo(openChunk=True, chunkName="Claude tool window")
                 try:
@@ -2565,7 +2751,8 @@ def _run_tool_window(tool, options=None, press=None, select=None, confirmed=Fals
             _close_new_windows(before_windows)  # the job is over: close what it opened
         except Exception:
             pass
-        _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), seconds=round(time.time() - started, 1))
+        _tool_state.update(state="failed" if error else "done", error=error, finished=time.time(), maya_says=_said(heard),
+                           seconds=round(time.time() - started, 1))
         _activity[0] = time.time()
         try:
             if _autosave_on() and cmds.file(query=True, sceneName=True):
@@ -3471,6 +3658,8 @@ def _perform(request):
         return reply
     actions = {
         "scene_info": _scene_info,
+        "object_info": _object_info,
+        "command_help": _command_help,
         "screenshot": _screenshot,
         "save": _save,
         "find_nodes": _find_nodes,
@@ -3516,14 +3705,14 @@ def _safe_handle(request):
 START_WAIT = 10  # seconds for Maya to pick a command up
 RUN_WAIT = 60    # seconds before reporting that it is still working
 _guard = threading.Lock()
-_state = {"running": None, "since": 0.0, "last": None}
+_state = {"running": None, "since": 0.0, "last": None, "late": None}  # late: the full answer of a job that took long
 
 
 def _status():
     """Answered without Maya's main thread, so it works while Maya is busy."""
     with _guard:
         running, since, last = _state["running"], _state["since"], _state["last"]
-    tool_run = {k: v for k, v in _tool_state.items() if k in ("state", "tool", "button", "seconds", "error")}
+    tool_run = {k: v for k, v in _tool_state.items() if k in ("state", "tool", "button", "seconds", "error", "maya_says") and v not in (None, [])}
     if _tool_state.get("state") == "running":
         tool_run["seconds"] = int(time.time() - _tool_state.get("started", time.time()))
     return {"bridge_version": VERSION, "update_available": _latest[0], "running": running,
@@ -3548,7 +3737,7 @@ def _run_guarded(request):
         with _guard:
             if job["cancelled"]:
                 return
-            _state["running"], _state["since"] = action, time.time()
+            _state["running"], _state["since"], _state["late"] = action, time.time(), None
             started.set()
         try:
             job["reply"] = _safe_handle(request)
@@ -3558,6 +3747,8 @@ def _run_guarded(request):
                        "detail": json.dumps(reply.get("data", reply.get("error")), default=str)[:2000]}
             with _guard:
                 _state["running"], _state["last"] = None, summary
+                if job.get("left"):  # nobody is waiting any more: keep the answer until it is fetched
+                    _state["late"] = {"action": action, "reply": reply}
             done.set()
 
     # Maya commands must run on the main thread.
@@ -3571,7 +3762,11 @@ def _run_guarded(request):
             return {"ok": False, "error": "Maya did not respond in %ds, so nothing was run. It may be busy, "
                     "playing back, or waiting on a pop-up window." % START_WAIT}
     if not done.wait(RUN_WAIT):
-        return {"ok": False, "error": "Maya is still working on this after %ds. Do not send it again. "
+        with _guard:
+            job["left"] = _state["running"] is not None
+        if not job["left"]:
+            return job["reply"]
+        return {"ok": False, "still_working": True, "error": "Maya is still working on this after %ds. Do not send it again. "
                 "Esc in Maya may stop it." % RUN_WAIT}
     return job["reply"]
 
@@ -3605,6 +3800,10 @@ def _client(conn, token):
                 maya.utils.executeDeferred(stop_bridge)
                 reply = {"ok": False, "error": "The computer slept, so the bridge stopped. "
                                                "Ask the person to choose Wrapline MCP > Start bridge."}
+            elif request.get("action") == "late":
+                with _guard:
+                    late, _state["late"] = _state["late"], None
+                reply = {"ok": True, "data": late}
             elif request.get("action") == "status":
                 reply = {"ok": True, "data": _status()}
             else:
@@ -3781,9 +3980,11 @@ def start_bridge():
 MENU = "claudeBridgeMenu"
 MENU_TITLE = "Wrapline MCP    "  # the spaces leave room for the status dot, clear of the next menu
 START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wraplineCheckItem"
+AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.5.6"
+VERSION = "1.5.7"
+TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
 
@@ -3872,7 +4073,7 @@ def _menu_head(menu, QtCore, QtGui, QtWidgets):
             title = QtWidgets.QLabel("Wrapline MCP")
             title.setFont(_font(QtGui, 14, 600))
             title.setStyleSheet("color: #F4F6FA; font-size: 14px;")
-            small = QtWidgets.QLabel("Version %s" % VERSION)
+            small = QtWidgets.QLabel("Version %s%s" % (VERSION, " test copy" if TEST_COPY else ""))
             small.setFont(_font(QtGui, 11))
             small.setStyleSheet("color: #8F96A3; font-size: 11px;")
             names.addWidget(title)
@@ -4070,7 +4271,7 @@ def _style_menu():
                     menu.insertSeparator(first)
                     builtins._claude_maya_head = head
                     rows, lines = [], {}
-                    switches = {LOCK_ITEM: (_lock_on, _set_lock), CHECK_ITEM: (_update_check_on, _update_notice)}
+                    switches = {AUTO_ITEM: (_auto_on, _set_auto), LOCK_ITEM: (_lock_on, _set_lock), CHECK_ITEM: (_update_check_on, _update_notice)}
                     for item, job in _line_jobs.items():
                         text = cmds.menuItem(item, query=True, label=True)
                         old = [a for a in menu.actions() if a.text() == text]
@@ -4339,13 +4540,18 @@ def _version_tuple(text):
     return tuple(int(x) for x in re.findall(r"\d+", str(text))[:3])
 
 
+def _is_newer(found):
+    """A test copy also counts the final release of the same number as newer."""
+    return _version_tuple(found) > _version_tuple(VERSION) or (TEST_COPY and _version_tuple(found) == _version_tuple(VERSION))
+
+
 _update_told = [False]
 
 
 def _known_update():
     """A newer version seen earlier on this computer, so the red mark is there at once when Maya opens, also offline."""
     found = cmds.optionVar(query="wraplineLatest") if cmds.optionVar(exists="wraplineLatest") else ""
-    return found if found and _update_check_on() and _version_tuple(found) > _version_tuple(VERSION) else None
+    return found if found and _update_check_on() and _is_newer(found) else None
 
 
 def _open_update_page():
@@ -4361,7 +4567,7 @@ def _show_update(found, ask=False):
             cmds.menuItem(UPDATE_ITEM, edit=True, label="Update to %s" % found, visible=sys.platform == "darwin")
         if ask or not _update_told[0]:
             _update_told[0] = True
-            _dialog("Update available", "Version %s is out. You have %s." % (found, VERSION),
+            _dialog("Update available", "Version %s is out. You have %s%s." % (found, VERSION, " (test copy)" if TEST_COPY else ""),
                     [("Later", False, None), ("Update", "danger", _open_update_page)], alert=True)
     except Exception:
         traceback.print_exc()
@@ -4399,7 +4605,7 @@ def _check_update(ask=False):
                     found = str(json.loads(proc.stdout.read().decode("utf-8")).get("version", ""))
                 except Exception:
                     found = ""
-                if found and _version_tuple(found) > _version_tuple(VERSION):
+                if found and _is_newer(found):
                     _show_update(found, ask)
                 elif found:
                     _latest[0] = None
@@ -4498,6 +4704,8 @@ def _add_menu():
         _line_jobs[item] = job
     line(START_ITEM, "Start bridge", start_bridge)
     line(STOP_ITEM, "Stop bridge", stop_bridge)
+    cmds.menuItem(AUTO_ITEM, label="Start with Maya", checkBox=_auto_on(), command=lambda on, *_: _set_auto(on))
+    _line_jobs[AUTO_ITEM] = None
     cmds.menuItem(divider=True)
     cmds.menuItem(LOCK_ITEM, label="Safety for bones and skin", checkBox=_lock_on(),
                   command=lambda on, *_: _set_lock(on))
@@ -4511,6 +4719,20 @@ def _add_menu():
     line("wraplineRemoveItem", "Remove from Maya...", _uninstall)
     _style_menu()
     _refresh_menu()
+
+
+def _auto_on():
+    """Start with Maya: off until the person switches it on."""
+    return bool(cmds.optionVar(exists=AUTO_VAR) and cmds.optionVar(query=AUTO_VAR))
+
+
+def _set_auto(on):
+    cmds.optionVar(intValue=(AUTO_VAR, int(bool(on))))
+
+
+def _start_with_maya():
+    if _auto_on() and not _bridge_on():
+        start_bridge()
 
 
 def _update_notice(on):
@@ -4596,6 +4818,7 @@ def initializePlugin(plugin):
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
+    _later(_start_with_maya, 3.0)  # only when the person switched it on
     _latest[0] = _known_update()
     _later(_check_update, 8.0)  # after start-up, so it never slows Maya opening
 

@@ -15,12 +15,11 @@ After setup
 3. Say: check Maya
 
 What's new
-- Fixed: Safety no longer stops normal animation on rigs with a spline IK spine; every bone and skin change is still stopped
-- Fixed: undo works again after an animation check
-- Delete questions appear above other windows and the chat waits for your answer
-- New logo and menu, with a red UPDATE mark and a notice each time Maya opens while a newer version is out
-- Friendlier, shorter replies in your own language (say "talk professionally" for a formal tone)
-- Uses the animation and rigging skills installed in your app when they fit; faster on heavy scenes
+- The chat waits until a long job or a Wrapline tool has really finished, then gives the result
+- Reads the warnings and errors Maya shows, so it finds the real cause when something fails
+- Looks up commands in your own Maya version, so it makes fewer mistakes in every version
+- New object check: what an object is, what drives it, its constraints, materials and history
+- New "Start with Maya" switch in the menu, off until you turn it on
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

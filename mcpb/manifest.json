@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.5.6",
+  "version": "1.5.7",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -55,6 +55,14 @@
     {
       "name": "maya_plan",
       "description": "Split long work into small steps and resume it later."
+    },
+    {
+      "name": "maya_object_info",
+      "description": "Understand an object and what holds it."
+    },
+    {
+      "name": "maya_command_help",
+      "description": "Look up a Maya command in this Maya version."
     },
     {
       "name": "maya_status",

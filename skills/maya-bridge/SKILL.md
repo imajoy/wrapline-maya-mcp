@@ -8,4 +8,4 @@ description: Use when the person asks Claude to check, inspect, animate, rig or 
 - After animation run `maya_check_quality`; look at key poses with one `maya_view_sheet`. Undo what is wrong, save what is right.
 - Long work: `maya_guide` topic `long_work` and `maya_plan`.
 - Delete files only through `maya_delete_files`.
-- If Maya is busy or a reply says STOP, stop and tell the person. Do not retry or poll.
+- If a reply says STOP, stop and tell the person. If Maya is still working, call maya_status once: it waits for the end. Do not send a job twice.

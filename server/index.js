@@ -70,7 +70,7 @@ const TOOLS = [
           objects: { type: "array", items: { type: "string" } }, start: { type: "number" }, end: { type: "number" },
           comment: { type: "string" }, overwrite: { type: "boolean" }, library: { type: "string" }, thumbnail: { type: "boolean" } }, ["name"])),
   tool("maya_run_tool_window", "tool_run", "Set a Wrapline tool window and press its button", false,
-    "Does what a person does: sets the tool window's settings, optionally selects nodes first, and presses its button, so the tool's own code runs. Returns at once; the tool then runs in Maya (it may look frozen). Check maya_status until tool_run.state is done or failed, then check the result. A backup is made first and maya_undo reverts it. Maya's crash guard does not cover this run. Always ask the person for the settings first, with options, even when the window already shows values (maya_tool_window lists them). Buttons that can replace or lose work need confirmed=true after the person says yes.",
+    "Does what a person does: sets the tool window's settings, optionally selects nodes first, and presses its button, so the tool's own code runs. Waits for the tool to finish (Maya may look frozen meanwhile) and returns its state with any warnings Maya showed; if it needs longer, call maya_status, which waits again. Then check the result. A backup is made first and maya_undo reverts it. Maya's crash guard does not cover this run. Always ask the person for the settings first, with options, even when the window already shows values (maya_tool_window lists them). Buttons that can replace or lose work need confirmed=true after the person says yes.",
     obj({ tool: { type: "string" }, options: { type: "object", additionalProperties: { type: ["string", "number", "boolean"] } },
       press: { type: "string" }, select: { type: "array", items: { type: "string" } }, confirmed: { type: "boolean" } }, ["tool"])),
   tool("maya_close_windows", "close_windows", "Close windows the MCP opened", false,
@@ -88,9 +88,15 @@ const TOOLS = [
         step: { type: "integer" }, status: { type: "string", enum: ["done", "skipped", "pending"] }, note: { type: "string" } })),
     annotations: { readOnlyHint: false, destructiveHint: false } },
   tool("maya_status", "status", "Check if Maya is busy", true,
-    "Whether Maya is still running a command, and the last finished result. Works while Maya is busy. Call once when needed; never poll in a loop."),
+    "Whether Maya is still running a command, and the last finished result. While a job or a Wrapline tool is running it waits here for the end, up to about a minute and a half, and returns the result, so call it once, not in a loop."),
   tool("maya_scene_info", "scene_info", "Read scene info", true,
     "Scene path, unsaved state, frame range, top nodes and selection in Maya. To check Maya or begin a job use maya_start instead."),
+  tool("maya_object_info", "object_info", "Understand an object", true,
+    "Read only. What up to 8 objects are and what holds them: type, parent, children, constraints and what they follow, what drives each channel, keys, locked channels, materials, history, skin, layer and reference. Use it before changing an object you do not know. Without nodes: the selection.",
+    obj({ nodes: { type: "array", items: { type: "string" }, maxItems: 8 } })),
+  tool("maya_command_help", "command_help", "Look up a Maya command", true,
+    "The flags a Maya command really has in this person's Maya version, from Maya itself. Use it before a command or flag you are not certain of, instead of guessing.",
+    obj({ command: { type: "string" }, flag: { type: "string" } }, ["command"])),
   tool("maya_check_scene", "check_scene", "Check scene health", true,
     "Report units, frame rate, missing references and textures, and unknown nodes."),
   tool("maya_find_nodes", "find_nodes", "Find nodes", true,
@@ -112,7 +118,7 @@ const TOOLS = [
     "Small viewport images of up to 4 frames. Costly: use only when motion must be seen; otherwise read keys with maya_get_animation. The current frame is restored.",
     obj({ frames: { type: "array", items: { type: "number" }, minItems: 1, maxItems: 4 } }, ["frames"])),
   tool("maya_execute_python", "python", "Run Python in Maya", false,
-    "Run Python inside Maya (maya.cmds is available as cmds). Set a variable named result to return data. Scene edits in one call are one undo step. The reply's changed field says what really changed: if scene_edited is false, nothing happened, so do not report it as done.",
+    "Run Python inside Maya (maya.cmds is available as cmds). Set a variable named result to return data. Scene edits in one call are one undo step. The reply's changed field says what really changed: if scene_edited is false, nothing happened, so do not report it as done. maya_says holds the warnings and errors Maya showed: read them, they often name the real problem. After a wrong flag, help lists the right ones.",
     obj({ code: { type: "string" }, character: { type: "string", description: "The character being worked on. Pass it when the scene has several: any change to another one is undone." } }, ["code"])),
   tool("maya_backup_scene", "backup", "Back up scene file", false,
     "Copy the last saved scene file into a claude_backups folder beside it."),
@@ -163,7 +169,7 @@ const GUIDE = {
   graph_editor: "Curve cleanup. Tangents: stepped for blocking, auto or spline for spline pass, linear only for constant speed, flat at holds and extremes. Euler filter fixes rotation flips. Remove static channels and redundant keys. Spikes: a single key far off the curve is usually an error. Keep keys on whole frames. Use buffer curves or animation layers to compare changes. Read curves with cmds.keyframe(query=True) instead of moving the time slider.",
   camera: "Camera. Lenses: 18-28 mm wide (space, energy), 35-50 mm natural, 85-135 mm portraits and compression. Rule of thirds, lead room in the direction of motion, keep the 180-degree line. Ease camera moves in and out; avoid moving camera and subject at the same speed. Shake: small noise on rotation, decaying. Aim the camera with an aim locator for smooth follows.",
   mocap: "Mocap. Clean on an animation layer; never edit the raw bake directly. Fix foot sliding by locking contacts, then reduce keys. Fix jitter by smoothing small sections only. Check hand and foot penetrations. When retargeting, match the T-pose or A-pose, scale to the target height, keep hinge joints on their main axis.",
-  retarget: "Retargeting mocap onto a rig. Order of choice: the Wrapline route, then route shelf_tool (another retarget tool from the person's shelves), then constraint_bake, which works on any rig and needs no tool. First call maya_detect_tools: it reports the installed tools, the rigs in the scene and a retarget_route. Key the controllers; move bones only if the person asks. Never change skin weights or the bone hierarchy, or delete bones, nodes or drivers (the safety lock stops these). Route wrapline_advancedskeleton_retarget (an AdvancedSkeleton rig plus a complete Mixamo-style mocap skeleton, and the Wrapline retarget tool installed): if the route has ask_first, ask the person which mocap first. The tool cannot run inside maya_execute_python (Maya's crash guard stops it even for one frame, and chunking does not help), so drive its window the way a person would. 1) Call maya_tool_window with tool advancedskeleton_mocap_retarget: it opens the window and returns settings_to_ask (Arms, Legs and Spine with their options and the recommended one) and the switches with their state. 2) Ask the person for the settings unless they already named them, with the options and the recommended one first: in Claude use a multiple-choice question (one question per setting); in ChatGPT or any other app write one short message with numbered options and wait. If they say you decide, use arms FK, legs IK, spine FK. 3) Call maya_run_tool_window with tool, options (an object of setting name to choice, for example Arms = FK, Legs = IK, Spine = FK) and select = [the route's select_before_running joint]. It sets the window, presses Retarget and returns at once; the tool then runs inside Maya and Maya may look frozen. 4) Call maya_status now and then (it answers while Maya is busy; never in a fast loop) until tool_run.state is done or failed. 5) Check the result with maya_get_animation on a few controllers across the range and maya_check_animation, then maya_save_scene. If it failed or looks wrong, read the error and fix the cause (for example the mocap Hips were not selected) or maya_undo; if the tool still cannot run, use constraint_bake and tell the person why. Route humanik (two HumanIK characters defined): use Maya's own HumanIK, set the rig character's source to the mocap character, bake to the rig's controls, then check; confirm a command exists before calling it. Route constraint_bake (any other rig, or no tool): map mocap joints to the rig's controls by role with maya_rig_controls (hips to the root or COG control, spine, chest, neck and head to their FK controls, arms and legs to FK or IK controls, feet to the IK foot controls); for each body part in turn (hips first, then spine and head, then arms, then legs), constrain the control to its mocap joint with maintainOffset, bake only those controls over the frame range with cmds.bakeResults (simulation off, preserve outside keys), then delete the constraints. Work in small batches, save between parts, and skip a part that keeps failing and tell the person. Afterwards: Euler filter, snap keys to whole frames, set the time slider to the retargeted range, check feet for sliding and rotation on a few frames, call maya_check_animation, then maya_save_scene. Use an animation layer or keep the mocap file untouched so the raw data is never lost.",
+  retarget: "Retargeting mocap onto a rig. Order of choice: the Wrapline route, then route shelf_tool (another retarget tool from the person's shelves), then constraint_bake, which works on any rig and needs no tool. First call maya_detect_tools: it reports the installed tools, the rigs in the scene and a retarget_route. Key the controllers; move bones only if the person asks. Never change skin weights or the bone hierarchy, or delete bones, nodes or drivers (the safety lock stops these). Route wrapline_advancedskeleton_retarget (an AdvancedSkeleton rig plus a complete Mixamo-style mocap skeleton, and the Wrapline retarget tool installed): if the route has ask_first, ask the person which mocap first. The tool cannot run inside maya_execute_python (Maya's crash guard stops it even for one frame, and chunking does not help), so drive its window the way a person would. 1) Call maya_tool_window with tool advancedskeleton_mocap_retarget: it opens the window and returns settings_to_ask (Arms, Legs and Spine with their options and the recommended one) and the switches with their state. 2) Ask the person for the settings unless they already named them, with the options and the recommended one first: in Claude use a multiple-choice question (one question per setting); in ChatGPT or any other app write one short message with numbered options and wait. If they say you decide, use arms FK, legs IK, spine FK. 3) Call maya_run_tool_window with tool, options (an object of setting name to choice, for example Arms = FK, Legs = IK, Spine = FK) and select = [the route's select_before_running joint]. It sets the window, presses Retarget and returns at once; the tool then runs inside Maya and Maya may look frozen. 4) The call waits for the tool to finish; if it says Maya is still working, call maya_status once more, it waits too. 5) Check the result with maya_get_animation on a few controllers across the range and maya_check_animation, then maya_save_scene. If it failed or looks wrong, read the error and fix the cause (for example the mocap Hips were not selected) or maya_undo; if the tool still cannot run, use constraint_bake and tell the person why. Route humanik (two HumanIK characters defined): use Maya's own HumanIK, set the rig character's source to the mocap character, bake to the rig's controls, then check; confirm a command exists before calling it. Route constraint_bake (any other rig, or no tool): map mocap joints to the rig's controls by role with maya_rig_controls (hips to the root or COG control, spine, chest, neck and head to their FK controls, arms and legs to FK or IK controls, feet to the IK foot controls); for each body part in turn (hips first, then spine and head, then arms, then legs), constrain the control to its mocap joint with maintainOffset, bake only those controls over the frame range with cmds.bakeResults (simulation off, preserve outside keys), then delete the constraints. Work in small batches, save between parts, and skip a part that keeps failing and tell the person. Afterwards: Euler filter, snap keys to whole frames, set the time slider to the retargeted range, check feet for sliding and rotation on a few frames, call maya_check_animation, then maya_save_scene. Use an animation layer or keep the mocap file untouched so the raw data is never lost.",
   tools: "Using the tools in this Maya. Call maya_detect_tools when a job might already have a tool. It lists every Wrapline tool installed (free Wrapline and Wrapline Pro) with its category, what it does, how it is used and what it needs; known_not_installed lists Wrapline tools that exist but are not in this Maya (know what they do so you recognise the job and do it the plain way; never tell the person to install or buy anything); then outside tools and shelf_tools. Use an installed tool only when the scene matches its needs (for example AdvancedSkeleton Mocap Retarget needs an AdvancedSkeleton rig and a Mixamo-style mocap skeleton; IK / FK Snap needs five arm controls; Rebake IK Space needs animated IK controls). To run an installed Wrapline tool that has a window, use maya_tool_window (opens it and returns its settings), ask the person for the settings, then maya_run_tool_window (sets them and presses the button); steps are in topic retarget. Ask for settings with options, recommended first: in Claude a multiple-choice question, in ChatGPT or any other app one short message with numbered options; skip the question when the person already named the settings. Ask before pressing a button that can replace or lose work (Revert, exporters or playblast that overwrite files, applying hotkeys) and pass confirmed=true only after a yes. Action tools such as Revert to Last Saved open a confirm pop-up instead of a window: after the person says yes in chat, call maya_run_tool_window with confirmed=true and the MCP presses the pop-up button itself (Revert presses Revert); never ask the person to click it and never use maya_undo when they asked for Revert. Some tools need the person to pick things in the viewport, drop files or choose folders (Rivet, Drag & Drop, the exporters): open them with their open_window code, tell the person exactly what to do, and check the result afterwards. Order of choice for any job: 1) a Wrapline tool that fits the scene; 2) another tool for the same job under shelf_tools (use it only when its command is plain Python or MEL you can read, it keys controllers only, and a short frame range works first); 3) the plain built-in way (maya_guide topic retarget for retargeting, rig for IK/FK), which needs no tool. Move down the list when a tool is missing, does not fit the scene, cannot be run safely, fails or is stopped, and say which one you used. Outside tools such as Studio Library or aTools are for the person to use; mention them when helpful, do not drive their windows. The safety lock does not watch a tool run from its own window, but maya_undo reverts it and a backup is made first.",
   game: "Game animation. Usually 30 fps; ask the engine's needs. Cycles loop perfectly: first and last frame equal, matching tangents. Decide in-place or root motion before starting. Keep frame counts tight; strong readable poses; snappy anticipation for gameplay feel (responsiveness over realism). Export only the skeleton and needed curves.",
   performance: "Heavy scenes. Never move the time slider in a loop: each frame re-evaluates the whole rig and can freeze or crash Maya. Read values with cmds.getAttr(plug, time=frame) or keyframe queries. Key at most a few dozen keys per call, save between batches. Use parallel evaluation and cached playback, hide high-res meshes or use proxy display while blocking. Avoid playblasts and screenshots unless asked.",
@@ -196,7 +202,7 @@ const INSTRUCTIONS = [
   "WHICH TOOL, without asking: 1 a Wrapline tool that covers the job (maya_tool_window, then maya_run_tool_window), 2 the person's own hotkey command (maya_hotkeys with the job word) or Animo (maya_run_animo), 3 a ready action here (maya_fix_animation, maya_set_keyframes, maya_check_rig), 4 a short Maya script. Motion trail or arc: Agora Community first, then Animo, Maya's own last (topic motion_trail). Never tell the person to install or buy a tool.",
   "ASK FIRST only for: the options of a Wrapline tool (every time, each setting with its choices, recommended first: multiple choice in Claude, a short numbered list in ChatGPT or other apps; skip settings already named), anything that replaces or loses work, and files to delete (maya_delete_files, whatever folder access you have, also when you would delete with another tool). For everything else decide and do it.",
   "SAFETY: while it is on, bones can be selected and read but not changed, and skin cannot change. If a tool says Safety is on, tell the person to untick Safety in the Wrapline MCP menu if they want to rig, then wait. Never change it, work around it or press Wrapline's own pop-ups for the person.",
-  "PROTECT MAYA: small steps, one control group or frame range at a time, within one_script_may. Read curves with cmds.keyframe(query=True) or getAttr instead of moving the time slider in loops. No threads, no sleep, no undo switching, never open, close or replace the scene. If a reply says STOP, or Maya is busy or not answering, do not send it again or poll: say exactly what is done and what is not.",
+  "PROTECT MAYA: not certain of a command or flag, look it up with maya_command_help; not certain what an object is, read maya_object_info. Small steps, one control group or frame range at a time, within one_script_may. Read curves with cmds.keyframe(query=True) or getAttr instead of moving the time slider in loops. No threads, no sleep, no undo switching, never open, close or replace the scene. If a reply says STOP, or Maya is busy or not answering, do not send it again or poll: say exactly what is done and what is not.",
   "ANIMATE: controllers only, only the controls and frame range asked for; leave every other frame and pose as it is. Poses first, then breakdowns, then spline and polish. Elbows and knees bend on one axis; place the limb with the control above. For how a pose, hand, face, costume or camera should look, read topic pinterest and look at references when a search or Pinterest tool is available; learn from them, never copy or save them. If you do not know a method, look it up instead of guessing.",
   "CHECK BEFORE SAYING DONE: read changed in the reply (scene_edited false means nothing happened). After animation run maya_check_quality (loop=true for cycles) and fix clear mistakes; for poses look at one maya_view_sheet, from all sides, including the game camera. After a retarget check that every controller was keyed. Undo what is wrong, save what is right with maya_save_scene. Never present part of a job as finished.",
   "WHEN THE PERSON SAYS IT IS WRONG: do not repeat that approach in this chat; fix it another way. After two different failed tries stop, report and let them decide; skip a part that keeps failing, finish the rest and say so.",
@@ -265,14 +271,14 @@ function askMaya(request) {
   });
 }
 
-const SERVER_VERSION = "1.5.6";  // the chat side (this tool); the Maya side reports its own number
+const SERVER_VERSION = "1.5.7";  // the chat side (this tool); the Maya side reports its own number
 
 // One line the person can read in any chat: which version, and whether a newer one is out.
 function versionLine(mayaVersion, latest) {
   const newer = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
   if (!mayaVersion) return `Wrapline MCP for Maya ${SERVER_VERSION} (chat side); the Maya side did not report its version.`;
   if (mayaVersion !== SERVER_VERSION) return `Wrapline MCP: the chat side is ${SERVER_VERSION} but the plug-in in Maya is ${mayaVersion}. They differ: run the installer (1_START_HERE) again, then restart Maya and the chat app.`;
-  if (latest && newer(latest, mayaVersion)) return `Wrapline MCP for Maya ${mayaVersion}. Update ${latest} is available: download it at https://wrapline.in/maya-mcp and run the installer again.`;
+  if (latest) return `Wrapline MCP for Maya ${mayaVersion}. Update ${latest} is available: download it at https://wrapline.in/maya-mcp and run the installer again.`;
   return `Wrapline MCP for Maya ${mayaVersion} (chat side and Maya side match). No newer version found by the last check.`;
 }
 
@@ -305,6 +311,20 @@ async function answered(data) {
   return data;
 }
 
+const WAIT_MS = () => Number(process.env.WRAPLINE_WAIT_MS || 85000);
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Stay in the call until Maya has finished its job, so the chat never reports half-done work as done.
+async function finished(until) {
+  let now = await askMaya({ action: "status" });
+  while (now.ok && (now.data.running || (now.data.tool_run || {}).state === "running") && Date.now() < until) {
+    await pause(Math.min(1500, Math.max(50, until - Date.now())));
+    now = await askMaya({ action: "status" });
+  }
+  return now;
+}
+const BUSY = "Maya is still working and is NOT finished. Nothing is lost. Do not send the job again. Call maya_status once: it waits for the end and gives the result. If you stop here, tell the person that Maya is still working.";
+
 async function callTool(name, args) {
   const tool = TOOLS.find((t) => t.name === name);
   const text = (value, isError) => ({ content: [{ type: "text", text: value }], isError });
@@ -320,7 +340,32 @@ async function callTool(name, args) {
   if (tool.action === "get_animation") {
     delete request.attributes; delete request.start_frame; delete request.end_frame;
   }
-  const reply = await askMaya(request);
+  const until = Date.now() + WAIT_MS();
+  let reply = await askMaya(request);
+  if (reply.still_working) {  // a long job: wait on, then fetch its full answer
+    const now = await finished(until);
+    if (now.ok && !now.data.running) {
+      const late = await askMaya({ action: "late" });
+      if (late.ok && late.data && late.data.action === tool.action) reply = late.data.reply;
+    }
+    if (reply.still_working) return text(BUSY, false);
+  }
+  if (reply.ok && tool.action === "tool_run" && reply.data && reply.data.started) {
+    const now = await finished(until);
+    const run = (now.ok && now.data.tool_run) || {};
+    const { next, ...begun } = reply.data;
+    reply.data = { ...begun, tool_run: run, next: run.state === "running" || !run.state ? BUSY : "Finished. Check the result before you say it is done." };
+    if (run.state === "failed") reply.data.error = run.error || "The tool failed.";
+  }
+  if (reply.ok && tool.action === "status" && reply.data && (reply.data.running || (reply.data.tool_run || {}).state === "running")) {
+    const now = await finished(until);
+    if (now.ok) reply = now;
+    if (reply.data.running || (reply.data.tool_run || {}).state === "running") reply.data.next = BUSY;
+    else {
+      const late = await askMaya({ action: "late" });
+      if (late.ok && late.data) reply.data.last_finished = { action: late.data.action, ...late.data.reply };
+    }
+  }
   if (reply.ok && tool.action === "get_animation") reply.data = narrow(reply.data, args);
   if (!reply.ok) return text(reply.error || "Unknown error", true);
   if (tool.action === "delete_files") reply.data = await answered(reply.data);
@@ -358,7 +403,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
     client = params.clientInfo || {};
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.5.6" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.5.7" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
