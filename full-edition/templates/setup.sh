@@ -23,12 +23,13 @@ app_pids() { # $1 = Claude | ChatGPT | Maya
     Maya)    pgrep -f "/Maya\.app/Contents/bin/maya|/Maya\.app/Contents/MacOS/" 2>/dev/null ;;
   esac; }
 is_open() { [ -n "$(app_pids "$1")" ]; }
-wait_closed() { n=0; while [ $n -lt "$2" ]; do is_open "$1" || return 0; sleep 1; n=$((n+1)); done; ! is_open "$1"; }
-join_names() { r=""; while [ $# -gt 0 ]; do if [ -z "$r" ]; then r="$1"; elif [ $# -eq 1 ]; then r="$r and $1"; else r="$r, $1"; fi; shift; done; printf '%s' "$r"; }
+wait_closed() { local n=0; while [ $n -lt "$2" ]; do is_open "$1" || return 0; sleep 1; n=$((n+1)); done; ! is_open "$1"; }
+join_names() { local r=""; while [ $# -gt 0 ]; do if [ -z "$r" ]; then r="$1"; elif [ $# -eq 1 ]; then r="$r and $1"; else r="$r, $1"; fi; shift; done; printf '%s' "$r"; }
 WASOPEN=(); STILLOPEN=(); CLOSED=()
-was_open() { for x in "${WASOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
-still_open() { for x in "${STILLOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+was_open() { local x; for x in "${WASOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
+still_open() { local x; for x in "${STILLOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
 ask_quit() { # asks politely, like Cmd+Q; without waiting for an answer
+  local a # keeps the caller's own app name
   case "$1" in ChatGPT) set -- ChatGPT Codex ;; esac
   for a in "$@"; do [ "$a" = Codex ] && [ ! -d "$APPS/Codex.app" ] && continue; ( osascript -e "tell application \"$a\" to quit" >/dev/null 2>&1 & ); done; }
 close_apps() { # really closes them and says so only after looking again. Maya is only asked, never forced: it may hold unsaved work
