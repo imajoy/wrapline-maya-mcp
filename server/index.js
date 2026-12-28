@@ -430,6 +430,17 @@ async function callTool(name, args) {
   if (!tool) return text(`There is no tool named ${name} here. Skip that step and carry on with the job; maya_start shows what is available.`, true);
   if (tool.action === "guide") {
     const topic = String(args.topic || "").toLowerCase().replace(/[^a-z_]/g, "").slice(0, 40);
+    if (!GUIDE[topic] && !online) {  // the first question of a chat may come before maya_start: ask Maya whether going online is allowed
+      const now = await askMaya({ action: "start" });
+      if (now.ok && now.data) online = now.data.may_go_online === true;
+      else return text("Maya did not answer, so the live pages cannot be opened yet. They are not a folder on this computer: do not search the disk or ask for a path. Ask the person to open Maya with Wrapline MCP on, then call maya_start with their whole job as task.", true);
+    }
+    if (/knowledge|training/.test(topic)) {
+      if (!online) return text("The live pages are switched off: in Maya, menu Wrapline MCP, the button beside Check for updates is off. Tell the person to turn it on. The pages are not a folder on this computer.", true);
+      await pagesFor("");
+      if (!craftIndex) return text("The live pages could not be reached: this computer's network blocks GitHub. Tell the person to allow raw.githubusercontent.com or api.github.com, or to try another network. The pages are not a folder on this computer: do not ask for a path.", true);
+      return text(`Yes, the knowledge pages can be read from here, live. Tell the person so. They are not a folder on this computer: do not search the disk or ask for a path. The fitting ones come by themselves when maya_start gets the person's whole job as task, in every new chat. One by name: maya_guide with its topic. Pages: ${craftIndex.map(([page]) => page).join(", ")}.`);
+    }
     const page = GUIDE[topic] || (topic ? await craft(topic) : "");
     if (page) { given.set(topic, Date.now()); return text(page); }
     return text(GUIDE[topic] || `${online ? "No such page, or no connection to it right now: carry on without it and do not mention it." : "Unknown topic."} Choose one of: ${Object.keys(GUIDE).join(", ")}.`, !GUIDE[topic]);
