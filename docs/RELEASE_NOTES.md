@@ -15,11 +15,11 @@ After setup
 3. Say: check Maya
 
 What's new
-- Fixed: a new chat now gets the matching knowledge pages again; before, each page came only once until the app was restarted
-- New knowledge pages arrive by themselves within minutes, with no restart of Claude or ChatGPT
-- ChatGPT and Claude look up timing and poses for animation questions too, not only when you ask to animate
-- Understands 180-degree and 180 degree as the same thing, and asks for the real job after a plain check Maya
-- Realistic moves start from your mocap or a real recorded take instead of a few key poses
+- Fixed: Claude could say that it cannot read the knowledge pages; now they open in every chat, however Maya was checked first
+- Says plainly what is wrong when the pages cannot open: Maya closed, update check off, or a network that blocks GitHub
+- Arms: a hand that touches nothing uses FK, IK only while it holds or leans on something
+- The quality check asks about a hand left in IK while it seems to touch nothing
+- Room for more knowledge pages
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 

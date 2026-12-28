@@ -49,7 +49,7 @@ const TOOLS = [
 "The only way to delete a file or folder on the computer, whatever folder permission was given. First tell the person in one line that a pop-up in Maya will ask them to press Delete. do=ask with full paths shows it and WAITS; only the person can press Delete; items go to the Recycle Bin. If still waiting, follow its next field; do=result waits again. Never say deleted unless state is deleted. Not for objects in the scene.",
     obj({ do: { type: "string", enum: ["ask", "result"] }, paths: { type: "array", items: { type: "string" } } })),
   tool("maya_guide", "guide", "Read animation and Maya know-how", true,
-    "Senior animator and Maya TD notes. Read one topic before work you are not sure about. Topics: principles, find_reference (none given: find one on YouTube, Pinterest, web), pinterest, references (videos, PDFs, skills, pages the person gives), maya_commands, hotkeys, motion_trail, cleanup, animo, essentials, workflow, body_mechanics, acting_face, secondary, rig, graph_editor, camera, mocap, retarget, tools, game, performance, python, modeling, texturing, rigging, fx, lighting_render, recipes (walk, run, idle, attack, jump), advanced_skeleton, joints, skinning, long_work.",
+    "Senior animator and Maya TD notes. Read one topic before work you are not sure about. Topics: knowledge (asked about the knowledge folder, training data or pages in Git: they are read live from here, never a folder on this computer), principles, find_reference (none given: find one on YouTube, Pinterest, web), pinterest, references (videos, PDFs, skills, pages the person gives), maya_commands, hotkeys, motion_trail, cleanup, animo, essentials, workflow, body_mechanics, acting_face, secondary, rig, graph_editor, camera, mocap, retarget, tools, game, performance, python, modeling, texturing, rigging, fx, lighting_render, recipes (walk, run, idle, attack, jump), advanced_skeleton, joints, skinning, long_work.",
     obj({ topic: { type: "string" } }, ["topic"])),
   tool("maya_suggest", "suggest", "Suggest improvements", true,
     "Reviews animation like a lead animator (flips, linear motion, frozen holds, no overlap, baked keys, static channels, keys outside the range). Reads curves only. Use before working on existing animation.",
@@ -340,7 +340,7 @@ function askMaya(request) {
   });
 }
 
-const SERVER_VERSION = "1.6.1";  // the chat side (this tool); the Maya side reports its own number
+const SERVER_VERSION = "1.6.2";  // the chat side (this tool); the Maya side reports its own number
 
 // One line the person can read in any chat: which version, and whether a newer one is out.
 function versionLine(mayaVersion, latest) {
@@ -503,6 +503,10 @@ async function callTool(name, args) {
       notes = await notesFor(fit);
       const inside = notes.map((n) => n.page);
       if (before.length) reply.data.notes_sent_minutes_ago = `${before.join(", ")}. Not in this chat? Read them now: maya_guide with that topic.`;
+      if (/\b(knowledge|knowlage|training data|trained data|git(hub)?)\b/i.test(String(args.task || ""))) reply.data.knowledge_pages = !online
+        ? "Switched off: in Maya, menu Wrapline MCP, the button beside Check for updates. Tell the person to turn it on."
+        : craftIndex ? "Yes, they can be read from here, live. They are not a folder on this computer: never search the disk or ask for a path. The fitting ones come by themselves with each real job."
+        : "Could not be reached: this network blocks GitHub (raw.githubusercontent.com, api.github.com). They are not a folder on this computer: do not ask for a path.";
       if (!fit.length && online) reply.data.no_notes = "This task names no move or craft, so no working notes came. Did the person ask for or about one (a turn, a walk, a pose, a model, a rig)? Then call maya_start again now with their full words as task. They only said check Maya: just answer.";
       if (Array.isArray(reply.data.route)) for (const r of reply.data.route) if (inside.includes(r.read)) r.read = "notes below"; else if (sentNow(r.read)) r.read = "notes from before";
     }
@@ -541,7 +545,7 @@ readline.createInterface({ input: process.stdin }).on("line", async (line) => {
   const reply = { jsonrpc: "2.0", id: message.id };
   if (message.method === "initialize") {
     client = params.clientInfo || {};
-    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.6.1" }, instructions: INSTRUCTIONS };
+    reply.result = { protocolVersion: params.protocolVersion || "2025-06-18", capabilities: { tools: {} }, serverInfo: { name: "maya", version: "1.6.2" }, instructions: INSTRUCTIONS };
   } else if (message.method === "tools/list") {
     reply.result = { tools: TOOLS.map(({ action, ...tool }) => tool) };
   } else if (message.method === "tools/call") {
