@@ -53,7 +53,7 @@ endorsed or supported by Autodesk. Autodesk and Maya are trademarks of Autodesk,
 
 Wrapline does not collect, store, sell or share any information or data. There is no tracking,
 no account and no Wrapline server. The bridge listens only on your own computer
-(127.0.0.1, port 7007) and uses a secret token kept in your user folder.
+(127.0.0.1, port 7007 to 7016, one for each open Maya) and uses a secret token kept in your user folder.
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
@@ -123,14 +123,16 @@ The user interface design is protected by copyright. You may not copy it or make
    `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`.
 2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
-3. The setup closes and reopens Claude and ChatGPT for you. Open Maya again.
+3. The setup closes Maya, Claude and ChatGPT and opens them again for you. If a scene is not saved, Maya asks first.
 4. In Maya choose **Wrapline MCP > Start bridge** (the dot blinks green), then say "check Maya".
+
+Later updates start inside Maya: click **Wrapline MCP > Update**. You stay in Maya and see the progress.
 
 Each person needs the setup on their own computer. ChatGPT must be the desktop app, on an account or workspace that allows local tools. If an app cannot reach Maya, double-click `Check_Connection_Windows.bat` (Mac: `Check_Connection_Mac.command`): it says what is missing and saves a short report.
 
 On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so the extracted folder and the zip are not needed afterwards (the setup deletes them for you when it finishes). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
 
-Running the setup again when the tool is already installed asks you to choose **Update** (install this version over the old one) or **Repair** (remove it from Maya, Claude and ChatGPT first, then install it again from scratch). To get a newer version, download the new zip and run it.
+On Windows, running the setup again updates the tool by itself; the same version again repairs it (removes it from Maya, Claude and ChatGPT first, then installs it from scratch). On Mac you choose Update or Repair. To get a newer version, download the new zip and run it.
 
 To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
 The setup is built from [`full-edition/`](full-edition/) in this repo.
@@ -151,6 +153,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.6.3:** Learns your rig before it poses or animates: what each control really bends, sliders, blend shapes, and how far the skin stays good. New hand poses for any rig (fist, point, pinch, grip round a prop and more) that stop where skin touches. Measures where hands, arms and legs go through the body, each other or a prop, and gives a way out that was already tried. Close pictures of hands and face. After every animation it watches the whole move twice from side, front, back and top with motion trails, and finds jitter, flipping elbows and knees and wrong fingers. Recognises whether a person or an animal is in the scene and reads the matching notes. Suggests one fitting camera at the end; builds it only when you say yes. Fixed: Auto Key no longer writes extra keys while a script runs. Update from inside Maya: one click, a progress bar, then Maya, Claude and ChatGPT close and open again by themselves. Several Mayas can be open at once and each chat stays with one. Motion trail in one call. Movement from Maya to Blender and back onto the rig. Only a person can start or stop the bridge. Deleting on shared drives offers a choice and says why something was left. Requests in Hindi find their notes. Nothing runs while an update is only half done.
 - **1.6.2:** Fixed: Claude could say that it cannot read the knowledge pages; now they open in every chat, however Maya was checked first. Says plainly what is wrong when the pages cannot open: Maya closed, update check off, or a network that blocks GitHub. Arms: a hand that touches nothing uses FK, IK only while it holds or leans on something. The quality check asks about a hand left in IK while it seems to touch nothing. Room for more knowledge pages.
 - **1.6.1:** Fixed: a new chat now gets the matching knowledge pages again; before, each page came only once until the app was restarted. New knowledge pages arrive by themselves within minutes, with no restart of Claude or ChatGPT. ChatGPT and Claude look up timing and poses for animation questions too, not only when you ask to animate. Understands 180-degree and 180 degree as the same thing, and asks for the real job after a plain check Maya. Realistic moves start from your mocap or a real recorded take instead of a few key poses.
 - **1.6.0:** Reads the newest knowledge pages and the version number also on networks that block one of GitHub's addresses, and does not slow down without internet. The pages are read live and never saved on your computer. New pages with frame-by-frame plans: fight moves, acrobatics, everyday actions, acting and gestures, and choices that make a character special.
@@ -182,6 +185,6 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 
 ## Turn off or remove
 
-- Maya: Wrapline MCP menu, then Stop bridge.
+- Maya: Wrapline MCP menu, then Stop bridge. Only you can start or stop it, by hand: the AI is refused.
 - To remove from Maya: **Wrapline MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
 - To remove from Claude: uninstall the extension or plugin in the Claude desktop app.

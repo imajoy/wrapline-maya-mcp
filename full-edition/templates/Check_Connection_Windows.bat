@@ -111,10 +111,10 @@ if ($serverVer -and $mayaVer) {
 }
 $maya = Get-Process | Where-Object { $_.ProcessName -match '^maya$' }
 $listening = $false
-try { if (Get-NetTCPConnection -LocalPort 7007 -State Listen) { $listening = $true } } catch {}
-if (-not $listening) { if ((netstat -ano | Select-String ':7007\s.*LISTENING')) { $listening = $true } }
+try { if (Get-NetTCPConnection -LocalPort (7007..7016) -State Listen -ErrorAction SilentlyContinue) { $listening = $true } } catch {}
+if (-not $listening) { if ((netstat -ano | Select-String ':70(0[7-9]|1[0-6])\s.*LISTENING')) { $listening = $true } }
 if ($maya) { Ok 'Maya is open.' } else { Bad 'Maya is not open.' 'Open Maya.' }
-if ($listening) { Ok 'The bridge is ON (port 7007 is listening).' }
+if ($listening) { Ok 'The bridge is ON (it is listening).' }
 elseif ($maya) { Bad 'Maya is open but the bridge is OFF.' 'In Maya choose Wrapline MCP > Start bridge (the dot turns green).' }
 
 # 5. end-to-end test, the same way ChatGPT starts the tool

@@ -12,7 +12,13 @@ if not exist "%~dp0app\Setup.ps1" (
 )
 "%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"
 echo.
+if errorlevel 1 goto wl_hold
+echo This window closes by itself in 5 seconds.
+ping -n 6 127.0.0.1 >nul
+goto wl_end
+:wl_hold
 pause
+:wl_end
 if exist "%TEMP%\Wrapline_cleanup.cmd" goto wl_clean
 exit /b 0
 :wl_clean

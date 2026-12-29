@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "maya-bridge",
   "display_name": "Wrapline MCP for Maya",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "Unofficial MCP for Maya by Wrapline, for the Claude desktop app only. Supports Windows and macOS with Maya 2022 or newer. Not made or endorsed by Autodesk. Wrapline collects no data.",
   "author": {
     "name": "Wrapline",
@@ -155,6 +155,34 @@
     {
       "name": "maya_delete_files",
       "description": "Ask the person before deleting files."
+    },
+    {
+      "name": "maya_motion_trail",
+      "description": "Show the motion trail of a control and measure its path."
+    },
+    {
+      "name": "blender_notes",
+      "description": "Animation and rigging notes for work in Blender."
+    },
+    {
+      "name": "maya_blender_trip",
+      "description": "Take movement from Maya to Blender and back, onto the FK controls."
+    },
+    {
+      "name": "maya_pose_hand",
+      "description": "Pose a hand for exactly this rig, until skin or prop is touched."
+    },
+    {
+      "name": "maya_close_windows",
+      "description": "Close windows that were opened for a job."
+    },
+    {
+      "name": "maya_run_animo",
+      "description": "Run a tool of the Animo toolkit, if it is installed."
+    },
+    {
+      "name": "maya_hotkeys",
+      "description": "Read the person's own hotkeys and custom commands."
     }
   ],
   "compatibility": {

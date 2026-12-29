@@ -18,7 +18,8 @@ SET UP (once, about 2 minutes)
      (if the Mac refuses: right-click it > Open > Open)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
-  4. The setup closes Claude and ChatGPT and opens them again. Open Maya again.
+  4. The setup closes Maya, Claude and ChatGPT and opens them again. No key is needed. If a scene is not saved, Maya asks first.
+     The Mac may ask once whether Terminal may control Maya: click OK, so the setup can close it for you.
 
 EVERY TIME YOU USE IT
   1. Open Maya. Click  Wrapline MCP > Start bridge  (the dot beside the menu blinks green).

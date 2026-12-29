@@ -41,7 +41,7 @@ done
 [ -n "$MV" ] || bad "The Wrapline plug-in is not installed in Maya." "Run 1_START_HERE_Mac.command."
 [ -n "$SV" ] && [ -n "$MV" ] && [ "$SV" != "$MV" ] && bad "Chat side is $SV but Maya side is $MV." "Run 1_START_HERE_Mac.command again, then restart Maya and the chat app."
 if pgrep -xi maya >/dev/null || pgrep -f 'Maya.app' >/dev/null; then ok "Maya is open."; else bad "Maya is not open." "Open Maya."; fi
-if lsof -nP -iTCP:7007 -sTCP:LISTEN >/dev/null 2>&1; then ok "The bridge is ON."; else bad "The bridge is OFF." "In Maya choose Wrapline MCP > Start bridge (the dot turns green)."; fi
+if lsof -nP -iTCP:7007-7016 -sTCP:LISTEN >/dev/null 2>&1; then ok "The bridge is ON."; else bad "The bridge is OFF." "In Maya choose Wrapline MCP > Start bridge (the dot turns green)."; fi
 line ""; line "5. Test the whole chain (acts like ChatGPT)"
 if [ -f "$SERVER" ] && [ -n "$NODE" ]; then
   RES="$( { printf '%s\n%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"codex-mcp-client","version":"1"}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"maya_status","arguments":{}}}'; sleep 6; } | env -u WRAPLINE_CLIENT "$NODE" "$SERVER" 2>&1 )"

@@ -22,6 +22,7 @@ jobs:
       - name: Build
         run: |
           python3 full-edition/build.py
+          cd full-edition/dist && sha256sum Wrapline_MCP_for_Maya_Windows.zip Wrapline_MCP_for_Maya_Mac.zip > SHA256SUMS.txt
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -29,9 +30,9 @@ jobs:
           VER=$(python3 -c "import json;print(json.load(open('version.json'))['version'])")
           TAG="v$VER"
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip --clobber
+            gh release upload "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip full-edition/dist/SHA256SUMS.txt --clobber
             gh release edit "$TAG" --title "Wrapline MCP for Maya $VER" --notes-file docs/RELEASE_NOTES.md --latest
           else
-            gh release create "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip \
+            gh release create "$TAG" full-edition/dist/Wrapline_MCP_for_Maya_Windows.zip full-edition/dist/Wrapline_MCP_for_Maya_Mac.zip full-edition/dist/SHA256SUMS.txt \
               --title "Wrapline MCP for Maya $VER" --notes-file docs/RELEASE_NOTES.md --latest
           fi

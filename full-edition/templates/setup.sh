@@ -14,53 +14,81 @@ MARK_B='# <<< Wrapline MCP for Maya <<<'
 TODO=(); NOTES=()
 
 say() { printf '%s\n' "$1"; }
-fail() { echo; echo "Something went wrong: $1"; echo "Write to support@wrapline.in with this message and we will help."; echo; read -n 1 -s -r -p "Press any key to close."; exit 1; }
+fail() { echo; echo "Something went wrong: $1"; [ ${#WASOPEN[@]} -gt 0 ] && reopen_apps; echo "Write to support@wrapline.in with this message and we will help."; echo; [ -t 0 ] && read -n 1 -s -r -p "Press any key to close."; exit 1; }
+prove() { cp "$1" "$2" && cmp -s "$1" "$2" || fail "This file could not be written completely: $2. Run this setup again."; }
 # The apps that hold the old version in memory. Names and folders can be set for testing.
 app_pids() { # $1 = Claude | ChatGPT | Maya
   case "$1" in
     Claude)  pgrep -f "$APPS/Claude\.app/Contents/MacOS/" 2>/dev/null ;;
     ChatGPT) pgrep -f "$APPS/(ChatGPT|Codex)\.app/Contents/MacOS/" 2>/dev/null ;;
-    Maya)    pgrep -f "/Maya\.app/Contents/bin/maya|/Maya\.app/Contents/MacOS/" 2>/dev/null ;;
+    Maya)    pgrep -f "/maya20(2[2-9]|[3-9][0-9])/Maya\.app/Contents/(bin/maya|MacOS/)" 2>/dev/null ;;  # older ones never get the tool
   esac; }
 is_open() { [ -n "$(app_pids "$1")" ]; }
 wait_closed() { local n=0; while [ $n -lt "$2" ]; do is_open "$1" || return 0; sleep 1; n=$((n+1)); done; ! is_open "$1"; }
 join_names() { local r=""; while [ $# -gt 0 ]; do if [ -z "$r" ]; then r="$1"; elif [ $# -eq 1 ]; then r="$r and $1"; else r="$r, $1"; fi; shift; done; printf '%s' "$r"; }
-WASOPEN=(); STILLOPEN=(); CLOSED=()
+WASOPEN=(); STILLOPEN=(); CLOSED=(); MAYAS=()
 was_open() { local x; for x in "${WASOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
 still_open() { local x; for x in "${STILLOPEN[@]}"; do [ "$x" = "$1" ] && return 0; done; return 1; }
-ask_quit() { # asks politely, like Cmd+Q; without waiting for an answer
-  local a # keeps the caller's own app name
-  case "$1" in ChatGPT) set -- ChatGPT Codex ;; esac
-  for a in "$@"; do [ "$a" = Codex ] && [ ! -d "$APPS/Codex.app" ] && continue; ( osascript -e "tell application \"$a\" to quit" >/dev/null 2>&1 & ); done; }
-close_apps() { # really closes them and says so only after looking again. Maya is only asked, never forced: it may hold unsaved work
+note_mayas() { # every open Maya: its app and, when the bridge was on there, the scene it holds
+  local all pid cmd app f scene; all=" $(app_pids Maya | tr '\n' ' ')"; MAYAS=()
+  for pid in $all; do
+    case "$all" in *" $(ps -p "$pid" -o ppid= 2>/dev/null | tr -d ' ') "*) continue ;; esac  # a helper of a Maya that is in the list already
+    cmd="$(ps -p "$pid" -o command= 2>/dev/null)"; app="${cmd%%/Contents/*}"; [ -d "$app" ] || continue
+    scene=""
+    for f in "$HOME"/.claude_maya_70??.json; do
+      [ -f "$f" ] && [ -x "$NODE" ] && grep -q "\"pid\": $pid[,}]" "$f" && scene="$(F="$f" "$NODE" -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.env.F,"utf8")).path||""))' 2>/dev/null)"
+    done
+    MAYAS+=("$pid|$app|$scene")
+  done; }
+quit_maya() { # asks like Cmd+Q, never forces: it may hold unsaved work. The Mac may ask once whether Terminal may do this
+  local end=$(( $(date +%s) + ${WRAPLINE_MAYA_WAIT:-300} )) out job="" next=0 told=0 m
+  out="$(mktemp)"
+  say "  Maya is closing. If it asks to save your scene, answer there. If the Mac asks whether Terminal may control Maya, click OK."
+  say "  The setup then goes on by itself."
+  while is_open Maya && [ "$(date +%s)" -lt $end ]; do
+    if { [ -z "$job" ] || ! kill -0 "$job" 2>/dev/null; } && [ "$(date +%s)" -ge $next ] && [ $told = 0 ]; then
+      if [ -n "$job" ] && grep -q -e '-1743' "$out" 2>/dev/null; then
+        told=1; say "  The Mac did not allow it. Please close Maya yourself (Cmd+Q in Maya). The setup waits and goes on by itself."; continue
+      fi
+      ( for m in "${MAYAS[@]}"; do kill -0 "${m%%|*}" 2>/dev/null && m="${m#*|}" && osascript -e "tell application \"${m%%|*}\" to quit"; done ) >"$out" 2>&1 & job=$!
+      next=$(( $(date +%s) + ${WRAPLINE_ASK_AGAIN:-20} ))
+    fi
+    sleep 1
+  done
+  rm -f "$out"; }
+close_apps() { # really closes them and says so only after looking again
   for a in Maya Claude ChatGPT; do is_open "$a" && WASOPEN+=("$a"); done
   if [ ${#WASOPEN[@]} -eq 0 ]; then say "  Maya, Claude and ChatGPT are not running. Good."; return; fi
   echo; say "  Open right now: $(join_names "${WASOPEN[@]}")"; say "  They keep the old version until they are closed."
-  printf '  Save your work first. Then press Enter and this setup closes them. (Type S to leave them open.) '; IFS= read -r a || a=S
-  case "$a" in [Ss]*) STILLOPEN=("${WASOPEN[@]}"); say "  Left open. Close them yourself when the setup is finished."; return ;; esac
-  for a in Claude ChatGPT; do
+  say "  Closing them now. No key is needed."
+  note_mayas
+  for a in Claude ChatGPT; do # they hold no unsaved work: a normal end signal, no question from the Mac
     was_open "$a" || continue
-    ask_quit "$a"
-    if ! wait_closed "$a" 6; then kill $(app_pids "$a") 2>/dev/null; wait_closed "$a" 4 || { kill -9 $(app_pids "$a") 2>/dev/null; wait_closed "$a" 3; }; fi
+    kill $(app_pids "$a") 2>/dev/null
+    wait_closed "$a" 8 || { kill -9 $(app_pids "$a") 2>/dev/null; wait_closed "$a" 3; }
   done
-  while was_open Maya && is_open Maya; do
-    ask_quit Maya
-    say "  Maya: if it asks whether to save, answer in the Maya window. It is never forced to close."
-    wait_closed Maya "${WRAPLINE_MAYA_WAIT:-60}" && break
-    printf '  Maya is still open. Close it, then press Enter. (Type S to go on without closing it) '; IFS= read -r a || a=S
-    case "$a" in [Ss]*) break ;; esac
-  done
+  was_open Maya && quit_maya
   for a in "${WASOPEN[@]}"; do if is_open "$a"; then STILLOPEN+=("$a"); else CLOSED+=("$a"); fi; done
   [ ${#CLOSED[@]} -gt 0 ] && say "  Closed: $(join_names "${CLOSED[@]}")"
   [ ${#STILLOPEN[@]} -gt 0 ] && say "  Still open: $(join_names "${STILLOPEN[@]}"). Close it yourself and open it again when the setup is finished."
   return 0; }
-reopen_apps() { # Claude and ChatGPT come back by themselves if the setup closed them
+reopen_apps() { # what the setup closed comes back by itself
   BACK=(); MINE=()
   for a in Claude ChatGPT; do
     was_open "$a" && ! still_open "$a" || continue
     app="$APPS/$a.app"; [ -d "$app" ] || app="$APPS/Codex.app"
     if open "$app" >/dev/null 2>&1; then BACK+=("$a"); else MINE+=("$a"); fi
   done
+  if was_open Maya; then # each Maya comes back, with its scene when it is known, one after the other
+    local m app scene n=0 gone=0
+    for m in "${MAYAS[@]}"; do
+      kill -0 "${m%%|*}" 2>/dev/null && continue # this one never closed
+      gone=$((gone+1)); m="${m#*|}"; app="${m%%|*}"; scene="${m#*|}"; [ $n -gt 0 ] && sleep "${WRAPLINE_BETWEEN:-20}"
+      if [ -n "$scene" ] && [ -f "$scene" ]; then open -n -a "$app" "$scene" >/dev/null 2>&1 && n=$((n+1))
+      else open -n -a "$app" >/dev/null 2>&1 && n=$((n+1)); fi
+    done
+    if [ $n -gt 0 ]; then BACK+=("Maya"); elif [ $gone -gt 0 ]; then MINE+=("Maya"); fi
+  fi
   [ ${#BACK[@]} -gt 0 ] && say "  Opened again: $(join_names "${BACK[@]}")"
   [ ${#MINE[@]} -gt 0 ] && NOTES+=("Open $(join_names "${MINE[@]}") again.")
   return 0; }
@@ -108,9 +136,9 @@ claude_ext() { # $1 = add|remove ; installs the extension the way Claude's own "
 echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic or OpenAI. Nothing is sent to Wrapline."; echo
 
 if [ "$1" = "--remove" ]; then
-  for v in $(maya_versions); do strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done
+  while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done <<< "$(maya_versions)"
   claude_json remove; claude_ext remove; strip_codex; rm -rf "$INSTALL"
-  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME/.claude_maya_working.json"
+  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
   say "Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
@@ -124,31 +152,33 @@ close_apps
 echo
 say "[1/5] Putting the tool in its own folder..."
 mkdir -p "$INSTALL/server" "$INSTALL/maya" || fail "Could not create $INSTALL"
-cp "$HERE/server/index.js" "$SERVER" && cp "$HERE/maya/claude_bridge.py" "$INSTALL/maya/claude_bridge.py" || fail "Could not copy the files."
+prove "$HERE/server/index.js" "$SERVER"; prove "$HERE/maya/claude_bridge.py" "$INSTALL/maya/claude_bridge.py"
+[ -f "$HERE/maya-bridge.mcpb" ] && cp "$HERE/maya-bridge.mcpb" "$INSTALL/maya-bridge.mcpb"
+EXTFILE="$INSTALL/maya-bridge.mcpb"
 say "      $INSTALL"
 
 say "[2/5] Adding the tool to Maya..."
 FOUND=0
-for v in $(maya_versions); do
-  FOUND=1; mkdir -p "$v/plug-ins" "$v/scripts"
-  cp "$HERE/maya/claude_bridge.py" "$v/plug-ins/claude_bridge.py"
+while IFS= read -r v; do
+  [ -n "$v" ] || continue; FOUND=1; mkdir -p "$v/plug-ins" "$v/scripts"
+  prove "$HERE/maya/claude_bridge.py" "$v/plug-ins/claude_bridge.py"
   strip_autoload "$v/scripts/userSetup.py"
   { echo "$MARK_A"; echo "import maya.cmds as _c, maya.utils as _u"; echo "_u.executeDeferred(lambda: _c.loadPlugin('claude_bridge.py', quiet=True))"; echo "$MARK_B"; } >> "$v/scripts/userSetup.py"
   say "      Maya $(basename "$v"): ready"
-done
-if [ $FOUND = 1 ]; then NOTES+=('Restart Maya if it is open. A "Wrapline MCP" menu appears. Click  Wrapline MCP > Start bridge  each time you open Maya.')
+done <<< "$(maya_versions)"
+if [ $FOUND = 1 ]; then { still_open Maya && NOTES+=('Restart Maya. Then click  Wrapline MCP > Start bridge  each time you open Maya.') || NOTES+=('In Maya, click  Wrapline MCP > Start bridge  each time you open Maya.'); }
 else TODO+=('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app/install_in_maya.py into the Maya window.)'); say "      Maya (2022 or newer) was not found."; fi
 
 say "[3/5] Getting the small helper program the tool runs on..."
-if [ ! -x "$NODE" ]; then
+if ! "$NODE" --version >/dev/null 2>&1; then # missing, damaged or made for the other kind of Mac
   ARCH="x64"; [ "$(uname -m)" = "arm64" ] && ARCH="arm64"
   NAME="node-$NODE_VERSION-darwin-$ARCH"; BASE="${WRAPLINE_NODE_BASE:-https://nodejs.org/dist/$NODE_VERSION}"; TMP="$(mktemp -d)"
   say "      Downloading about 40 MB (one time)..."
-  if curl -fsSL "$BASE/$NAME.tar.gz" -o "$TMP/$NAME.tar.gz" && curl -fsSL "$BASE/SHASUMS256.txt" -o "$TMP/sums.txt"; then
+  if curl -fsSL --retry 3 "$BASE/$NAME.tar.gz" -o "$TMP/$NAME.tar.gz" && curl -fsSL --retry 3 "$BASE/SHASUMS256.txt" -o "$TMP/sums.txt"; then
     EXPECTED="$(grep " $NAME.tar.gz\$" "$TMP/sums.txt" | awk '{print $1}')"; ACTUAL="$(shasum -a 256 "$TMP/$NAME.tar.gz" | awk '{print $1}')"
     [ -n "$EXPECTED" ] && [ "$EXPECTED" = "$ACTUAL" ] || fail "The download did not match its checksum, so it was not used."
     tar -xzf "$TMP/$NAME.tar.gz" -C "$TMP" "$NAME/bin/node" || fail "Could not unpack the helper program."
-    mkdir -p "$INSTALL/node/bin"; cp "$TMP/$NAME/bin/node" "$NODE" && chmod +x "$NODE"
+    mkdir -p "$INSTALL/node/bin"; rm -f "$NODE"; cp "$TMP/$NAME/bin/node" "$NODE" && chmod +x "$NODE"
   elif command -v node >/dev/null 2>&1; then NODE="$(command -v node)"; say "      Download failed; using Node.js already on this computer."
   else fail "Could not download the helper program. Check your internet connection and run this again."; fi
   rm -rf "$TMP"
@@ -165,8 +195,8 @@ if [ -d "$CLAUDE_DIR" ]; then
     [ $OLDEXT = 1 ] && NOTES+=('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.')
   else
     claude_json add; rc=$?
-    if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; still_open Claude && NOTES+=('Claude: quit Claude completely (press Cmd+Q in Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb')
-    else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"); fi
+    if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; still_open Claude && NOTES+=('Claude: quit Claude completely (press Cmd+Q in Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick '"$EXTFILE")
+    else TODO+=("Claude's settings file could not be read, so it was left alone. Install by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick $EXTFILE"); fi
   fi
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')
 else say "      The Claude desktop app was not found."; TODO+=('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.'); fi
@@ -182,6 +212,19 @@ echo; say "  Setup finished."
 reopen_apps
 if [ ${#TODO[@]} -gt 0 ]; then echo; say "  STILL TO DO:"; i=1; for t in "${TODO[@]}"; do say "   $i. $t"; i=$((i+1)); done; fi
 echo; say "  NEXT:"; i=1; for t in "${NOTES[@]}"; do say "   $i. $t"; i=$((i+1)); done; say "   $i. In your chat, say:  check Maya"
-echo; say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb"
-echo; [ -t 0 ] && read -n 1 -s -r -p "Press any key to close."
+echo; say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick $EXTFILE"
+tidy_download() { # only our own folder and zip, only straight on the Desktop or in Downloads, only when all went well
+  [ ${#TODO[@]} -eq 0 ] && [ ${#STILLOPEN[@]} -eq 0 ] || return 0
+  local root outer what place bin="$HOME/.Trash"
+  root="$(dirname "$HERE")"; [ "$(basename "$root")" = Wrapline_MCP_for_Maya ] || return 0
+  outer="$(dirname "$root")"; what="$root"
+  case "$(basename "$outer")" in Wrapline_MCP_for_Maya_[0-9]*|Wrapline_MCP_for_Maya_Mac) what="$outer" ;; esac
+  place="$(dirname "$what")"
+  [ "$place" = "$HOME/Desktop" ] || [ "$place" = "$HOME/Downloads" ] || return 0
+  [ -e "$what/KEEP_THIS_FOLDER.txt" ] && return 0
+  mv "$what" "$bin/$(basename "$what") $(date +%H%M%S)" 2>/dev/null || { say "  You can put the downloaded folder in the Trash now."; return 0; }
+  [ -f "$place/Wrapline_MCP_for_Maya_Mac.zip" ] && mv "$place/Wrapline_MCP_for_Maya_Mac.zip" "$bin/Wrapline_MCP_for_Maya_Mac $(date +%H%M%S).zip" 2>/dev/null
+  say "  The download is in the Trash now. Everything needed was copied."; }
+tidy_download
+echo; [ -t 0 ] && read -t 5 -n 1 -s -r -p "Finished."
 exit 0

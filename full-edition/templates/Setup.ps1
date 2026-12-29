@@ -89,7 +89,7 @@ function Get-OpenApps {
         $n = $p.ProcessName; $app = ''
         if ($n -notmatch '^(maya|claude|chatgpt|codex)$') { continue }
         $path = ''; try { $path = [string]$p.Path } catch {}
-        if ($n -eq 'maya') { $app = 'Maya' }
+        if ($n -eq 'maya') { if (-not ($path -match '\\Maya(\d{4})' -and [int]$Matches[1] -lt 2022)) { $app = 'Maya' } }   # older ones never get the tool, so they stay open
         elseif ($n -eq 'claude') {
             if ($path -match '\\AnthropicClaude\\|\\WindowsApps\\Claude_|\\Programs\\Claude\\|\\AppData\\Local\\Claude\\' -or (-not $path -and $p.MainWindowTitle -match 'Claude')) { $app = 'Claude' }
         }
@@ -114,10 +114,63 @@ function Wait-Closed([string]$app, [int]$seconds, [string]$label) {
 $script:wasOpen = @()
 $script:stillOpen = @()
 $script:exe = @{}
+$script:heldMayas = [ordered]@{}   # every open Maya: its program and the scene it holds
+function Title-Scene([string]$title) {
+    # Maya writes the open scene in its title bar:  shot.ma* - Autodesk MAYA 2023: D:\work\shot.ma   ---   selected object
+    if ($title -match 'Autodesk.*?:\s+((?:[A-Za-z]:|\\\\|//)[^*]*?\.m[ab])(?:\*|\[\*\])?(\s+---.*)?$') { return $Matches[1] }
+    return ''
+}
+function Note-Mayas {
+    foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Maya' })) {
+        $title = ''; try { $title = [string](Get-Process -Id $x.Id -ErrorAction Stop).MainWindowTitle } catch {}
+        $key = [string]$x.Id
+        if (-not $script:heldMayas.Contains($key)) { $script:heldMayas[$key] = @{ Path = $x.Path; Scene = '' } }
+        if ($title -match 'Autodesk') { $script:heldMayas[$key].Scene = Title-Scene $title }   # read again while it closes: Save As gives a new name
+    }
+}
+function Reopen-Mayas {
+    # Each Maya that was closed comes back with the scene it had, one after the other so the computer is not flooded.
+    $back = 0
+    # settings of this computer that were taken out when the setup was started from inside Maya
+    foreach ($where in @('Machine', 'User')) {
+        try {
+            $set = [Environment]::GetEnvironmentVariables($where)
+            foreach ($n in $set.Keys) { if ($n -ne 'Path' -and -not (Test-Path "env:$n")) { [Environment]::SetEnvironmentVariable($n, [string]$set[$n], 'Process') } }
+        } catch {}
+    }
+    foreach ($key in @($script:heldMayas.Keys)) {
+        if (@(Get-OpenApps | Where-Object { $_.App -eq 'Maya' -and [string]$_.Id -eq $key }).Count) { continue }   # this one never closed
+        $m = $script:heldMayas[$key]
+        if (-not $m.Path -or -not (Test-Path -LiteralPath $m.Path)) { continue }
+        try {
+            $go = @{ FilePath = $m.Path; WorkingDirectory = $env:USERPROFILE; PassThru = $true }
+            if ($m.Scene -and (Test-Path -LiteralPath $m.Scene)) { $go.ArgumentList = '-file "' + $m.Scene + '"' }
+            $p = Start-Process @go
+            $back++
+            for ($i = 0; $i -lt 120; $i++) {   # up to about 90 seconds, then the next one
+                Pulse "Opening Maya $back of $($script:heldMayas.Count)" 700
+                try { $p.Refresh(); if ($p.HasExited -or $p.MainWindowTitle -match 'Autodesk.*:') { break } } catch { break }
+            }
+        } catch {}
+    }
+    return $back
+}
+function Copy-Proved([string]$from, [string]$to) {
+    # copies and then compares: a half written file never stays unnoticed
+    for ($i = 0; $i -lt 4; $i++) {
+        try {
+            Copy-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop
+            if ((Get-FileHash -LiteralPath $from -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $to -Algorithm SHA256).Hash) { return }
+        } catch { $why = $_.Exception.Message }
+        Start-Sleep -Milliseconds 700
+    }
+    throw "This file could not be written completely: $to. $why Run this setup again."
+}
 function Close-Apps {
     # Really closes Maya, Claude and ChatGPT, and says so only after looking again. Maya is only asked, never forced: it may hold unsaved work.
     $open = @(Open-Names)
     $script:wasOpen = $open
+    Note-Mayas
     # remember which file to open again: the app itself, never one of its helpers; Microsoft Store apps are opened by their Start menu entry
     $running = @(Get-OpenApps)
     foreach ($app in @('Claude', 'ChatGPT')) {
@@ -131,9 +184,7 @@ function Close-Apps {
     Say "  Open right now: $(Join-Names $open)" 'Yellow'
     Say '  They keep the old version until they are closed.' 'DarkGray'
     if ($LeaveAppsOpen) { $script:stillOpen = $open; return }
-    Say '  Save your work first. Then press Enter and this setup closes them. (Type S to leave them open.)' 'Cyan'
-    $a = ([string](Read-Host '  Enter = close them')).Trim()
-    if ($a -match '^[Ss]') { $script:stillOpen = $open; Say '  Left open. Close them yourself when the setup is finished.' 'Yellow'; return }
+    Say '  Closing them now. No key is needed.' 'Cyan'
     foreach ($app in @('Claude', 'ChatGPT')) {
         if ($open -notcontains $app) { continue }
         foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq $app })) { try { [void](Get-Process -Id $x.Id -ErrorAction Stop).CloseMainWindow() } catch {} }
@@ -145,12 +196,21 @@ function Close-Apps {
             }
         }
     }
-    while ($open -contains 'Maya' -and (Open-Names) -contains 'Maya') {
-        foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Maya' })) { try { [void](Get-Process -Id $x.Id -ErrorAction Stop).CloseMainWindow() } catch {} }
-        Say '  Maya: if it asks whether to save, answer in the Maya window. It is never forced to close.' 'Cyan'
-        if (Wait-Closed 'Maya' $script:mayaWait 'Waiting for Maya') { break }
-        $a = ([string](Read-Host '  Maya is still open. Close it, then press Enter. (Type S to go on without closing it)')).Trim()
-        if ($a -match '^[Ss]') { break }
+    # Maya gets the same message as a click on its own X. With unsaved work it asks to save, and the setup waits for that answer.
+    $asked = $false; $end = (Get-Date).AddSeconds($script:mayaWait)
+    while ((Open-Names) -contains 'Maya' -and (Get-Date) -lt $end) {
+        Note-Mayas
+        foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Maya' })) {
+            try {
+                $m = Get-Process -Id $x.Id -ErrorAction Stop
+                # asked again later only if no question of Maya is on the screen: closing that question would cancel it
+                if (-not $asked -or $m.MainWindowTitle -match 'Autodesk') { [void]$m.CloseMainWindow() }
+            } catch {}
+        }
+        if (-not $asked) { Say '  Maya is closing. If it asks to save your scene, click Save there. The setup then goes on by itself.' 'Cyan'; $asked = $true }
+        $left = [int][math]::Ceiling(($end - (Get-Date)).TotalSeconds)
+        $turn = (Get-Date).AddSeconds([math]::Max(1, [math]::Min(60, $left)))
+        while ((Get-Date) -lt $turn -and -not (Wait-Closed 'Maya' 1 'Waiting for Maya')) { Note-Mayas }
     }
     # helper programs of this tool that lost their app
     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -159,7 +219,7 @@ function Close-Apps {
     if ($closed.Count) { Say "  Closed: $(Join-Names $closed)" 'Green' }
     if ($script:stillOpen.Count) { Say "  Still open: $(Join-Names $script:stillOpen). Close it yourself and open it again when the setup is finished." 'Yellow' }
 }
-$script:mayaWait = $(if ($env:WRAPLINE_MAYA_WAIT) { [int]$env:WRAPLINE_MAYA_WAIT } else { 60 })
+$script:mayaWait = $(if ($env:WRAPLINE_MAYA_WAIT) { [int]$env:WRAPLINE_MAYA_WAIT } else { 300 })
 function Reopen-Apps {
     # Claude and ChatGPT come back by themselves if the setup closed them. Returns the ones that started.
     $back = @()
@@ -300,7 +360,7 @@ try {
     $keepDir = Join-Path (Split-Path $InstallDir -Parent) 'Setup'      # small copy of the setup that stays on this computer
     $keepApp = Join-Path $keepDir 'app'
     $keepBat = Join-Path $keepDir 'Update_or_Repair_Wrapline_MCP_for_Maya.bat'
-    $cleanupFile = Join-Path $env:TEMP 'Wrapline_cleanup.cmd'        # written at the end of setup, run by the start .bat after you press a key
+    $cleanupFile = Join-Path $env:TEMP 'Wrapline_cleanup.cmd'        # written at the end of setup, run by the start .bat when it ends
     Remove-Item $cleanupFile -Force -ErrorAction SilentlyContinue
     Set-Title 'Wrapline MCP for Maya - working, please wait...'
 
@@ -355,7 +415,7 @@ try {
         }
         # small files the tool keeps in your user folder
         Step 'Deleting its small files' {
-            foreach ($n in @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_working.json')) {
+            foreach ($n in (@('.claude_maya_token', '.claude_maya_plans.json') + @(Get-ChildItem $env:USERPROFILE -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\.claude_maya_(working(_\d+)?|70\d\d|back_on|seen|updating)\.json$' } | ForEach-Object { $_.Name }))) {
                 $f = Join-Path $env:USERPROFILE $n
                 if (Test-Path $f) { Remove-Item $f -Force }
             }
@@ -392,7 +452,7 @@ try {
 
     if (-not (Test-Path (Join-Path $here 'server\index.js'))) { throw 'The "app" folder is incomplete. Unzip the whole download first, then run this again.' }
 
-    # Already installed? Offer Update or Repair.
+    # Already installed? A different version is put over the old one. The same version again means something did not work: repair.
     $mode = 'install'
     $newVer = Get-ToolVersion (Join-Path $here 'maya\claude_bridge.py')
     $existing = Get-Existing
@@ -403,20 +463,7 @@ try {
         Say '  Wrapline MCP for Maya is already installed on this computer.' 'Yellow'
         Say "  Found in: $($existing -join ', ')" 'DarkGray'
         if ($oldVer -or $newVer) { Say ("  Installed version: {0}      This setup: {1}" -f $(if ($oldVer) { $oldVer } else { 'unknown' }), $(if ($newVer) { $newVer } else { 'unknown' })) 'DarkGray' }
-        Say ''
-        Say '  What would you like to do?'
-        Say '    1  Update  - put this version over the old one. Quick. Nothing is removed first.' 'Cyan'
-        Say '    2  Repair  - remove it from Maya, Claude and ChatGPT first, then install it again from scratch.' 'Cyan'
-        Say '                 Use this if something does not work.' 'DarkGray'
-        Say '    3  Cancel  - do nothing.' 'Cyan'
-        Say ''
-        while ($true) {
-            $a = ([string](Read-Host '  Type 1, 2 or 3 and press Enter (just Enter = 1)')).Trim()
-            if ($a -eq '' -or $a -eq '1' -or $a -match '^[Uu]') { $mode = 'update'; break }
-            if ($a -eq '2' -or $a -match '^[Rr]') { $mode = 'repair'; break }
-            if ($a -eq '3' -or $a -match '^[Cc]') { Say '  Cancelled. Nothing was changed.' 'Green'; Set-Title 'Wrapline MCP for Maya'; return }
-            Say '  Please type 1, 2 or 3.' 'Yellow'
-        }
+        $mode = $(if ($oldVer -and $newVer -and $oldVer -eq $newVer) { 'repair' } else { 'update' })
     }
     $failed = $false
     $script:stageTotal = $(if ($mode -eq 'repair') { 6 } else { 5 })
@@ -437,8 +484,8 @@ try {
     Stage 'Putting the tool in its own folder'
     Pulse 'Working'
     New-Item -ItemType Directory -Force -Path (Join-Path $InstallDir 'server'), (Join-Path $InstallDir 'maya') | Out-Null
-    Copy-Item (Join-Path $here 'server\index.js') $server -Force
-    Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $InstallDir 'maya\claude_bridge.py') -Force
+    Copy-Proved (Join-Path $here 'server\index.js') $server
+    Copy-Proved (Join-Path $here 'maya\claude_bridge.py') (Join-Path $InstallDir 'maya\claude_bridge.py')
     Say "      $InstallDir" 'DarkGray'
     # a copy of the remover that does not depend on this download folder
     try {
@@ -466,7 +513,7 @@ try {
         if (Test-Path $chk) { Copy-Item $chk (Join-Path $keepDir 'Check_Connection_Windows.bat') -Force }
         $batLines = @('@echo off', 'title Wrapline MCP for Maya - update or repair', 'set "WLPS=powershell"',
             'where powershell >nul 2>&1 || set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
-            '"%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"', 'echo.', 'pause')
+            '"%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"', 'if errorlevel 1 goto hold', 'echo This window closes by itself in 5 seconds.', 'ping -n 6 127.0.0.1 >nul', 'exit /b 0', ':hold', 'echo.', 'pause')
         [System.IO.File]::WriteAllText($keepBat, (($batLines -join "`r`n") + "`r`n"))
         $keptOk = (Test-Path (Join-Path $keepApp 'Setup.ps1')) -and (Test-Path (Join-Path $keepApp 'server\index.js')) -and (Test-Path (Join-Path $keepApp 'maya\claude_bridge.py')) -and (Test-Path (Join-Path $keepApp 'maya-bridge.mcpb')) -and (Test-Path $keepBat)
     } catch {}
@@ -478,17 +525,17 @@ try {
     Pulse 'Working'
     $mayas = Maya-Folders
     if ($mayas.Count -eq 0) {
-        [void]$todo.Add($(if ($keptOk) { "Maya was not found. When you install Maya later: open it once, close it, then double-click  $keepBat  and press Enter (choose 1, Update)." } else { 'Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)' }))
+        [void]$todo.Add($(if ($keptOk) { "Maya was not found. When you install Maya later: open it once, close it, then double-click  $keepBat" } else { 'Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)' }))
         Say '      Maya (2022 or newer) was not found on this computer.' 'Yellow'
     } else {
         foreach ($v in $mayas) {
             $pdir = Join-Path $v.FullName 'plug-ins'
             New-Item -ItemType Directory -Force -Path $pdir | Out-Null
-            Copy-Item (Join-Path $here 'maya\claude_bridge.py') (Join-Path $pdir 'claude_bridge.py') -Force
+            Copy-Proved (Join-Path $here 'maya\claude_bridge.py') (Join-Path $pdir 'claude_bridge.py')
             Set-MayaAutoload $v $true
             Say "      Maya $($v.Name): ready" 'Green'
         }
-        [void]$notes.Add('Restart Maya if it is open. A "Wrapline MCP" menu appears. Click  Wrapline MCP > Start bridge  each time you open Maya.')
+        [void]$notes.Add($(if ($script:stillOpen -contains 'Maya') { 'Restart Maya. Then click' } else { 'In Maya, click' }) + '  Wrapline MCP > Start bridge  each time you open Maya.')
     }
 
     # Step 3 - private Node.js (only needed for the settings-file route)
@@ -580,9 +627,12 @@ try {
     Say ''
     Say ('      ' + (Bar 1 1)) 'Green'
     Say $(if ($mode -eq 'repair') { '  Repair finished.' } elseif ($mode -eq 'update') { '  Update finished.' } else { '  Setup finished.' }) 'Green'
+    $script:reopened = $true
     $back = @(Reopen-Apps)
+    $mayasBack = Reopen-Mayas
+    if ($mayasBack) { $back = @('Maya') + $back }
     if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' }
-    $mine = @($script:wasOpen | Where-Object { $_ -ne 'Maya' -and $script:stillOpen -notcontains $_ -and $back -notcontains $_ })
+    $mine = @($script:wasOpen | Where-Object { $script:stillOpen -notcontains $_ -and $back -notcontains $_ })
     if ($mine.Count) { [void]$notes.Add("Open $(Join-Names $mine) again.") }
     Set-Title 'Wrapline MCP for Maya - finished'
     if ($todo.Count) {
@@ -636,13 +686,13 @@ try {
             else { Say '  You do not need the download any more: the setup keeps its own small copy,' 'Cyan'; Say "  so you can finish the steps above later by double-clicking  $keepBat" 'Cyan' }
             Say "  Deleting this folder to save space: $top" 'DarkGray'
             foreach ($z in $zips) { Say "  Deleting the zip file: $z" 'DarkGray' }
-            Say '  It is removed right after you press a key to close this window.' 'Green'
+            Say '  It is removed when this window closes.' 'Green'
             # a hidden helper keeps trying until the folder is free, then it closes itself (it gives up after about 3 minutes)
             $cmd = 'ping -n 3 127.0.0.1 >nul & for /l %i in (1,1,90) do if exist "' + $top + '" (rd /s /q "' + $top + '" 2>nul & ping -n 3 127.0.0.1 >nul)'
             foreach ($z in $zips) { $cmd += ' & del /f /q "' + $z + '" 2>nul' }
             # the helper must start OUTSIDE the folder it deletes: a program whose working folder is the folder keeps it open
             Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', $cmd -WindowStyle Hidden -WorkingDirectory $env:TEMP
-            # most reliable part: a cleanup script that the start .bat runs right after you press a key,
+            # most reliable part: a cleanup script that the start .bat runs at its end,
             # when nothing is using the folder any more
             try {
                 $esc = { param($t) ([string]$t).Replace('%', '%%') }
@@ -666,6 +716,10 @@ try {
     Say ''
     Say "Something went wrong: $($_.Exception.Message)" 'Red'
     Say "Where it happened: $($_.InvocationInfo.PositionMessage)" 'DarkGray'
+    if (-not $script:reopened -and $script:wasOpen.Count) {   # nobody is left without the programs that were open before
+        $script:reopened = $true
+        try { $back = @(Reopen-Apps); if (Reopen-Mayas) { $back = @('Maya') + $back }; if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' } } catch {}
+    }
     try { Stop-Transcript | Out-Null } catch {}
     try {
         $desk = [Environment]::GetFolderPath('Desktop')
@@ -675,3 +729,7 @@ try {
     } catch { Say 'Write to support@wrapline.in with this message and we will help.' 'Red' }
     exit 1
 }
+# 0 = all good, the window may close by itself. 2 = something is still to do, so it stays open to be read.
+if ($Remove) { exit 0 }
+if ($failed -or $mayas.Count -eq 0 -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir))) { exit 2 }
+exit 0
