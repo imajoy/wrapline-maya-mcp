@@ -107,7 +107,8 @@ The user interface design is protected by copyright. You may not copy it or make
 
 ## Setup
 
-Works only with the Claude desktop app. Other apps, including Claude Code in a terminal, are refused.
+The easiest way is the one-click setup from [wrapline.in/maya-mcp](https://wrapline.in/maya-mcp): it sets up Claude and ChatGPT. By hand, for the Claude desktop app:
+
 You also need Node.js 18 or newer. The plugin version runs in Claude desktop tasks on your computer,
 not in ordinary chat.
 
