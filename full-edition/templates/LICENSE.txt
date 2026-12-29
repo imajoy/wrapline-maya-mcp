@@ -16,8 +16,7 @@ Without written permission from Wrapline you may not:
 
 Wrapline may take legal action against violations.
 
-The public craft notes that the tool reads may be read and used for your own work, not resold or republished. Their sources
-are named at https://github.com/imajoy/wrapline-maya-mcp/tree/main/knowledge
+The knowledge pages are private and open by invitation only. They may not be copied, shared, resold or republished.
 
 Rights that the law or the terms of the hosting service give you, and that cannot be limited,
 are not affected.

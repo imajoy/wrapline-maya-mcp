@@ -30,11 +30,8 @@ the property of Wrapline (Ajoy Pal). The Wrapline name and this logo are tradema
 
 ## Knowledge pages
 
-The pages in the [knowledge](knowledge) folder may be read by anyone and used for your own work, paid work
-included. Selling or republishing them needs written permission.
-
-Facts and measurements in them come from public sources. Those sources stay the property of their owners
-and are named in [knowledge/README.md](knowledge/README.md). No recordings or files of theirs are included.
+The knowledge pages are private and open by invitation only. They may not be copied, shared, resold or republished
+without written permission. Facts and measurements in them come from public sources, which stay the property of their owners.
 
 ## Your legal rights
 
