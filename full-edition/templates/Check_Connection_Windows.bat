@@ -4,7 +4,9 @@ echo.
 echo   Checking this computer, please wait (about 20 seconds)...
 echo.
 set "WL_SELF=%~f0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:WL_SELF); $i=$s.IndexOf('#PS'+'START'); Invoke-Expression $s.Substring($i)"
+if not defined WLPS set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%WLPS%" set "WLPS=powershell"
+"%WLPS%" -NoProfile -ExecutionPolicy Bypass -Command "$s=[IO.File]::ReadAllText($env:WL_SELF); $i=$s.IndexOf('#PS'+'START'); Invoke-Expression $s.Substring($i)"
 echo.
 pause
 exit /b

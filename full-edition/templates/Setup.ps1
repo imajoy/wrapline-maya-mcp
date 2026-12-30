@@ -259,7 +259,7 @@ function Set-ClaudeConfig([string]$dir, [string]$node, [string]$server, [bool]$a
     }
     if (-not $obj) { $obj = [pscustomobject]@{} }
     if (-not $obj.PSObject.Properties['mcpServers']) { $obj | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{}) }
-    if ($obj.mcpServers.PSObject.Properties['wrapline_maya']) { $obj.mcpServers.PSObject.Properties.Remove('wrapline_maya') }
+    foreach ($n in @($obj.mcpServers.PSObject.Properties | Where-Object { $_.Name -eq 'wrapline_maya' -or (@($_.Value.args) -join '|') -match 'Wrapline[\\/]+MayaMCP[\\/]' } | ForEach-Object { $_.Name })) { $obj.mcpServers.PSObject.Properties.Remove($n) }
     if ($add) {
         $entry = [pscustomobject]@{ command = $node; args = @($server); env = [pscustomobject]@{ WRAPLINE_CLIENT = 'claude' } }
         $obj.mcpServers | Add-Member -NotePropertyName wrapline_maya -NotePropertyValue $entry
@@ -289,7 +289,15 @@ const reg=path.join(dir,"extensions-installations.json");
 let o={};
 if(fs.existsSync(reg)){const raw=fs.readFileSync(reg,"utf8");if(raw.trim()){try{o=JSON.parse(raw)}catch(e){process.exit(3)}fs.copyFileSync(reg,reg+".wrapline-backup")}}
 if(!o.extensions||typeof o.extensions!=="object")o.extensions={};
-delete o.extensions[id];
+// every copy of this tool, whatever name Claude gave it (installed by hand it gets another one); never one of another maker
+const ours=m=>{if(!m||typeof m!=="object")return false;const by=String((m.author&&m.author.name)||m.author||""),t=m.name+" "+(m.display_name||"");return /wrapline|ajoy/i.test(by)&&(m.name==="maya-bridge"||(/maya/i.test(t)&&/mcp|bridge/i.test(t)))};
+const all=path.join(dir,"Claude Extensions"),old=new Set([id]);
+for(const n of fs.existsSync(all)?fs.readdirSync(all):[]){try{if(ours(JSON.parse(fs.readFileSync(path.join(all,n,"manifest.json"),"utf8"))))old.add(n)}catch(e){}}
+for(const n of Object.keys(o.extensions))if(ours(o.extensions[n]&&o.extensions[n].manifest))old.add(n);
+for(const n of old){delete o.extensions[n];if(n===id||path.basename(n)!==n||n==="."||n==="..")continue;
+  try{fs.rmSync(path.join(all,n),{recursive:true,force:true,maxRetries:4,retryDelay:300})}catch(e){}
+  try{fs.unlinkSync(path.join(dir,"Claude Extensions Settings",n+".json"))}catch(e){}
+  console.log("      Removed an older copy from Claude.")}
 const sf=path.join(dir,"Claude Extensions Settings",id+".json");
 if(mode==="add"){
   const manifest=JSON.parse(fs.readFileSync(path.join(dir,"Claude Extensions",id,"manifest.json"),"utf8"));
@@ -314,9 +322,12 @@ function Set-CodexConfig([string]$node, [string]$server, [bool]$add) {
     $cfg = Join-Path $CodexDir 'config.toml'
     $text = ''
     if (Test-Path $cfg) { $text = [System.IO.File]::ReadAllText($cfg) }
-    $text = [regex]::Replace($text, '(?ms)^\[mcp_servers\.wrapline_maya\].*?(?=^\[|\z)', '')
+    # removing: also the parts ChatGPT added itself, or it stumbles over a tool without a program. Updating: those stay, except an own env part
+    $parts = $(if ($add) { '(\.env)?' } else { '(\.[^\]\r\n]+)?' })
+    $text = [regex]::Replace($text, '(?ms)^\[mcp_servers\.wrapline_maya' + $parts + '\].*?(?=^\[|\z)', '')
+    $q = { param($t) '"' + ([string]$t).Replace('\', '\\') + '"' }   # also right for a user name with an apostrophe
     if ($add) {
-        $block = "[mcp_servers.wrapline_maya]`r`ncommand = '$node'`r`nargs = ['$server']`r`nenv = { WRAPLINE_CLIENT = `"chatgpt`" }`r`ntool_timeout_sec = 120`r`n"
+        $block = "[mcp_servers.wrapline_maya]`r`ncommand = $(& $q $node)`r`nargs = [$(& $q $server)]`r`nenv = { WRAPLINE_CLIENT = `"chatgpt`" }`r`ntool_timeout_sec = 120`r`n"
         $text = $text.Trim() + "`r`n`r`n" + $block
     }
     New-Item -ItemType Directory -Force -Path $CodexDir | Out-Null
@@ -384,7 +395,10 @@ try {
                 if (-not (Test-Path $nodeUse)) { $f = Get-Command node -ErrorAction SilentlyContinue; if ($f) { $nodeUse = $f.Source } }
                 if (Test-Path $nodeUse) { Set-ClaudeExtension $d '' $nodeUse $false }
                 else {
-                    $e = Join-Path $d 'Claude Extensions\maya-bridge'; if (Test-Path $e) { Remove-Item $e -Recurse -Force }
+                    foreach ($e in @(Get-ChildItem (Join-Path $d 'Claude Extensions') -Directory -ErrorAction SilentlyContinue)) {
+                        $m = Join-Path $e.FullName 'manifest.json'
+                        if ($e.Name -eq 'maya-bridge' -or ((Test-Path $m) -and ([System.IO.File]::ReadAllText($m) -match '"name":\s*"maya-bridge"') -and ([System.IO.File]::ReadAllText($m) -match 'Wrapline'))) { Remove-Item $e.FullName -Recurse -Force }
+                    }
                     $e = Join-Path $d 'Claude Extensions Settings\maya-bridge.json'; if (Test-Path $e) { Remove-Item $e -Force }
                 }
             }
@@ -415,9 +429,12 @@ try {
         }
         # small files the tool keeps in your user folder
         Step 'Deleting its small files' {
-            foreach ($n in (@('.claude_maya_token', '.claude_maya_plans.json') + @(Get-ChildItem $env:USERPROFILE -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\.claude_maya_(working(_\d+)?|70\d\d|back_on|seen|updating)\.json$' } | ForEach-Object { $_.Name }))) {
+            $own = @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_turn.json')
+            if (-not $ForRepair) { $own += '.wrapline_pro.json' }   # a repair keeps the sign-in
+            foreach ($n in ($own + @(Get-ChildItem $env:USERPROFILE -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\.claude_maya_(working(_\d+)?|70\d\d|back_on|seen|updating)\.json$' } | ForEach-Object { $_.Name }))) {
+                if ($n -notmatch '^\.(claude_maya_|wrapline_pro)') { continue }
                 $f = Join-Path $env:USERPROFILE $n
-                if (Test-Path $f) { Remove-Item $f -Force }
+                if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force }
             }
         }
         $rec = Join-Path $env:USERPROFILE 'claude_maya_recovery'
@@ -492,7 +509,7 @@ try {
         $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
         New-Item -ItemType Directory -Force -Path $un | Out-Null
         Copy-Item (Join-Path $here 'Setup.ps1') (Join-Path $un 'Setup.ps1') -Force
-        $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
+        $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
         [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
     } catch {}
     # a small copy of the setup that stays on this computer: this download can then be deleted,
@@ -511,8 +528,8 @@ try {
         }
         $chk = Join-Path $here 'Check_Connection_Windows.bat'
         if (Test-Path $chk) { Copy-Item $chk (Join-Path $keepDir 'Check_Connection_Windows.bat') -Force }
-        $batLines = @('@echo off', 'title Wrapline MCP for Maya - update or repair', 'set "WLPS=powershell"',
-            'where powershell >nul 2>&1 || set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+        $batLines = @('@echo off', 'title Wrapline MCP for Maya - update or repair', 'set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"',
+            'if not exist "%WLPS%" set "WLPS=powershell"',
             '"%WLPS%" -NoProfile -ExecutionPolicy Bypass -File "%~dp0app\Setup.ps1"', 'if errorlevel 1 goto hold', 'echo This window closes by itself in 5 seconds.', 'ping -n 6 127.0.0.1 >nul', 'exit /b 0', ':hold', 'echo.', 'pause')
         [System.IO.File]::WriteAllText($keepBat, (($batLines -join "`r`n") + "`r`n"))
         $keptOk = (Test-Path (Join-Path $keepApp 'Setup.ps1')) -and (Test-Path (Join-Path $keepApp 'server\index.js')) -and (Test-Path (Join-Path $keepApp 'maya\claude_bridge.py')) -and (Test-Path (Join-Path $keepApp 'maya-bridge.mcpb')) -and (Test-Path $keepBat)
@@ -570,11 +587,6 @@ try {
     # Step 4 - Claude desktop app
     Stage 'Connecting the Claude desktop app'
     Pulse 'Working'
-    $extFound = $false
-    foreach ($d in (Claude-ConfigDirs)) {
-        $ext = Join-Path $d 'Claude Extensions'
-        if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' -and $_.Name -ne 'maya-bridge' })) { $extFound = $true }
-    }
     if (Claude-ConfigDirs) {
         foreach ($d in (Claude-ConfigDirs)) { Say "      Claude's data folder: $d" 'DarkGray' }
         Say '      Installing the extension. This can take 10 to 20 seconds...' 'DarkGray'
@@ -599,6 +611,11 @@ try {
             try { $okReg = [bool](([IO.File]::ReadAllText((Join-Path $d 'extensions-installations.json')) | ConvertFrom-Json).extensions.'maya-bridge') } catch {}
             $okDir = Test-Path (Join-Path $d 'Claude Extensions\maya-bridge\manifest.json')
             if ($okReg -and $okDir) { Say "      Checked: $d" 'DarkGray' } else { Say "      Not confirmed in: $d" 'Yellow' }
+        }
+        $extFound = $false
+        foreach ($d in (Claude-ConfigDirs)) {
+            $ext = Join-Path $d 'Claude Extensions'
+            if ((Test-Path $ext) -and (Get-ChildItem $ext -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'maya' -and $_.Name -match 'wrapline' })) { $extFound = $true }
         }
         try { [System.IO.File]::WriteAllText((Join-Path $InstallDir 'claude_path.txt'), ((Claude-ConfigDirs) -join "`r`n") + "`r`n") } catch {}
         if ($script:stillOpen -contains 'Claude') { [void]$notes.Add('Claude: quit Claude completely (right-click its icon near the clock > Quit), then open it again.') }

@@ -10,6 +10,7 @@ import io
 import json
 import math
 import os
+import platform
 import re
 import secrets
 import shutil
@@ -769,7 +770,7 @@ def _delete_files(paths=None, do="ask"):
     for path in found:
         low = os.path.normcase(path)
         inside = [os.path.join(path, n) for n in ("claude_bridge.py", os.path.join("plug-ins", "claude_bridge.py"))] if os.path.isdir(path) else []
-        if low == own or low.startswith(own + os.sep) or re.match(r"claude_bridge|\.claude_maya|usersetup\.", os.path.basename(low)) or any(map(os.path.exists, inside)):
+        if low == own or low.startswith(own + os.sep) or re.match(r"claude_bridge|\.claude_maya|\.wrapline_pro|usersetup\.", os.path.basename(low)) or any(map(os.path.exists, inside)):
             raise ValueError("Refused: %s belongs to Wrapline MCP itself. Only the person removes it, by hand: Wrapline MCP menu > Remove from Maya." % path)
     home = os.path.normcase(os.path.expanduser("~"))
     maya_home = os.path.normcase(os.path.abspath(cmds.internalVar(userAppDir=True)))
@@ -1998,281 +1999,6 @@ def _preview_frames(frames):
     return {"images": images}
 
 
-HEAVY_FACES = 200000  # above this only the quick checks run on a mesh
-COLOUR_INPUT = re.compile(r"(^|\.)(\w*color|outcolor|diffuse|albedo)[RGB]?$", re.I)
-DATA_INPUT = re.compile(r"rough|metal|normal|bump|displace|height|mask|weight|opacity|transpar|occlusion|gloss|anisotropy|thickness|specularIOR|cutout|subsurface$|transmission$|^coat$|^sheen$", re.I)
-DATA_NAME = re.compile(r"(rough|metal(ness|lic)?|normal|_nrm|_nor|_n\b|bump|height|disp|occlusion|_ao\b|_orm\b|mask|gloss)", re.I)
-
-
-def _asset_meshes(nodes):
-    """The meshes to check: the given ones, the selection, or everything that is not hidden history."""
-    picked = cmds.ls(nodes or cmds.ls(selection=True) or [], long=True, objectsOnly=True) or []
-    if nodes and not picked:
-        raise ValueError("Not in the scene: %s" % ", ".join(nodes[:5]))
-    shapes = cmds.ls(picked, dag=True, type="mesh", noIntermediate=True, long=True) if picked else []
-    if not shapes and not nodes:  # nothing useful is selected: the whole scene
-        shapes = cmds.ls(type="mesh", noIntermediate=True, long=True)
-    return list(dict.fromkeys(shapes or []))
-
-
-def _model_faults(shape):
-    """What a lead modeler finds on one mesh. Reads only."""
-    fn = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0))
-    counts, corners = fn.getVertices()
-    counts, corners = list(counts), list(corners)
-    sides = {3: 0, 4: 0, 5: 0}
-    for n in counts:
-        sides[min(n, 5)] = sides.get(min(n, 5), 0) + 1
-    points = fn.getPoints(om.MSpace.kWorld)
-    faults, about = [], {"faces": len(counts), "points": len(points), "triangles": sum(max(n - 2, 0) for n in counts),
-                         "four_sided_percent": round(100.0 * sides[4] / max(len(counts), 1))}
-    node = cmds.listRelatives(shape, parent=True, fullPath=True)[0]
-    skinned = bool(cmds.ls(cmds.listHistory(shape, pruneDagObjects=True) or [], type="skinCluster"))
-
-    def add(problem, fix, faces=None):
-        faults.append(dict({"problem": problem, "fix": fix}, **({"where": faces} if faces else {})))
-
-    if not counts:
-        add("empty mesh", "Delete it.")
-        return faults, about
-    if sides[5]:
-        start = [i for i, n in enumerate(counts) if n > 4]
-        add("%d faces with five or more sides" % sides[5], "Cut them into four-sided faces (polyMultiCut or polyTriangulate then polyQuad). Flat, stiff parts can keep them if nothing is smoothed.",
-            ["%s.f[%d]" % (_short(node), i) for i in start[:6]])
-    if len(counts) <= HEAVY_FACES:
-        edges, at, zero, doubled, faces_seen = {}, 0, [], [], set()
-        volume = 0.0
-        for index, n in enumerate(counts):
-            ring = corners[at:at + n]
-            at += n
-            key = tuple(sorted(ring))
-            if key in faces_seen:
-                doubled.append(index)
-            faces_seen.add(key)
-            a = points[ring[0]]
-            area = om.MVector()
-            for k in range(n):
-                x, y = ring[k], ring[(k + 1) % n]
-                edges.setdefault((min(x, y), max(x, y)), []).append(x < y)
-                if 0 < k < n - 1:
-                    b, c = points[ring[k]], points[ring[k + 1]]
-                    cross = (b - a) ^ (c - a)
-                    area += cross
-                    volume += om.MVector(a) * cross
-            if area.length() < 1e-7:
-                zero.append(index)
-        open_edges = sum(1 for e in edges.values() if len(e) == 1)
-        shared = sum(1 for e in edges.values() if len(e) > 2)
-        turned = sum(1 for e in edges.values() if len(e) == 2 and e[0] == e[1])
-        about["open_edges"] = open_edges
-        if shared:
-            add("%d edges are shared by three or more faces" % shared, "Remove the inner faces or split the part: cmds.polyInfo(nonManifoldEdges=True) names the edges.")
-        if doubled:
-            add("%d doubled faces" % len(doubled), "Delete the copies.", ["%s.f[%d]" % (_short(node), i) for i in doubled[:6]])
-        if zero:
-            add("%d faces without any area" % len(zero), "Merge the points that lie on each other (polyMergeVertex distance 0.001) or delete these faces.", ["%s.f[%d]" % (_short(node), i) for i in zero[:6]])
-        if turned:
-            add("faces point different ways", "cmds.polyNormal(mesh, normalMode=2) makes them agree.")
-        elif not open_edges and volume < 0 and not shared and not any(v < 0 for v in cmds.getAttr(node + ".scale")[0]):
-            add("the whole mesh is inside out", "cmds.polyNormal(mesh, normalMode=0) turns it.")
-        # points on top of each other that are not joined
-        spots = {}
-        for p in points:
-            spots.setdefault((round(p.x, 3), round(p.y, 3), round(p.z, 3)), []).append(1)
-        loose = sum(len(v) - 1 for v in spots.values())
-        if loose and open_edges:
-            add("%d points lie on another point without being joined" % loose, "polyMergeVertex(mesh, distance=0.001) if the surface should be closed there.")
-    used = len(set(corners))
-    if used < len(points):
-        add("%d loose points" % (len(points) - used), "Delete them.")
-    scale = cmds.getAttr(node + ".scale")[0]
-    if any(v < 0 for v in scale):
-        add("negative scale", "Freeze transforms, then check that the faces point outward.")
-    elif not skinned and any(abs(v - 1) > 1e-3 for v in scale):
-        add("scale is not 1", "Freeze it with makeIdentity before UVs, rigging or export.")
-    steps = [h for h in cmds.listHistory(shape, pruneDagObjects=True) or [] if h != shape.split("|")[-1] and cmds.nodeType(h).startswith("poly")]
-    if len(steps) > 2 and not skinned:
-        add("%d modeling steps still in the history" % len(steps), "When the shape is final: cmds.delete(mesh, constructionHistory=True).")
-    if re.match(r"^(p(Sphere|Cube|Cylinder|Plane|Torus|Cone|Pipe|Disc)|polySurface|group|transform)\d*$", _short(node)):
-        add("still has Maya's own name", "Rename it after what it is.")
-    box = cmds.exactWorldBoundingBox(shape)
-    about["size"] = [round(box[i + 3] - box[i], 2) for i in range(3)]
-    # UVs
-    sets = fn.getUVSetNames()
-    if not sets or not fn.numUVs(sets[0]):
-        add("no UVs", "Needed before texturing: maya_guide topic texturing.")
-    else:
-        uv_counts, _ = fn.getAssignedUVs(sets[0])
-        bare = sum(1 for n in uv_counts if not n)
-        if bare:
-            add("%d faces have no UVs" % bare, "Project and sew them.")
-        us, vs = fn.getUVs(sets[0])
-        tiles = {(int(u // 1), int(v // 1)) for u, v in zip(us, vs) if 1e-4 < u % 1 < 0.9999 and 1e-4 < v % 1 < 0.9999}
-        about["uv_tiles"] = len(tiles) or 1
-        if any(t[0] < 0 or t[1] < 0 or t[0] > 9 for t in tiles):
-            add("UVs lie outside the usable tiles", "Move the shells into 0 to 1, or into UDIM tiles to the right and up.")
-        if len(counts) <= 20000 and not bare:
-            try:
-                over = cmds.polyUVOverlap(shape + ".f[*]", overlappingComponents=True) or []
-                hit = len(cmds.ls(over, flatten=True) or []) if over else 0
-                if hit:
-                    add("UVs of %d faces lie on each other" % hit, "Fine for mirrored or repeated parts, wrong before baking. Lay out again: polyMultiLayoutUV.")
-            except Exception:
-                pass
-    return faults, about
-
-
-def _texture_use(node):
-    """Where a texture ends up: (kind, input name). kind is colour, data or unknown."""
-    seen, open_list, first = set(), [(node, 0)], None
-    while open_list:
-        here, depth = open_list.pop(0)
-        if here in seen or depth > 5:
-            continue
-        seen.add(here)
-        pairs = cmds.listConnections(here, source=False, destination=True, plugs=True, connections=True) or []
-        for source, target in zip(pairs[::2], pairs[1::2]):
-            name, plug = target.split(".", 1)
-            kind = cmds.nodeType(name)
-            if kind in ("defaultTextureList", "defaultShaderList", "materialInfo", "nodeGraphEditorInfo", "hyperShadePrimaryNodeEditorSavedTabsInfo", "partition", "script"):
-                continue
-            leaf = plug.split(".")[-1]
-            if kind in ("bump2d", "aiNormalMap", "aiBump2d", "displacementShader") or DATA_INPUT.search(leaf):
-                return "data", target
-            if cmds.getClassification(kind, satisfies="shader/surface") or cmds.getClassification(kind, satisfies="light"):
-                return ("colour" if COLOUR_INPUT.search(leaf) else "unknown"), target
-            first = first or target
-            open_list.append((name, depth + 1))
-    return "unknown", first
-
-
-def _texture_faults():
-    """Files, colour spaces and connections of every texture, and what the meshes wear."""
-    faults, listed = [], []
-    root = os.path.normcase(os.path.normpath(cmds.workspace(query=True, rootDirectory=True) or ""))
-    for node in (cmds.ls(type="file") or [])[:300] + (cmds.ls(type="aiImage") or [] if "aiImage" in (cmds.allNodeTypes() or []) else [])[:300]:
-        arnold = cmds.nodeType(node) == "aiImage"
-        path = cmds.getAttr(node + (".filename" if arnold else ".fileTextureName")) or ""
-        space = cmds.getAttr(node + ".colorSpace") or ""
-        use, where = _texture_use(node)
-        entry = {"node": node, "file": os.path.basename(path), "colour_space": space, "goes_to": where}
-        listed.append(entry)
-
-        def add(problem, fix):
-            faults.append({"texture": node, "problem": problem, "fix": fix})
-        if not path:
-            add("no picture chosen", "Set the file, or delete the node.")
-            continue
-        real = cmds.workspace(expandName=path)
-        pattern = re.sub(r"<[^>]+>|(?<=[._])1\d{3}(?=\.\w+$)|%\(?\w*\)?0?\d*d", "*", real)
-        if not (os.path.exists(real) or glob.glob(pattern)):
-            add("the picture is missing: %s" % path, "Find it, or put it in the project's sourceimages folder.")
-        elif os.path.isabs(path) and root and not os.path.normcase(os.path.normpath(path)).startswith(root):
-            add("the picture lies outside the project", "Copy it into sourceimages, so it is not lost on another computer.")
-        if where is None:
-            add("not connected to anything", "Connect it or delete it.")
-        if use == "unknown" and DATA_NAME.search(entry["file"]):
-            use = "data"
-        raw = bool(re.search(r"\braw\b|linear", space, re.I))
-        if use == "data" and not raw:
-            add("this is data (%s), but it is read as %s" % ((where or "by its name").split(".")[-1], space),
-                "cmds.setAttr('%s.colorSpace', 'Raw', type='string')%s" % (node, "" if arnold else "; cmds.setAttr('%s.ignoreColorSpaceFileRules', 1)" % node))
-        elif use == "colour" and re.search(r"\braw\b", space, re.I) and not path.lower().endswith((".exr", ".hdr", ".tx")):
-            add("this is a colour, but it is read as Raw", "cmds.setAttr('%s.colorSpace', 'sRGB', type='string')" % node)
-        if use == "colour" and DATA_NAME.search(entry["file"]):
-            add("the file name says data, but it goes into a colour input", "Check the connection.")
-        for bump in cmds.listConnections(node, source=False, destination=True, type="bump2d") or []:
-            if re.search(r"normal|_nrm|_nor|_n\.", entry["file"], re.I) and cmds.getAttr(bump + ".bumpInterp") == 0:
-                add("a normal map is used as a grey bump", "cmds.setAttr('%s.bumpInterp', 1)" % bump)
-    bare = []
-    for shape in (cmds.ls(type="mesh", noIntermediate=True, long=True) or [])[:500]:
-        groups = cmds.listConnections(shape, type="shadingEngine") or []
-        if not groups or set(groups) == {"initialShadingGroup"}:
-            bare.append(_short(cmds.listRelatives(shape, parent=True, fullPath=True)[0]))
-    if bare:
-        faults.append({"problem": "%d meshes wear only Maya's default grey material" % len(bare), "meshes": bare[:10], "fix": "Give each a named material."})
-    unused = []
-    for material in cmds.ls(materials=True) or []:
-        if material in ("lambert1", "standardSurface1", "particleCloud1", "openPBR_surface1"):
-            continue
-        groups = cmds.listConnections(material, type="shadingEngine") or []
-        if not any(cmds.sets(g, query=True) for g in groups):
-            unused.append(material)
-    if unused:
-        faults.append({"problem": "%d materials are used by nothing" % len(unused), "materials": unused[:10], "fix": "Delete them when the work is final."})
-    return faults, listed
-
-
-def _fx_faults():
-    """Settings that make a simulation wrong before it is even played. Reads only, plays nothing."""
-    faults = []
-    solvers = cmds.ls(type="nucleus") or []
-    cloth, liquid = cmds.ls(type="nCloth") or [], cmds.ls(type="fluidShape") or []
-    grains = [p for p in (cmds.ls(type="nParticle") or [])]
-    if (solvers or liquid or grains) and cmds.playbackOptions(query=True, playbackSpeed=True) != 0:
-        faults.append({"problem": "Maya skips frames while playing, so simulations come out wrong", "fix": "cmds.playbackOptions(playbackSpeed=0) plays every frame."})
-    start, unit = cmds.playbackOptions(query=True, minTime=True), cmds.currentUnit(query=True, linear=True)
-    for node in solvers:
-        if unit == "cm" and cmds.getAttr(node + ".spaceScale") > 0.5 and (cloth or grains):
-            faults.append({"node": node, "problem": "space scale is %g in a centimetre scene: everything falls as if it were 100 times bigger" % cmds.getAttr(node + ".spaceScale"),
-                           "fix": "cmds.setAttr('%s.spaceScale', 0.01)" % node})
-        if cmds.getAttr(node + ".startFrame") > start:
-            faults.append({"node": node, "problem": "the solver starts at frame %g, after the timeline starts" % cmds.getAttr(node + ".startFrame"), "fix": "Set startFrame to %g." % start})
-        if cloth and cmds.getAttr(node + ".maxCollisionIterations") < cmds.getAttr(node + ".subSteps"):
-            faults.append({"node": node, "problem": "fewer collision iterations than substeps", "fix": "Raise maxCollisionIterations to at least the substeps."})
-    for node in cloth:
-        source = (cmds.listConnections(node + ".inputMesh", shapes=True, source=True, destination=False) or [None])[0]
-        faces = cmds.polyEvaluate(source, face=True) if source and cmds.nodeType(source) == "mesh" else 0
-        if isinstance(faces, int) and faces > 20000:
-            faults.append({"node": node, "problem": "%d faces is very heavy for cloth" % faces, "fix": "Simulate a low version and wrap or smooth the result."})
-    for node in liquid:
-        size = [cmds.getAttr(node + ".resolution" + a) for a in "WHD"]
-        if size[0] * size[1] * size[2] > 3000000:
-            faults.append({"node": node, "problem": "%d million voxels can freeze Maya" % round(size[0] * size[1] * size[2] / 1e6), "fix": "Halve the resolution until the timing is right."})
-    for node in grains:
-        if cmds.attributeQuery("maxCount", node=node, exists=True) and cmds.getAttr(node + ".maxCount") < 0:
-            faults.append({"node": node, "problem": "no maximum number of particles", "fix": "Set maxCount before playing."})
-    return faults, {"solvers": len(solvers), "cloth": len(cloth), "particles": len(grains), "fluids": len(liquid),
-                    "bifrost": len(cmds.ls(type="bifrostGraphShape") or []) if "bifrostGraphShape" in (cmds.allNodeTypes() or []) else 0}
-
-
-def _check_asset(what="model", nodes=None):
-    """Read only. A lead's check of a model, its textures or an effect, with the fix for each fault."""
-    began = time.time()
-    if what == "model":
-        shapes, meshes, found, skipped = _asset_meshes(nodes), [], 0, []
-        if not shapes:
-            raise ValueError("There is no polygon mesh to check.")
-        for shape in shapes:
-            if time.time() - began > 20 or len(meshes) >= 60:
-                skipped.append("%d of %d meshes: check them in a second call" % (len(shapes) - len(meshes), len(shapes)))
-                break
-            faults, about = _model_faults(shape)
-            found += len(faults)
-            meshes.append(dict({"mesh": _short(cmds.listRelatives(shape, parent=True, fullPath=True)[0])}, faults=faults, **about))
-        meshes.sort(key=lambda m: -len(m["faults"]))
-        reply = {"passed": not found and not skipped, "meshes": meshes[:25], "triangles_total": sum(m["triangles"] for m in meshes), "unit": cmds.currentUnit(query=True, linear=True)}
-        if len(meshes) > 25:
-            reply["clean_or_not_shown"] = len(meshes) - 25
-        if skipped:
-            reply["not_checked"] = skipped
-    elif what == "textures":
-        faults, listed = _texture_faults()
-        reply = {"passed": not faults, "faults": faults[:40], "textures": listed[:30], "colour_managed": bool(cmds.colorManagementPrefs(query=True, cmEnabled=True))}
-        found = len(faults)
-    elif what == "fx":
-        faults, about = _fx_faults()
-        reply, found = dict({"passed": not faults, "faults": faults[:30]}, **about), len(faults)
-    else:
-        raise ValueError("what is model, textures or fx.")
-    _job["asset"] = _job.get("asset", 0) + 1 if found else 0
-    reply["next"] = ("Fix what is wrong for this job, then check again. Not done yet." if found and _job["asset"] < 4 else
-                     "Faults are left after four rounds: tell the person exactly which." if found else
-                     "The numbers are clean. Now look before you say it is done: maya_view_sheet nodes=[...] views=[front, side]. Size, proportions, silhouette, and whether the material reads as what it is.")
-    reply["seconds"] = round(time.time() - began, 1)
-    return reply
-
-
 def _check_scene():
     meshes = cmds.ls(type="mesh", noIntermediate=True) or []
     references = cmds.file(query=True, reference=True) or []
@@ -2320,7 +2046,7 @@ def _stamp_bump():
     return value
 
 
-def _mark_done(stamp=None):
+def _mark_done():
     """Remember the marker of Claude's change, so undo can find exactly that change again."""
     now = _stamp_value()
     if now is not None and now != _done.get("seen"):  # no new marker: nothing in the scene was changed
@@ -2913,8 +2639,70 @@ def _ensure_maya_autosave():
         return None
 
 
+# --- The smart part: rig learning, hand poses, all-round checks. It is not in this file. When the person is signed in, the chat side fetches it from
+# Wrapline and hands it over; it is accepted only if its fingerprint is the one written here, so nobody can slip in other code. It stays in memory only.
+SMART_PRINT = "d55abd8e2fb0c5bd1aabe73754bae1c485033962cbfd43ad6f8f79bd58fa76a7"
+SMART_ACTIONS = ("quality", "view_sheet", "pose_hand", "check_rig", "check_asset")
+_smart = {"on": False, "names": []}
+
+
+def _load_smart(code):
+    import hashlib
+    raw = str(code or "").encode("utf-8")
+    if not secrets.compare_digest(hashlib.sha256(raw).hexdigest(), SMART_PRINT):
+        raise ValueError("The smart part does not belong to this version, so it was not used.")
+    if not _smart["on"]:
+        before = set(globals())
+        try:
+            exec(compile(raw, "<wrapline smart part>", "exec"), globals())
+        finally:  # also after a fault, so nothing half loaded stays
+            _smart["names"] = [n for n in globals() if n not in before]
+            if "_check_quality" not in globals():
+                _drop_smart()
+        _smart["on"] = True
+    return {"smart": True}
+
+
+def _drop_smart():
+    """Signed out or no longer invited: the smart part leaves this Maya at once."""
+    _smart["on"] = False
+    for name in _smart["names"]:
+        globals().pop(name, None)
+    _smart["names"] = []
+    _job.update(unchecked=False, measured=None, camera=None)
+    return {"smart": False}
+
+
+def _smart_part(name):
+    return globals().get(name)
+
+
+_retired = [""]  # the oldest version Wrapline still supports, when this one is older
+
+
+def _set_retired(least, newest=None):
+    """Wrapline can end the support of an old version. Counts only when a newer version is really there to update to."""
+    mine, least = _version_tuple(VERSION), str(least or "")
+    old = bool(re.match(r"^\d+\.\d+\.\d+$", least)) and mine < _version_tuple(least) and (newest is None or _version_tuple(least) <= _version_tuple(newest))
+    _retired[0] = least if old else ""
+    if old:
+        cmds.optionVar(stringValue=("wraplineRetired", least))
+    else:
+        cmds.optionVar(remove="wraplineRetired")
+    return old
+
+
 def _handle(request):
     action = request.get("action")
+    if action == "smart_load":
+        return _load_smart(request.get("code"))
+    if action == "smart_drop":
+        return _drop_smart()
+    if _retired[0] and action not in ("save", "backup", "undo"):
+        raise RuntimeError("Wrapline MCP %s is no longer supported, so nothing was run. Tell the person to update: in Maya, Wrapline MCP > Update. "
+                           "Saving and undo still work. Do not work around it." % VERSION)
+    if action in SMART_ACTIONS and not _smart["on"]:
+        return {"locked": True}
     changing = action in CHANGING or (action == "blender_trip" and request.get("do") == "back")  # sending only reads
     promoted = None
     if action in HEAVY and action != "python" and request.get("off") is not True:  # scripts are checked where they run
@@ -4326,57 +4114,6 @@ def _idle_keys(who):
     return found
 
 
-JOB_ROUTES = (  # words in the request -> guide topic and the route to take
-    (("retarget", "mocap", "motion capture"), "retarget", "maya_detect_tools, then its retarget_route"),
-    (("weight paint", "skin", "weights", "bind"), "rigging", "maya_check_rig what=skin, then topic skinning"),
-    (("joint", "bone", "rig ", "rigging", "orient", "control"), "rigging", "maya_check_rig what=joints, then topic joints"),
-    (("texture", "texturing", "material", "shader", "uv", "unwrap", "look dev", "substance", "roughness", "normal map"), "texturing", "UVs first, then materials; then maya_check_asset what=textures"),
-    (("fx", "vfx", "effect", "smoke", "fire", "explosion", "explode", "particle", "spark", "dust", "splash", "water", "liquid", "ncloth", "cloth sim", "simulat", "bifrost", "destruction", "shatter", "magic"), "fx", "maya_check_asset what=fx before playing; low resolution first"),
-    (("trail", "arc", "trajectory"), "motion_trail", "Agora first, then Animo, then Maya"),
-    (("clean", "jitter", "smooth", "extra keys", "pops", "euler"), "cleanup", "maya_suggest, then maya_fix_animation"),
-    (("walk", "run", "idle", "attack", "punch", "kick", "jump", "flip", "emote", "dance", "cycle", "loop"), "recipes", "hips and feet first, then the rest; then maya_check_quality until it passes"),
-    (("tangent", "crop", "bake", "merge layer", "redundant"), "animo", "maya_run_animo when Animo is installed"),
-    (("pose", "finger", "hand shape", "expression"), "find_reference", "pose with the controls, then maya_view_sheet"),
-    (("advanced skeleton", "advancedskeleton"), "advanced_skeleton", "maya_guide topic advanced_skeleton"),
-    (("model", "mesh", "topology", "sculpt", "retopo", "prop", "low poly", "bevel"), "modeling", "block-out first, look, then detail; then maya_check_asset what=model"),
-    (("light", "render", "arnold"), "lighting_render", "maya_guide topic lighting_render"))
-
-
-JOB_SKILLS = (  # the skill that fits best comes first
-    (r"\b(finger|hand pose|fist|grip|hold(ing)? )", "finger poses"),
-    (r"\b(rig|skin|weight|joint|bone|bind)", "rigging basics"),
-    (r"\b(realis|flip|jump|leap|attack|punch|kick|slash|sword|fight|fall|land|emote|dance|stunt|mocap|retarget|stiff|robotic|weak|flat|improve|polish|better|heavy|game|cinematic|camera|loop)", "advanced animation"),
-    (r"\b(anim|walk|run|idle|pose|act|move|gesture|wave|tail|cloth|bird|dog|horse|creature)", "animation basics"))
-
-
-MOVES = ("walk", "run", "sprint", "jog", "sneak", "dance", "emote", "jump", "land", "fall", "attack", "punch", "kick", "slash", "sword", "shoot", "reload",
-         "throw", "swing", "dodge", "roll", "climb", "swim", "fly", "flap", "idle", "sit", "stand up", "gesture", "wave", "clap", "salute", "acting", "expression",
-         "cry", "laugh", "angry", "sad", "happy", "tired", "pose", "finger", "hand", "grip", "hold", "stunt", "flip", "creature", "horse", "dog", "bird", "tail",
-         "chal", "daud", "naach", "nach", "kood", "maar", "baith", "haath")
-MAKES = r"\b(model|sculpt|build|create|make|design|banao|bana do)\b"
-MADE = (r"\b(model|prop|weapon|sword|katana|gun|rifle|axe|shield|armou?r|helmet|chair|table|house|building|room|car|vehicle|robot|tree|character|creature|monster|face|head|"
-        r"texture|material|smoke|fire|explosion|splash|magic|effect|fx)")
-HAS_REFERENCE = ("http", "www.", "reference", "ref ", "mocap", "motion capture", "attached", "this video", "this image", "this photo", "screenshot", "exactly like")
-TECHNICAL = ("retarget", "bake", "clean", "euler", "jitter", "snap", "undo", "check", "weights", "skin", "export", "import", "playblast", "save", "fix the key", "delete", "rig ", "rigging", "unwrap")
-
-
-def _reference_hint(task):
-    """A creative job without any reference: tell the AI to find one itself instead of guessing."""
-    low = " %s " % (task or "").lower()
-    if re.search(r"\b(no|without|don'?t|do not) (search|google|youtube|browse)|save (my |the )?(credit|token)", low):
-        return None
-    low = re.sub(r"\b(no|without|don'?t have|do not have|not have|not given)( any| a| the)? (ref|refs|reference|references|video|mocap)\b", " ", low)
-    if any(w in low for w in HAS_REFERENCE) or any(re.search(r"\b%s" % re.escape(w), low) for w in TECHNICAL):
-        return None
-    if re.search(MAKES, low) and re.search(MADE, low):
-        return ("None given. A plain simple shape: just build it. Otherwise look at two or three pictures first (topic pinterest): "
-                "front or side for the proportions, three-quarter for the depth.")
-    if any(re.search(r"\b%s" % re.escape(w), low) for w in MOVES):
-        return ("None given. The working notes hold a real take or measured numbers for this move: use those. Otherwise do not guess and do not ask for one: "
-                "read maya_guide topic find_reference and find it yourself first.")
-    return None
-
-
 def _situation(who, start, end):
     """What is already there, so the way of working is chosen from facts: nothing, a few poses, hand keys or dense keys."""
     curves = (cmds.keyframe(who["controls"], query=True, name=True) or [])[:1500] if who["controls"] else []
@@ -4404,20 +4141,6 @@ def _situation(who, start, end):
         keys, moving, " Some keys lie between frames." if half else "")
 
 
-# What to repair first: a fault higher up often makes the ones below it.
-ROOTS = (r"jump from key|jumps in one frame|flip|pop|spike", r"level|wrong time|foot lifts before|both feet|not step|leave the floor|feet do not",
-         r"sliding|under the floor|slide", r"weight|balance|falls|floats|clean arc|push|lands|direction or speed|stops on the frame|away from",
-         r"trunk|block|sway|bounce|same side|different time|frozen|freezes|dead still", r"stretch|wrong way|fold|inside|sideways", r"arc|overlap|copies|faster")
-
-
-def _root_first(issues):
-    """The same list, root causes first."""
-    def rank(item):
-        text = str(item.get("problem", ""))
-        return next((k for k, words in enumerate(ROOTS) if re.search(words, text, re.I)), len(ROOTS))
-    return sorted(issues, key=rank)
-
-
 # ---------------------------------------------------------------- Who is this? Read from the body itself (as it was bound, not as it stands now) and from its names
 ANIMALS = {"dog": "dog dogs puppy pup hound canine labrador husky corgi pug bulldog dachshund greyhound terrier poodle pinscher rottweiler doberman beagle shepherd kutta",
            "wolf": "wolf wolves werewolf", "fox": "fox foxes", "hyena": "hyena", "cat": "cat cats kitten kitty feline billi", "lion": "lion lioness simba", "tiger": "tiger tigress",
@@ -4428,7 +4151,6 @@ ANIMALS = {"dog": "dog dogs puppy pup hound canine labrador husky corgi pug bull
            "snake": "snake cobra python serpent", "spider": "spider tarantula", "dinosaur": "dinosaur dino trex raptor triceratops", "dragon": "dragon wyvern", "bird": "bird eagle hawk crow parrot owl chicken hen rooster duck pigeon penguin ostrich",
            "fish": "fish shark dolphin whale"}
 ANIMAL_OF = {word: animal for animal, words in ANIMALS.items() for word in words.split()}
-NOT_FOUR = ("bird", "fish", "snake", "spider")
 
 
 def _words_in(names):
@@ -4437,85 +4159,6 @@ def _words_in(names):
     for name in names:
         found += [w.lower() for w in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+", str(name or ""))]
     return found
-
-
-def _ground_spots(points, up, low, height):
-    """How many places touch the ground: bones near the floor, gathered into groups."""
-    flat, groups = [i for i in range(3) if i != up], []
-    for p in sorted((q for q in points if q[up] < low + 0.07 * height), key=lambda q: (q[flat[0]], q[flat[1]])):
-        near = [g for g in groups if any(((p[flat[0]] - q[flat[0]]) ** 2 + (p[flat[1]] - q[flat[1]]) ** 2) ** 0.5 < 0.16 * height for q in g)]
-        for g in near:
-            groups.remove(g)
-        groups.append([p] + [q for g in near for q in g])
-    return len(groups)
-
-
-def _who_is_it(points, up, hips, chest, names):
-    """Plain numbers, no Maya calls. points: where the bones were bound."""
-    animal = next((ANIMAL_OF[w] for w in _words_in(names) if w in ANIMAL_OF), None)
-    legs, level = None, None
-    if len(points) >= 6:
-        low, high = min(p[up] for p in points), max(p[up] for p in points)
-        height = max(high - low, 1e-6)
-        legs = _ground_spots(points, up, low, height)
-        flat = [i for i in range(3) if i != up]
-        middle = [sorted(p[i] for p in points)[len(points) // 2] for i in range(3)]
-        def lopsided(i):  # left and right are mirror images, front and back are not
-            other = [q for q in range(3) if q != i]
-            return sum(min(sum((p[q] - o[q]) ** 2 for q in other) + (2 * middle[i] - p[i] - o[i]) ** 2 for o in points) ** 0.5 for p in points)
-        side = min(flat, key=lopsided)
-        ahead = [i for i in flat if i != side][0]
-        length = max(p[ahead] for p in points) - min(p[ahead] for p in points)
-        level = length / height
-    if hips and chest:
-        gap = max(_gap(hips, chest), 1e-6)
-        lying = abs(chest[up] - hips[up]) / gap < 0.55
-    elif level is not None:
-        lying = level > 0.75
-    else:
-        return {"is": animal or "not clear", "sure": False, **({"animal": animal} if animal else {})}
-    if lying and legs is not None and legs <= 2 and animal not in ANIMALS and level is not None and level < 0.75:
-        lying = False
-    if lying:
-        kind = animal or "four-legged animal, which one is not clear"
-        return {"is": kind, "stands_on": "four legs" if animal not in NOT_FOUR else "not two legs", "animal": animal or "quadruped", "sure": bool(animal)}
-    if animal in NOT_FOUR or animal == "dinosaur":
-        return {"is": animal, "stands_on": "two legs" if animal in ("bird", "dinosaur") else "none", "animal": animal, "sure": True}
-    if animal:
-        return {"is": "upright character on two legs, named like a %s" % animal, "stands_on": "two legs", "person": True, "sure": False}
-    words = _words_in(names)
-    sex = "woman" if {"female", "woman", "girl", "lady"} & set(words) else "man" if {"male", "man", "boy", "guy"} & set(words) else None
-    return {"is": "person" + (", %s by its name" % sex if sex else ""), "stands_on": "two legs", "person": True, "sure": True}
-
-
-def _kind(who):
-    """Animal or person, and which one. The pose of this moment does not matter: a person who crawls stays a person."""
-    from maya.api.OpenMaya import MMatrix
-    top, up = "|" + who["top"].lstrip("|"), 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
-    bound, names = {}, [who["namespace"], who["top"], who["name"]]
-    for mesh in (cmds.listRelatives(top, allDescendents=True, type="mesh", fullPath=True, noIntermediate=True) or [])[:40]:
-        if who["namespace"] and not mesh.split("|")[-1].startswith(who["namespace"] + ":"):
-            continue
-        path, hidden = mesh, False
-        while path.count("|") > 1:  # a hidden second body (male and female in one rig) does not count
-            hidden = hidden or (cmds.attributeQuery("visibility", node=path, exists=True) and not cmds.getAttr(path + ".visibility"))
-            path = path.rsplit("|", 1)[0]
-        if hidden:
-            continue
-        names.append(_short(mesh))
-        for skin in cmds.ls(cmds.listHistory(mesh, pruneDagObjects=True) or [], type="skinCluster") or []:
-            for bone in cmds.skinCluster(skin, query=True, weightedInfluence=True) or []:
-                if len(bound) > 400:
-                    break
-                for plug in cmds.listConnections(bone + ".worldMatrix", type="skinCluster", plugs=True) or []:
-                    if plug.startswith(skin + ".matrix["):
-                        m = MMatrix(cmds.getAttr("%s.bindPreMatrix[%s]" % (skin, plug.split("[")[-1].rstrip("]")))).inverse()
-                        bound[(cmds.ls(bone, long=True) or [bone])[0]] = (m[12], m[13], m[14])
-    body = _body(who)
-    if not bound:
-        bound = {b: _place(b) for b in body.values()}
-    where = lambda part: bound.get(body.get(part))
-    return _who_is_it(list(bound.values()), up, where("hips"), where("chest"), names)
 
 
 def _named_in(task, entries):
@@ -4539,14 +4182,15 @@ def _start(task=""):
             "range": [cmds.playbackOptions(query=True, minTime=True), cmds.playbackOptions(query=True, maxTime=True)],
             "selected": [n.split("|")[-1] for n in (cmds.ls(selection=True) or [])][:12],
             "safety": "on: bones can be selected, not changed" if _lock_on() else "OFF: the person unlocked bones and skin",
-            "characters": [], "frames_per_second": round(om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), 3)}
+            "characters": [], "smart": _smart["on"], "frames_per_second": round(om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), 3)}
     for who in people[:8]:
         entry = {"name": who["name"], "type": who["type"], "controls": len(who["controls"])}
-        if len(people) <= 5:
-            try:
-                entry.update(_kind(who))
-            except Exception:
-                pass
+        if _smart["on"]:
+            if len(people) <= 5:
+                try:
+                    entry.update(_kind(who))
+                except Exception:
+                    pass
         if len(people) <= 2:
             entry["switches"] = _switches(who)[:8]
             try:
@@ -4595,31 +4239,33 @@ def _start(task=""):
         except Exception:
             pass
     low = " %s " % (task or "").lower()
-    routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if any(re.search(r"\b%s" % re.escape(w), low) for w in words)]
-    if not routes and re.search(MAKES, low) and re.search(MADE, low):
-        routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if topic == "modeling"]
-    if routes:
-        info["route"] = routes[:3]
-    if re.search(r"\banim|" + "|".join(r"\b%s" % w for w in MOVES), low):
-        info["style"] = ("CARTOON, as asked: strong poses, squash and stretch, big overlap, snappy timing and holds; physics is not checked." if re.search(CARTOON, low, re.I) else
-                         "REALISTIC (also when no style is named): real weight, real timing, small overshoot, no squash and stretch, nothing snappy.")
-        info["limbs"] = ("Read the rig first (switches above, what each hand follows). A hand that touches nothing: always FK. "
-                         "Contact with an object, ground, body or person: IK, only while it lasts. Standing feet: IK. Leg in the air: FK. More: maya_guide ik_or_fk.")
-    if re.search(r"\banim|\bpos(e|es|ing)\b|hand|finger|grip|hold|fist|gesture|emote|idle|expression|face|" + "|".join(r"\b%s" % w for w in MOVES), low) and people and len(people) <= 5:
-        try:
-            info["this_rig"] = _rig_card(_character(info.get("work_on"), people))
-        except Exception:
-            pass
-    skills = [name for words, name in JOB_SKILLS if re.search(words, low)][:2]
-    if skills:
-        info["open_skills"] = "Open now, if this app has them: " + ", ".join(skills)
+    if _smart["on"]:
+        routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if any(re.search(r"\b%s" % re.escape(w), low) for w in words)]
+        if not routes and re.search(MAKES, low) and re.search(MADE, low):
+            routes = [{"read": topic, "do": route} for words, topic, route in JOB_ROUTES if topic == "modeling"]
+        if routes:
+            info["route"] = routes[:3]
+        if re.search(r"\banim|" + "|".join(r"\b%s" % w for w in MOVES), low):
+            info["style"] = ("CARTOON, as asked: strong poses, squash and stretch, big overlap, snappy timing and holds; physics is not checked." if re.search(CARTOON, low, re.I) else
+                             "REALISTIC (also when no style is named): real weight, real timing, small overshoot, no squash and stretch, nothing snappy.")
+            info["limbs"] = ("Read the rig first (switches above, what each hand follows). A hand that touches nothing: always FK. "
+                             "Contact with an object, ground, body or person: IK, only while it lasts. Standing feet: IK. Leg in the air: FK. More: maya_guide ik_or_fk.")
+        if re.search(r"\banim|\bpos(e|es|ing)\b|hand|finger|grip|hold|fist|gesture|emote|idle|expression|face|" + "|".join(r"\b%s" % w for w in MOVES), low) and people and len(people) <= 5:
+            try:
+                info["this_rig"] = _rig_card(_character(info.get("work_on"), people))
+            except Exception:
+                pass
+        skills = [name for words, name in JOB_SKILLS if re.search(words, low)][:2]
+        if skills:
+            info["open_skills"] = "Open now, if this app has them: " + ", ".join(skills)
     if _job["unchecked"]:
         info["unfinished_check"] = _to_watch()
-    if _job["learned"] and "style" in info:
+    if _smart["on"] and _job["learned"] and "style" in info:
         info["avoid_this_time"] = ["%s. %s" % (p, x) for p, x in list(_job["learned"].items())[-6:]]  # mistakes found in earlier work today
-    hint = _reference_hint(task)
-    if hint:
-        info["reference"] = hint
+    if _smart["on"]:
+        hint = _reference_hint(task)
+        if hint:
+            info["reference"] = hint
     try:
         plan = _plan("show")
         if isinstance(plan, dict) and any(s.get("status") == "pending" for s in plan.get("steps", []) if isinstance(s, dict)):
@@ -4674,44 +4320,6 @@ def _body(who):
     return found
 
 
-WALKS = r"\b(walk|run|jog|sprint|sneak|march|limp|chal|daud)"
-CARTOON = r"\b(cartoon|toon|exaggerat|squash|stylis|stylized|funny walk|snappy)"
-HELD_UP = re.compile(r"\b(sit|sits|sitting|seat|chair|stool|lean|leans|leaning|climb|hang|hold on|wall|ladder|ride|riding|baith)", re.I)
-LEAPS = r"\b(jump|flip|leap|hop|somersault|kood)"
-
-
-BODY_WEIGHT = ((0.50, "hips", "chest"), (0.08, "head", "head"), (0.10, "thigh_L", "knee_L"), (0.10, "thigh_R", "knee_R"), (0.06, "knee_L", "foot_L"),
-               (0.06, "knee_R", "foot_R"), (0.03, "elbow_L", "elbow_L"), (0.03, "elbow_R", "elbow_R"), (0.02, "hand_L", "hand_L"), (0.02, "hand_R", "hand_R"))
-
-
-def _weight_centre(tracks, count):
-    """Where the body's weight sits on every frame: trunk, head, arms and legs by their share of the weight."""
-    parts = [(w, tracks[a], tracks[b]) for w, a, b in BODY_WEIGHT if a in tracks and b in tracks]
-    if "hips" not in tracks or sum(w for w, _, _ in parts) < 0.5:
-        return None
-    total = sum(w for w, _, _ in parts)
-    return [[sum(w * (a[k][i] + b[k][i]) / 2.0 for w, a, b in parts) / total for i in range(3)] for k in range(count)]
-
-
-def _path_corners(frames, spots, size, rate):
-    """Frames where a path turns a hard corner while it is moving fast on both sides: a broken arc."""
-    steps, found = [[y - x for x, y in zip(a, b)] for a, b in zip(spots, spots[1:])], []
-    for i in range(1, len(steps)):
-        a, b = steps[i - 1], steps[i]
-        x, y = sum(c * c for c in a) ** 0.5, sum(c * c for c in b) ** 0.5
-        if min(x, y) > 0.045 * size * rate and sum(p * q for p, q in zip(a, b)) < 0.45 * x * y:
-            found.append(frames[i])
-    return found
-
-
-def _on_four_legs(tracks, up):
-    """The trunk lies level on most frames: an animal, or a person who crawls. Then the front limbs carry weight too."""
-    if "hips" not in tracks or "chest" not in tracks:
-        return False
-    lying = sorted(abs(c[up] - h[up]) / max(_gap(c, h), 1e-6) for h, c in zip(tracks["hips"], tracks["chest"]))
-    return bool(lying) and lying[len(lying) // 2] < 0.5
-
-
 def _limb_middles(who, body):
     """Knees and elbows of an unusual rig (animals): the bend of every IK leg, as start, middle and end. Only bones that move the model."""
     if any(p.split("_")[0] in ("knee", "elbow") for p in body):
@@ -4740,2261 +4348,14 @@ def _straight_legs(who):
             "then check that knee or elbow from the front on every frame." % ", ".join(risky)] if risky else []
 
 
-def _shaking(frames, tracks, size, ends=None):
-    """Fine shaking the eye sees at once: a part speeds up, slows down and speeds up again on neighbouring frames.
-    ends: the hand or foot below a knee or elbow; a leg that runs fast may bend fast."""
-    found = {}
-    for part, spots in tracks.items():
-        bad, speed = {}, [_gap(a, b) for a, b in zip(spots, spots[1:])]
-        if ends and part in ends:
-            speed = [max(own, _gap(a, b)) for own, a, b in zip(speed, ends[part], ends[part][1:])]
-        for i in range(3):
-            push = [spots[k + 1][i] - 2 * spots[k][i] + spots[k - 1][i] for k in range(1, len(spots) - 1)]
-            for k in range(1, len(push) - 1):
-                if push[k] * push[k - 1] < 0 and push[k] * push[k + 1] < 0:
-                    much = min(abs(push[k]), abs(push[k - 1]), abs(push[k + 1])) / size
-                    near = speed[max(0, k - 2):k + 5]
-                    going = sum(near) / len(near) / size  # a fast leg in a gallop turns hard on purpose: judge it by its own speed
-                    if much > 0.0045 and much > (0.12 if going < 0.08 else 0.45) * going:
-                        bad[frames[k + 1]] = max(bad.get(frames[k + 1], 0), much)
-        if len(bad) > 1 or (bad and max(bad.values()) > 0.01):
-            found[part] = bad
-    return found
-
-
-def _bend_flips(frames, chains, size):
-    """A knee or elbow that jumps to the other side while the hand or foot moves on normally."""
-    found = {}
-    for name, (first, middle, last) in chains.items():
-        sides = []
-        for a, b, c in zip(first, middle, last):
-            line, arm = [c[i] - a[i] for i in range(3)], [b[i] - a[i] for i in range(3)]
-            along = sum(x * y for x, y in zip(line, arm)) / max(sum(x * x for x in line), 1e-9)
-            sides.append([arm[i] - line[i] * along for i in range(3)])
-        for k in range(1, len(sides)):
-            x, y = (sum(v * v for v in sides[q]) ** 0.5 for q in (k - 1, k))
-            if min(x, y) > 0.02 * size and sum(p * q for p, q in zip(sides[k - 1], sides[k])) < 0.8 * x * y:
-                found.setdefault(name, []).append(frames[k])
-    return found
-
-
-def _animal_faults(frames, tracks, up, size, fps, job):
-    """Cartoon or robot on four legs: bounce, nodding head, a back like a board, strides that are exact copies."""
-    faults, count = [], len(frames)
-    if re.search(CARTOON, job, re.I) or "hips" not in tracks or count < 20:
-        return faults
-    flat = [i for i in range(3) if i != up]
-    feet = [p for p in tracks if p.split("_")[0] in ("foot", "paw")]
-    floor = min(tracks["hips"][k][up] for k in range(count)) - min([q[up] for p in feet for q in tracks[p]] or [0])
-    tall = max(floor, 0.2 * size)  # about the height of the hips
-    rest = lambda p, k: [tracks[p][k][q] - tracks["hips"][k][q] for q in flat]  # against the body, so a cycle in place counts too
-    pace = [max([_gap(rest(p, k), rest(p, k - 1)) for p in feet] or [0]) * fps / tall for k in range(1, count)]
-    quiet = [sum(pace[max(0, k - 12):k + 13]) / len(pace[max(0, k - 12):k + 13]) for k in range(count - 1)]  # hip heights per second, over almost a second
-    walking = [k for k in range(1, count) if 0.6 < quiet[k - 1] < 4.5]
-    runs = [w for w in _runs(walking) if len(w) >= 20]
-    for w in runs[:1]:
-        a, b = w[0], w[-1]
-        for part, most, say in (("hips", 0.14, "bounces like a cartoon"), ("chest", 0.14, "bounces like a cartoon"), ("head", 0.17, "nods like a toy: the neck should take the shock")):
-            if part in tracks:
-                much = (max(tracks[part][k][up] for k in range(a, b + 1)) - min(tracks[part][k][up] for k in range(a, b + 1))) / tall
-                if much > most:
-                    faults.append({"problem": "%s %s in the walk (%d%% of the hip height)" % (part, say, round(100 * much)), "part": part, "frames": "%g-%g" % (frames[a], frames[b]),
-                                   "fix": "Real animals: hips 4 to 9 percent up and down in a walk, head under 7. Make it smaller, keep the timing."})
-        if "chest" in tracks:
-            line = [sum((c - h) * (c - h) for c, h in zip(tracks["chest"][k], tracks["hips"][k])) and
-                    (tracks["chest"][k][up] - tracks["hips"][k][up]) / tall for k in range(a, b + 1)]
-            move = max(tracks["hips"][k][up] for k in range(a, b + 1)) - min(tracks["hips"][k][up] for k in range(a, b + 1))
-            if max(line) - min(line) < 0.006 and move > 0.02 * tall:
-                faults.append({"problem": "hips and shoulders rise and fall as one block", "part": "hips, chest", "frames": "%g-%g" % (frames[a], frames[b]),
-                               "fix": "Each has its own height curve: hips low when a hind foot lands, shoulders low when a front foot lands."})
-    return faults
-
-
-def _front_paws(who, body):
-    """Controls of the front feet of an animal: names like FrontFoot_L_ctrl or foreleg_ik_R."""
-    paws = {}
-    for control in who["controls"]:
-        name = _short(control)
-        if re.search(r"front|fore(?!arm|head)", name, re.I) and re.search(r"foot|paw|hoof|leg|ankle", name, re.I) and not re.search(r"pole|knee|elbow|toe|roll|switch|fk", name, re.I):
-            side = _side(name)
-            if side in ("L", "R") and control not in body.values():
-                paws.setdefault("paw_" + side, control)
-    return paws
-
-
-def _motion_faults(frames, tracks, up, size, fps, job="", four=False):
-    """Every frame, every tracked part: what a lead animator sees on playback. Plain numbers, no Maya calls.
-    Returns the faults, and how far each part travels (as a share of the body height)."""
-    faults, count, toon = [], len(frames), bool(re.search(CARTOON, job, re.I))
-    if count < 4 or not size:
-        return faults, {}
-    flat, rate = [i for i in range(3) if i != up], 30.0 / max(fps, 1.0)
-    per = float(frames[1] - frames[0]) or 1.0
-    speed = {p: [0.0] + [_gap(a, b) / per for a, b in zip(t, t[1:])] for p, t in tracks.items()}
-    reach = {p: max(max(q[i] for q in t) - min(q[i] for q in t) for i in range(3)) / size for p, t in tracks.items()}
-    # 1 one part jumps for a single frame, then goes on as before
-    if per == 1:
-        jumps = {}
-        watch = dict(tracks)
-        if "head" in tracks and "chest" in tracks:
-            watch["head against the chest"] = [[h[i] - c[i] for i in range(3)] for h, c in zip(tracks["head"], tracks["chest"])]
-        for part, spots in watch.items():
-            v = [_gap(a, b) for a, b in zip(spots, spots[1:])]
-            for i in range(1, len(v) - 1):
-                if v[i] > 0.06 * size * rate and v[i] > 2.2 * max(v[i - 1], v[i + 1]):
-                    jumps.setdefault(part, []).append(frames[i + 1])
-        if sum(len(j) for j in jumps.values()) > max(8, 0.25 * count):
-            faults.append({"problem": "poses jump from key to key", "part": "whole body", "fix": "Fine while blocking in steps. For a finished clip set the keys to auto or spline tangents."})
-        else:
-            for part, at in jumps.items():
-                if part == "head" and "head against the chest" in jumps:
-                    continue
-                faults.append({"problem": "jumps in one frame", "part": part, "frames": _ranges(at),
-                               "fix": "Find the control that flips there. If the body turns over (flip, roll, cartwheel), a half Global or follow setting on the neck, head or arms flips with it: key it to 0 for the turn."})
-    # the arc of every part, one at a time
-    if per == 1:
-        for part, spots in tracks.items():
-            if part.split("_")[0] in ("hips", "chest", "head", "elbow", "hand", "knee", "foot"):
-                corners = _path_corners(frames, spots, size, rate)
-                if corners and len(corners) < 0.15 * count:
-                    faults.append({"problem": "broken arc: the path turns a hard corner", "part": part, "frames": _ranges(corners),
-                                   "fix": "Smooth the path with one clean curve (spline tangents, or take out the key that breaks it). Fine only where something is hit."})
-    # 2 under the floor, against the height this part has while it stands
-    for part, spots in tracks.items():
-        if part.split("_")[0] not in ("foot", "toe", "tip"):
-            continue
-        if part.startswith("foot") and part.replace("foot", "toe") in tracks:
-            continue  # the ankle sinks when the foot rolls
-        rest = sorted(p[up] for p, v in zip(spots, speed[part]) if v < 0.0035 * size)
-        if len(rest) >= 4:
-            level = rest[len(rest) // 10]  # a rolling foot sinks and rises while it stands: its low resting place counts
-            spread = rest[len(rest) * 4 // 5] - level  # clean contacts are measured strictly, uneven recordings loosely
-            under = [f for f, p in zip(frames, spots) if p[up] < level - 0.009 * size - 1.5 * spread]
-            under = [f for run in _runs(under) if len(run) >= 3 for f in run] if per == 1 else under
-            if under:
-                faults.append({"problem": "goes under the floor", "part": part, "frames": _ranges(under), "deepest": round(level - min(p[up] for p in spots), 2),
-                               "fix": "Lift the IK foot on these frames, or roll less."})
-    # broken-looking body: limbs that stretch, knees that bend the wrong way, a back or neck folded too far
-    for side in "LR":
-        for a, b, name in (("thigh", "knee", "upper leg"), ("knee", "foot", "lower leg"), ("shoulder", "elbow", "upper arm"), ("elbow", "hand", "forearm")):
-            one, two = tracks.get("%s_%s" % (a, side)), tracks.get("%s_%s" % (b, side))
-            if one and two and not toon:
-                long = [_gap(p, q) for p, q in zip(one, two)]
-                usual = sorted(long)[count // 2] or 1.0
-                off = [f for f, v in zip(frames, long) if abs(v / usual - 1) > 0.06]
-                if off:
-                    faults.append({"problem": "the %s stretches or shrinks" % name, "part": side, "frames": _ranges(off),
-                                   "fix": "The hand or foot is out of reach: bring the hips or the IK control closer, or turn stretch off."})
-        limb = [tracks.get("%s_%s" % (p, side)) for p in ("thigh", "knee", "foot")]
-        if all(limb) and all(p in tracks for p in ("thigh_L", "thigh_R", "hips", "chest")):
-            wrong = []
-            for k in range(count):
-                wide = [x - y for x, y in zip(tracks["thigh_L"][k], tracks["thigh_R"][k])]
-                tall = [x - y for x, y in zip(tracks["chest"][k], tracks["hips"][k])]
-                front = [wide[1] * tall[2] - wide[2] * tall[1], wide[2] * tall[0] - wide[0] * tall[2], wide[0] * tall[1] - wide[1] * tall[0]]
-                long = sum(x * x for x in front) ** 0.5 or 1.0
-                a, b, c = (t[k] for t in limb)
-                line = [y - x for x, y in zip(a, c)]
-                along = sum((b[i] - a[i]) * line[i] for i in range(3)) / max(sum(x * x for x in line), 1e-9)
-                off = [b[i] - a[i] - line[i] * along for i in range(3)]  # a bent knee points forward, or up to the chest when the leg is raised
-                trunk = sum(x * x for x in tall) ** 0.5 or 1.0
-                if sum(x * y for x, y in zip(off, front)) / long + max(0.0, sum(x * y for x, y in zip(off, tall)) / trunk) < -0.03 * size:
-                    wrong.append(frames[k])
-            if wrong:
-                faults.append({"problem": "the knee bends the wrong way", "part": "knee_" + side, "frames": _ranges(wrong), "fix": "Move the knee aim (pole) control back in front of the leg."})
-    if all(p in tracks for p in ("hips", "chest", "head")):
-        folded = []
-        for k in range(count):
-            low_part = [x - y for x, y in zip(tracks["chest"][k], tracks["hips"][k])]
-            top_part = [x - y for x, y in zip(tracks["head"][k], tracks["chest"][k])]
-            both = (sum(x * x for x in low_part) * sum(x * x for x in top_part)) ** 0.5 or 1.0
-            if sum(x * y for x, y in zip(low_part, top_part)) / both < 0.17:  # more than about 80 degrees
-                folded.append(frames[k])
-        if folded:
-            faults.append({"problem": "back and neck fold too far, it looks broken", "part": "chest and head", "frames": _ranges(folded), "fix": "Share the bend between hips, spine, neck and head."})
-    # 3 a hand inside a leg
-    for side in "LR":
-        hand = tracks.get("hand_" + side)
-        for leg in "LR":
-            limb = [tracks.get("%s_%s" % (p, leg)) for p in ("thigh", "knee", "foot")]
-            if not hand or not all(limb) or HELD_UP.search(job):
-                continue
-            inside = []
-            for i, spot in enumerate(hand):
-                for a, b in ((limb[0][i], limb[1][i]), (limb[1][i], limb[2][i])):
-                    line = [y - x for x, y in zip(a, b)]
-                    along = max(0.0, min(1.0, sum((spot[k] - a[k]) * line[k] for k in range(3)) / max(sum(x * x for x in line), 1e-9)))
-                    if _gap(spot, [a[k] + line[k] * along for k in range(3)]) < 0.02 * size:
-                        inside.append(frames[i])
-                        break
-            if inside:
-                faults.append({"problem": "hand may be inside the leg", "part": "hand_%s, leg_%s" % (side, leg), "frames": _ranges(inside), "fix": "Look with maya_view_sheet, then move the upper arm outward."})
-    # 4 faster than a person can move the hand (about 12.5 m/s at 1.8 m)
-    for side in "" if toon else "LR":
-        fast = [f for f, v in zip(frames, speed.get("hand_" + side, [])) if v > 0.232 * size * rate]
-        if fast:
-            faults.append({"problem": "moves faster than a person can", "part": "hand_" + side, "frames": _ranges(fast), "fix": "Start the swing earlier or make it smaller, unless the style wants it."})
-    # 5 off the ground: gravity and push
-    lows = [min(tracks[p][i][up] for p in tracks if p.split("_")[0] in ("toe", "foot")) if any(p.split("_")[0] in ("toe", "foot") for p in tracks) else 0 for i in range(count)]
-    ground = sorted(lows)[count // 10]
-    centre, air, i = _weight_centre(tracks, count), [], 0
-    # in the air: every foot part is up and none of them rests (a foot on a step, a seat or its toes is not in the air)
-    lower = [p for p in tracks if p.split("_")[0] in ("toe", "foot", "tip")]
-    rests = [False] * count
-    for p in lower:  # a real rest lasts; the top of a jump is only a moment
-        for run in _runs([k for k in range(count) if speed[p][k] < 0.0045 * size * rate]):
-            if len(run) >= 0.3 * fps / per:
-                for k in run:
-                    rests[k] = True
-    seat = max(p[up] for p in tracks["hips"]) - ground if "hips" in tracks else 0
-    off = [lows[k] > ground + 0.03 * size and not rests[k] for k in range(count)]
-    while i < count:
-        if off[i]:
-            j = i
-            while j + 1 < count and off[j + 1]:
-                j += 1
-            if j - i >= 5 and i > 1 and j < count - 1:
-                air.append((i, j))
-            i = j
-        i += 1
-    real = 9.81 / 1.75 * size  # gravity, in units per second squared, for a body of this height
-    calm = re.search(r"\b(walk|march|sneak|limp|chal|idle|wait|stand|sit|sitting|turn in place|breath)", job, re.I) or HELD_UP.search(job)
-    if calm and not re.search(LEAPS + r"|\b(run|jog|sprint|attack|skip)", job, re.I):
-        air = []  # nobody flies here: a lifted heel is not a jump
-    if four:
-        air = []  # the hind feet alone do not say that an animal is in the air
-    if centre and not toon:
-        for a, b in air:
-            n, span = b - a, _ranges(frames[a:b + 1])
-            high = [c[up] for c in centre[a:b + 1]]
-            # best parabola through all flight frames: x runs from -1 to 1
-            xs = [2.0 * k / n - 1 for k in range(n + 1)]
-            m, x2, x4 = n + 1.0, sum(x * x for x in xs), sum(x ** 4 for x in xs)
-            y0, y1, y2 = sum(high), sum(x * y for x, y in zip(xs, high)), sum(x * x * y for x, y in zip(xs, high))
-            bend = (m * y2 - x2 * y0) / (m * x4 - x2 * x2)
-            base, slope = (y0 - bend * x2) / m, y1 / x2
-            fall = -8.0 * bend / (n * per) ** 2 * fps ** 2
-            if fall < 0.6 * real:
-                faults.append({"problem": "floats: falls with %d%% of real gravity" % max(0, round(100 * fall / real)), "part": "whole body", "frames": span,
-                               "fix": "Fewer frames in the air, or a higher jump: height decides air time."})
-            elif fall > 1.7 * real:
-                faults.append({"problem": "falls with %d%% of real gravity" % round(100 * fall / real), "part": "whole body", "frames": span,
-                               "fix": "More frames in the air, or a lower jump."})
-            bump = max(abs(y - (base + slope * x + bend * x * x)) for x, y in zip(xs, high))
-            if bump > 0.032 * size:
-                faults.append({"problem": "the path in the air is not one clean arc", "part": "whole body", "frames": span, "off_by": round(bump, 1),
-                               "fix": "In the air nothing can push: hips follow one arc up and down, with no extra keys that lift or drop them."})
-            drift = max(_gap([centre[k][q] for q in flat], [centre[a][q] + (centre[b][q] - centre[a][q]) * (k - a) / float(n) for q in flat]) for k in range(a, b + 1))
-            if drift > 0.07 * size:
-                faults.append({"problem": "changes direction or speed in the air", "part": "whole body", "frames": span, "fix": "Travel at one constant speed from take-off to landing."})
-            before, after = centre[a - 1][up] - centre[a - 2][up], centre[a + 1][up] - centre[a][up]
-            if after > 0.015 * size * rate and before < 0.45 * after:
-                faults.append({"problem": "push is weaker than the jump", "part": "hips", "frames": _ranges([frames[a - 2], frames[a - 1], frames[a]]),
-                               "fix": "Let the hips speed up all the way to take-off, reaching the flying speed as the feet leave."})
-            touch = next((k for k in range(b + 1, count) if lows[k] < ground + 0.01 * size), None)
-            if touch and touch + 4 < count and centre[b - 1][up] - centre[b][up] > 0.02 * size * rate and min(c[up] for c in centre[touch:touch + 9]) > centre[touch][up] - 0.02 * size:
-                faults.append({"problem": "lands without weight", "part": "hips", "frames": _ranges([frames[b]]),
-                               "fix": "Let the hips go on sinking 4 to 6 frames after contact, chest and head later."})
-        # standing still with the weight outside the feet: a person would fall over
-        fall_over = []
-        for k in range(1, count):
-            down = [tracks[p][k] for p in tracks if p.split("_")[0] in ("foot", "toe", "tip") and tracks[p][k][up] < ground + 0.06 * size]
-            if len(down) >= 2 and _gap(centre[k], centre[k - 1]) / per < 0.0016 * size and tracks["hips"][k][up] - ground > 0.8 * seat and not HELD_UP.search(job) and not four:
-                outside = max(max(min(p[q] for p in down) - centre[k][q], centre[k][q] - max(p[q] for p in down)) for q in flat)
-                if outside > 0.05 * size:
-                    fall_over.append(frames[k])
-        fall_over = [f for run in _runs(fall_over) if len(run) >= 5 for f in run]
-        if fall_over:
-            faults.append({"problem": "out of balance: the weight is not over the feet", "part": "hips", "frames": _ranges(fall_over), "fix": "Move the hips so the body's weight sits over the feet that carry it."})
-    # 6 robotic: frozen body, mirrored arms
-    big = [p for p in tracks if reach[p] > 0.03]
-    if big:
-        dead = [f for k, f in enumerate(frames[1:], 1) if all(speed[p][k] < 0.0003 * size for p in tracks)]
-        runs = _runs(dead)
-        moving = [f for k, f in enumerate(frames[1:], 1) if any(speed[p][k] > 0.004 * size for p in tracks)]
-        held = [r for r in runs if len(r) >= 4 and moving and moving[0] < r[0] and r[-1] < moving[-1]]
-        if held:
-            faults.append({"problem": "whole body freezes in the middle", "part": "whole body", "frames": _ranges([f for r in held for f in r]), "fix": "Keep a moving hold: hips, chest and head settle at different times."})
-    left, right = tracks.get("hand_L"), tracks.get("hand_R")
-    if left and right and reach["hand_L"] > 0.15 and reach["hand_R"] > 0.15:
-        a, b = speed["hand_L"], speed["hand_R"]
-        if sum(abs(x - y) for x, y in zip(a, b)) < 0.05 * sum(a):
-            faults.append({"problem": "left and right move as exact copies", "part": "arms", "fix": "Give one side 1 to 3 frames of delay and a slightly different size."})
-    # 7 it does not do what was asked
-    steps = {p[-1]: reach[p] for p in reach if p.startswith("foot_")}
-    if re.search(WALKS, job, re.I) and steps and count > 12 and min(steps.values()) < 0.05:
-        faults.append({"problem": "asked for a walk or run, but the feet do not step", "part": ", ".join("foot_" + k for k, v in steps.items() if v < 0.05), "fix": "Animate hips and feet first, then the rest."})
-    if re.search(LEAPS, job, re.I) and steps and count > 12 and max(lows) <= ground + 0.03 * size:
-        faults.append({"problem": "asked for a jump, but the feet never leave the floor together", "part": "feet", "fix": "Animate hips and feet first, then the rest."})
-    return faults, {p: round(v * 100) for p, v in sorted(reach.items(), key=lambda x: -x[1])}
-
-
 # ---------------------------------------------------------------- Walks, runs, standing, starts and stops: plain numbers, no Maya calls
-def _peaks(v, apart):
-    out = []
-    for i in range(1, len(v) - 1):
-        if v[i] >= v[i - 1] and v[i] > v[i + 1]:
-            if out and i - out[-1] < apart:
-                if v[i] > v[out[-1]]:
-                    out[-1] = i
-            else:
-                out.append(i)
-    return out
-
-
-def _soften(v, r=2):
-    n = len(v)
-    return [sum(v[max(0, i - r):i + r + 1]) / len(v[max(0, i - r):i + r + 1]) for i in range(n)]
-
-
-def _middle(v):
-    s = sorted(v)
-    return s[len(s) // 2] if s else None
-
-
-def _gait(T, up, size, fps):
-    n = len(T["hips"])
-    flat = [i for i in range(3) if i != up]
-    # facing: along the thighs, turned a quarter; smoothed over about a stride
-    side = []
-    for k in range(n):
-        d = [T["thigh_L"][k][i] - T["thigh_R"][k][i] for i in flat]
-        side.append(d)
-    r = int(0.5 * fps)
-    side = list(zip(*[_soften([s[j] for s in side], r) for j in (0, 1)]))
-    side = [(a / ((a * a + b * b)**.5 or 1), b / ((a * a + b * b)**.5 or 1)) for a, b in side]      # points to the body's left
-    # front = left x up
-    front = [(b, -a) for a, b in side] if up == 2 else [(-b, a) for a, b in side]
-    def rel(p, k, axis, ref="hips"): return sum((T[p][k][i] - T[ref][k][i]) * axis[k][j] for j, i in enumerate(flat))
-    F = {s: [rel("foot_" + s, k, front) for k in range(n)] for s in "LR"}
-    hips = [T["hips"][k][up] for k in range(n)]
-    apart = max(3, int(0.35 * fps))
-    hits = []
-    for s in "LR":
-        f = _soften(F[s], 1)
-        for i in _peaks(f, apart):
-            lo = min(f[max(0, i - int(1.2 * fps)):i + int(1.2 * fps)])
-            if f[i] - lo > 0.10 * size:
-                hits.append((i, s))
-    hits.sort()
-    steps = []
-    for (a, s), (b, t) in zip(hits, hits[1:]):
-        if s == t or not 0.15 * fps <= b - a <= 2.2 * fps:
-            continue
-        o = t
-        m = b - a
-        h = hips[a:b + 1]
-        e = {"a": a, "b": b, "lead": s, "n": m, "sec": m / fps, "len": (F[t][b] - F[s][b]) / size}
-        e["low"] = h.index(min(h)) / m
-        e["high"] = h.index(max(h)) / m
-        e["bob"] = (max(h) - min(h)) / size
-        mid = range(a + max(1, round(.3 * m)), a + max(2, round(.75 * m)) + 1)
-        sg = 1 if s == "L" else -1
-        def lat(p, k): return rel(p, k, side)
-        # how far the standing foot lies beside the hips in the middle, and at contact
-        e["foot_out"] = _middle([sg * lat("foot_" + s, k) for k in mid]) / size
-        e["speed"] = sum((T["hips"][b][i] - T["hips"][a][i]) * front[(a + b) // 2][j] for j, i in enumerate(flat)) / size / (m / fps)
-        e["yaw_h"] = sg * (rel("thigh_L", a, front) - rel("thigh_R", a, front)) / size
-        if "shoulder_L" in T:
-            e["yaw_s"] = sg * (rel("shoulder_L", a, front, "shoulder_R")) / size
-        e["swing_lift"] = (max(T["foot_" + t][k][up] for k in range(a, b + 1)) - min(T["foot_" + t][k][up] for k in range(max(0, a - m), b + 1))) / size
-        steps.append(e)
-    arms = {}
-    for s, o in ("LR", "RL"):
-        if "hand_" + s in T and "shoulder_" + s in T:
-            h = [rel("hand_" + s, k, front, "shoulder_" + s) for k in range(n)]
-            f = F[o]
-
-            def cor(x, y):
-                mx, my = sum(x) / n, sum(y) / n
-                sx = sum((a - mx)**2 for a in x)**.5
-                sy = sum((b - my)**2 for b in y)**.5
-                return sum((a - mx) * (b - my) for a, b in zip(x, y)) / ((sx * sy) or 1)
-            arms[s] = (cor(h, f), (sorted(h)[int(.95 * n) - 1] - sorted(h)[int(.05 * n)]) / size)
-    return steps, arms
-
-
-UNEVEN = r"limp|hurt|injur|wound|drag|drunk|stagger|zombie|langda|clumsy|tired|old"
-BOUNCY = r"bounc|sneak|creep|crouch|tiptoe|on toes|march|skip|wild|mickey|stealth"
-
-
-def _walk_faults(T, up, size, fps, job="", raw=False):
-    steps, arms = _gait(T, up, size, fps)
-    steps = steps[1:-1] if len(steps) >= 5 else steps
-    if len(steps) < 3:
-        return [], {"steps": len(steps)}
-    flat = [i for i in range(3) if i != up]
-    n = len(T["hips"])
-    def m(k): return _middle([e[k] for e in steps])
-    hips = [T["hips"][k][up] for k in range(n)]
-    ground = sorted(min(T[p][k][up] for p in ("foot_L", "foot_R")) for k in range(n))[n // 10]
-    c = s_ = 0.0
-    for e in steps:     # where in the step the hips are high: first wave of the height, without the slow drift
-        h = hips[e["a"]:e["b"] + 1]
-        N = len(h) - 1
-        h = [v - (h[0] + (h[-1] - h[0]) * i / N) for i, v in enumerate(h)][:N]
-        mean = sum(h) / N
-        c += sum((v - mean) * math.cos(2 * math.pi * i / N) for i, v in enumerate(h)) * 2 / N / size
-        s_ += sum((v - mean) * math.sin(2 * math.pi * i / N) for i, v in enumerate(h)) * 2 / N / size
-    c /= len(steps)
-    s_ /= len(steps)
-    amp = 2 * math.hypot(c, s_)
-    peak = (math.atan2(s_, c) / (2 * math.pi)) % 1
-    air = 0
-    for e in steps:
-        air += sum(1 for k in range(e["a"], e["b"]) if min(T["foot_L"][k][up], T["foot_R"][k][up]) > ground + 0.022 * size) / e["n"]
-    air /= len(steps)
-    # side shift of the hips between the two standing legs, against the line between
-
-    def lat(k, e):
-        d = [T["thigh_L"][k][i] - T["thigh_R"][k][i] for i in flat]
-        q = math.hypot(*d) or 1
-        return [x / q for x in d]
-    shift = []
-    for x, y, z in zip(steps, steps[1:], steps[2:]):
-        mids = [(e["a"] + e["b"]) // 2 for e in (x, y, z)]
-        ax = [sum(lat(k, None)[j] for k in range(y["a"], y["b"] + 1)) for j in (0, 1)]
-        q = math.hypot(*ax) or 1
-        p = [sum(T["hips"][k][i] * ax[j] / q for j, i in enumerate(flat)) for k in mids]
-        w = (mids[1] - mids[0]) / float(mids[2] - mids[0])
-        v = p[1] - (p[0] + (p[2] - p[0]) * w)
-        shift.append(v * (1 if y["lead"] == "L" else -1) / size / 2)
-    shift = _middle(shift)
-
-    def turn(a, b, k, ref=None):
-        d = [T[a][k][i] - T[b][k][i] for i in flat]
-        return math.atan2(d[1], d[0])
-    tw = []
-    if "shoulder_L" in T:
-        for k in range(steps[0]["a"], steps[-1]["b"] + 1):
-            v = turn("shoulder_L", "shoulder_R", k) - turn("thigh_L", "thigh_R", k)
-            tw.append(math.degrees((v + math.pi) % (2 * math.pi) - math.pi))
-    tw = sorted(tw)
-    twist = tw[int(.95 * len(tw)) - 1] - tw[int(.05 * len(tw))] if tw else None
-    tl = [e["n"] for e in steps if e["lead"] == "L"]
-    tr = [e["n"] for e in steps if e["lead"] == "R"]
-    un = abs(_middle(tl) - _middle(tr)) / (sum(tl + tr) / len(tl + tr)) if len(tl) > 1 and len(tr) > 1 else 0
-    M = dict(steps=len(steps), amp=amp, peak=peak, air=air, shift=shift, twist=twist, uneven=un, sec=m("sec"), len=m("len"),
-             speed=m("speed"), arm=max((a[1] for a in arms.values()), default=0), armcor=max((a[0] for a in arms.values()), default=0))
-    M["bob"] = m("bob")
-    out = []
-    job = job.lower()
-    limp = re.search(UNEVEN, job)
-    loose = re.search(BOUNCY, job)
-    run = bool(re.search(r"\b(run|jog|sprint|daud)", job)) or (not re.search(r"walk|march|sneak|chal|limp", job) and air > .25 and M["len"] > .35)
-    def add(p, part, fix): out.append({"problem": p, "part": part, "fix": fix})
-    if run:
-        if air < .01:
-            add("asked for a run, but one foot is always on the floor", "feet",
-                "A run has a moment with both feet off the floor between the steps: lift the hips a little and let the back foot leave earlier.")
-        elif amp > .012 and .30 < peak < .60:
-            add("run: hips go up and down at the wrong time", "hips", "In a run the hips are lowest in the middle of each step, with the foot under the body, and highest in the air.")
-    else:
-        if amp > .006 and (peak < .28 or peak > .955) and not loose and air < .35:
-            add("walk: hips go up and down at the wrong time", "hips",
-                "In a walk the hips are lowest just after the foot lands and highest about the middle of the step, when the other leg passes.")
-        if M["len"] > .2 and M["bob"] < .004:
-            add("walk: hips stay level, no weight", "hips", "Let the hips sink just after each contact and rise as the other leg passes, about 0.017 of the height in all.")
-        if amp > .06 and not loose:
-            add("walk: hips bounce too much", "hips", "A real walk goes up and down only about 0.014 to 0.021 of the height.")
-        if M["speed"] > 1.72 and air < .25:
-            add("walk: faster than a person can walk", "whole body", "More frames for each step or shorter steps, or make it a run.")
-        if abs(shift) < .002 and M["len"] > .2 and _side_range(T, flat, steps) < .007 * size:
-            add("walk: weight never moves over the standing foot", "hips", "Move the hips to the side of the standing foot in the middle of each step, about 0.012 of the height.")
-        elif shift < -.006 and len(steps) >= 6 and not limp and not loose:
-            add("walk: hips move away from the standing foot", "hips", "The hips go to the side of the foot that carries, not to the lifted one.")
-    if twist is not None and twist < 3.5 and M["len"] > .2:
-        add("stiff trunk: chest and hips turn as one block", "chest", "Turn the chest against the hips: 13 to 19 degrees from end to end in a normal walk.")
-    if arms and M["armcor"] < -.5 and M["arm"] > .08:
-        add("arms swing with the leg of the same side", "arms", "The left arm goes forward with the right leg: swap the arms, or move their keys by half a cycle.")
-    if un > .4 and len(steps) >= 5 and not limp and not loose and not re.search(r"start|stop|turn|search|careful", job):
-        add("left and right steps take a different time", "feet", "Give both steps the same number of frames, unless it is a limp.")
-    return out, M
-
-
-def _side_range(T, flat, steps):
-    a, b = steps[0]["a"], steps[-1]["b"]
-    ax = [sum(T["thigh_L"][k][i] - T["thigh_R"][k][i] for k in range(a, b + 1)) for i in flat]
-    q = math.hypot(*ax) or 1
-    v = [sum(T["hips"][k][i] * ax[j] / q for j, i in enumerate(flat)) for k in range(a, b + 1)]
-    N = len(v) - 1
-    v = [x - (v[0] + (v[-1] - v[0]) * i / N) for i, x in enumerate(v)]
-    return max(v) - min(v)
-
-
-STAND = r"\b(idle|wait|waiting|stand|standing|breath|breathing|bored|loiter|khada)"
-
-
-def _still_runs(T, up, size, fps):
-    """Frames where a foot is on its way."""
-    out = {}
-    for s in "LR":
-        p = "toe_" + s if "toe_" + s in T else "foot_" + s
-        v = [0.0] + [sum((a - b)**2 for a, b in zip(x, y))**.5 * fps / size for x, y in zip(T[p], T[p][1:])]
-        v = _soften(v, 1)
-        out[s] = [x > .17 for x in v]          # faster than about 30 cm a second
-    return out
-
-
-def _stand_faults(T, up, size, fps, frames, job="", loop=False):
-    n = len(T["hips"])
-    out = []
-    flat = [i for i in range(3) if i != up]
-    def add(p, part, fr, fix, page): return out.append((p, part, fr, fix, page))
-    if n < 20:
-        return out
-    go = _still_runs(T, up, size, fps)
-    moving = [a or b for a, b in zip(go["L"], go["R"])]
-    def span(p, ref=None): return max(max(v) - min(v) for v in zip(*[[a - b for a, b in zip(x, y)] for x, y in zip(T[p], T[ref])] if ref else T[p])) / size
-    def travel(a, b): return sum((T["hips"][b][i] - T["hips"][a][i])**2 for i in flat)**.5 / size
-    if re.search(STAND, job, re.I) and not any(moving) and n >= 1.5 * fps:
-        if span("hips") < .0008 and ("chest" not in T or span("chest") < .0012) and ("head" not in T or span("head") < .0015):
-            add("frozen: nothing moves", "whole body", None,
-                "Nobody stands dead still: breath from the ribs, hips 0.006 to 0.009 of the height of slow uneven sway, head a little more, hands late.", "idles")
-        else:
-            h = [p for p in ("hand_L", "hand_R") if p in T and span(p) < .0015]
-            if h:
-                add("hands are dead still while the body lives", ", ".join(h), None, "Let the hands follow the chest, small and 2 to 4 frames late, not both the same.", "idles")
-            if "chest" in T and "head" in T and span("hips") > .006 and span("chest", "hips") < .0012 and span("head", "hips") < .0012:
-                add("hips, chest and head sway as one block", "hips, chest, head", None,
-                    "The sway starts at the ankles: the head travels more than the hips and later, the chest breathes on its own time.", "idles")
-        if loop and span("hips") > .17:
-            add("the sway is too large for a loop", "hips", None, "Keep the base loop small. A step to the other leg belongs in its own clip.", "idles")
-        w = [T["hips"][k] for k in range(n)]
-        for ax in range(3):   # how fast it swings: turns of the slow path
-            v = _soften([p[ax] for p in w], 2)
-            big = max(v) - min(v)
-            if big < .006 * size:
-                continue
-            turns = []
-            last = v[0]
-            d = 0
-            for k, x in enumerate(v):
-                if d >= 0 and x > last or d <= 0 and x < last:
-                    if d == 0:
-                        d = 1 if x > last else -1
-                    last = x
-                    ls = k
-                elif abs(x - last) > .4 * big:
-                    turns.append(ls)
-                    d = -d
-                    last = x
-                    ls = k
-            if len(turns) >= 4 and _middle([b - a for a, b in zip(turns, turns[1:])]) < .45 * fps:
-                add("sways too quickly", "hips", None, "Real sway takes 2 seconds and more from side to side, uneven.", "idles")
-                break
-    # from standing to moving, and back. A foot must rest first, then really travel
-    first = next((k for k, m in enumerate(moving) if m), None)
-    if first is not None and first >= .25 * fps and not loop:
-        end = min(n - 1, first + int(1.2 * fps))
-        base = max(0, first - int(.8 * fps))
-        if travel(first, end) > .25 and first + int(.5 * fps) < n and travel(base, first) < .004:
-            add("the foot lifts before the hips have moved", "hips", [frames[max(0, first - 3)], frames[first]],
-                "Move the hips over the standing leg and forward 6 to 15 frames before the foot leaves the floor.", "transitions")
-    last = next((k for k in range(n - 1, -1, -1) if moving[k]), None)
-    if last is not None and n - 1 - last >= .5 * fps and not loop:
-        before = max(0, last - int(1.2 * fps))
-        q = min(n - 1, last + int(.8 * fps))
-        if travel(before, last) > .25 and sum((T["hips"][k][i] - T["hips"][k - 1][i])**2 for k in (last,) for i in flat)**.5 * fps / size >= 0:
-            reach = max(travel(last + 1, k) for k in range(last + 1, q + 1))
-            up_ = [T["hips"][k][up] for k in range(last + 1, q + 1)]
-            if reach < .004 and (max(up_) - min(up_)) / size < .003:
-                add("the body stops on the frame the last foot lands", "hips", [frames[last], frames[min(
-                    n - 1, last + 4)]], "Let the hips go on for 12 to 17 frames after the last foot stands, forward and back; chest, head and arms later.", "transitions")
-    return out
 
 
 def _fps():
     return om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit())
 
 
-def _moving_or_standing(frames, tracks, up, size, fps, job, loop=False):
-    """The checks that fit what the feet really do. Returns the faults and the craft page with the right numbers."""
-    need = ("hips", "thigh_L", "thigh_R", "foot_L", "foot_R")
-    found, page = [], None
-    if not all(p in tracks for p in need):
-        return found, page
-    for problem, part, at, fix, where in _stand_faults(tracks, up, size, fps, frames, job, loop):
-        found.append(dict({"problem": problem, "part": part, "fix": fix}, **({"frames": _ranges([int(f) for f in at])} if at else {})))
-        page = page or where
-    walk, asked = tracks, bool(re.search(WALKS, job, re.I))
-    if loop and asked:  # one closed cycle, laid end to end
-        flat = [i for i in range(3) if i != up]
-        first, last = tracks["hips"][0], tracks["hips"][-1]
-        go = [last[i] - first[i] if i in flat else 0.0 for i in range(3)]
-        walk = {p: [[x + go[i] * turn for i, x in enumerate(spot)] for turn in range(4) for spot in t[:-1]] for p, t in tracks.items()}
-    if asked and not re.search(r"\b(dog|cat|horse|wolf|lion|tiger|bear|dragon|creature|animal|spider|insect|monster|stairs?|climb|crawl|swim|jump|turn|start|stop|idle)", job, re.I):
-        steps = _walk_faults(walk, up, size, fps, job)[0]
-        if steps:
-            page = page or "walk_run"
-        found += steps
-    return found, page
-
-
-def _runs(numbers):
-    """1 2 3 7 8 -> [[1, 2, 3], [7, 8]]"""
-    out = []
-    for n in numbers:
-        if out and n - out[-1][-1] <= 1.0001:
-            out[-1].append(n)
-        else:
-            out.append([n])
-    return out
-
-
-def _free_hand_frames(frames, hand, others, floor, up, size, in_ik):
-    """Frames where the hand is moved by IK although it touches nothing: away from the floor and from the
-    body parts in others, and moving. A hand that stands still may be holding on to something, so it is left out."""
-    free = []
-    for i, f in enumerate(frames):
-        a, b = max(0, i - 1), min(len(frames) - 1, i + 1)
-        speed = _gap(hand[a], hand[b]) / max(frames[b] - frames[a], 1e-6)
-        if in_ik[i] and speed > 0.002 * size and hand[i][up] > floor + 0.07 * size and all(_gap(hand[i], o[i]) > 0.13 * size for o in others):
-            free.append(f)
-    return free
-
-
-def _free_hands(who, frames, tracks, up, size):
-    """AdvancedSkeleton: hands left in IK while they touch nothing, for more than a third of a second."""
-    if who["type"] != "AdvancedSkeleton" or not size:
-        return []
-    names, found = {_short(c): c for c in who["controls"]}, []
-    floor = min(p[up] for k in tracks if k.startswith(("foot", "toe")) for p in tracks[k])
-    for side in "LR":
-        switch, hand, control = names.get("FKIKArm_" + side), tracks.get("hand_" + side), names.get("IKArm_" + side)
-        if not switch or not hand or not control or cmds.listConnections(control, source=True, destination=False, type="constraint"):
-            continue  # tied to a prop: that is contact
-        in_ik = [cmds.getAttr(switch + ".FKIKBlend", time=f) >= 9.99 for f in frames]
-        others = [tracks[k] for k in tracks if k != "hand_" + side and not k.startswith(("foot", "toe"))]
-        runs = [x for x in _runs([i for i, f in enumerate(frames) if f in set(_free_hand_frames(frames, hand, others, floor, up, size, in_ik))]) if len(x) > _fps() / 3.0]
-        if runs:
-            found.append({"question": "hand in IK while it seems to touch nothing", "part": "hand_" + side, "frames": _ranges([frames[i] for x in runs for i in x]),
-                          "fix": "If it touches or holds nothing here, use FK: store the pose while IK is on, switch, put FK on it, elbow on its one bend axis, key. If it holds a prop, ground or person, IK is right."})
-    return found
-
-
-_paths = {}  # the way of every part in the last check: drawn as motion trails under the pictures
-
-
-# feeling or subject named in the job -> kind of shot. The first match counts, then what the body really does
-SHOT_WORDS = (
-    ("hands", r"\b(finger|fingers|hand pose|hand gesture|reload|picks? up|typing|namaste)\b"),
-    ("talk", r"\b(talk|talks|talking|dialogue|conversation|speak|speaks|speaking|argue|argues)\b"),
-    ("fear", r"\b(fear|afraid|scared|terrified|horror|hides|hiding|dar|dara)\b"),
-    ("sad", r"\b(sad|sadness|cry|cries|crying|alone|lonely|grief|defeated|beaten|dukhi|death|dies|dying)\b"),
-    ("threat", r"\b(angry|anger|threat|threatens|villain|menacing|evil|rage|gussa)\b"),
-    ("power", r"\b(power ?up|magic|spell|ultimate|transform|transforms|charge up|charges up|summon|summons)\b"),
-    ("aim", r"\b(aim|aims|aiming|shoot|shoots|shooting|rifle|pistol|gun|sniper|bow and arrow)\b"),
-    ("joy", r"\b(love|kiss|hug|happy|joy|laugh|laughs|laughing|romantic)\b"),
-    ("dance", r"\b(dance|dances|dancing|emote|celebrate|celebration|victory|taunt|naach|cheer)\b"),
-    ("think", r"\b(think|thinks|thinking|decide|decides|wonder|wonders|soch)\b"))
-# lens in mm, eye height and picture height as a share of the body height, angle (0 from the front, 90 from the side), move, why, other choice
-SHOTS = {
-    "hands": (85, 0.62, 0.3, 35, "still, or follows the hand 2 frames late", "small finger moves are lost in a full shot", "50 mm from the waist up, still"),
-    "talk": (65, 0.93, 0.42, 25, "still, tiny push during the key line", "the eyes carry it", "35 mm wide from the side, still"),
-    "fear": (50, 0.9, 0.55, 35, "very slow push, a little handheld", "the viewer gets as close as the danger", "85 mm through something in front, still"),
-    "sad": (50, 1.05, 1.25, 30, "still and long, or a slow pull out and up at the end", "empty room around him says alone", "85 mm on the face, still"),
-    "threat": (65, 0.7, 0.6, 15, "slow push from a little below, he comes nearer anyway", "low and slow gives him the power", "28 mm low and still, he walks up to it"),
-    "power": (28, 0.2, 1.3, 20, "slow push from low while it builds, back out as it breaks loose", "low and wide makes it bigger than him", "85 mm on the hands, then a wide"),
-    "aim": (50, 0.88, 0.6, 150, "over his shoulder, still, small kick on every shot", "we see what he aims at", "100 mm from the front along the barrel"),
-    "joy": (65, 0.8, 0.75, 30, "soft arc of 20 to 30 degrees", "a gentle circle feels warm", "50 mm, still, both sides of the body free"),
-    "think": (85, 0.95, 0.35, 20, "very slow push, ends on the decision", "the thought is in the eyes", "still: the eyes do it alone"),
-    "jump": (28, 0.12, 0, 50, "still and low, tilts up 3 frames late and drops with the landing, small hit there", "a camera that does not rise keeps the height", "50 mm from the side, still, whole arc in the picture"),
-    "strike": (35, 0.6, 0, 65, "still, small push of 3 percent into the hit and slowly back", "from three quarter side the reach and the pose stay readable", "over the shoulder of the one who is hit, 50 mm"),
-    "run": (28, 0.2, 0, 25, "low in front, drives back at his speed, small step bumps", "near and low makes it fast", "100 mm from the side, moves along, things rush past in front"),
-    "walk": (50, 0.65, 0, 55, "moves beside him at his speed, starts 4 frames late and stops 6 later", "the walk itself stays readable", "35 mm in front, he comes towards us"),
-    "dance": (40, 0.5, 0, 12, "still, full body; arc of 20 to 30 degrees only into the last pose, then hold", "feet and hands must stay in the picture", "push of 10 percent on the strongest accent"),
-    "idle": (50, 0.62, 0, 25, "still, or a drift of 2 to 3 percent over the whole loop", "he hardly moves, so a busy camera would pull the eye away", "slow arc of 10 degrees"),
-    "act": (40, 0.55, 0, 35, "still, full body", "everything he does stays readable", "slow push of 10 percent towards the strongest moment"),
-    "animal": (85, 0.8, 0, 65, "at its own shoulder height; moves along at its speed, or still when it stays", "from its own height it looks real, from ours like a toy", "35 mm low in front, drives back")}
-
-
-def _camera_idea(frames, tracks, up, size, fps, job="", four=False):
-    """Which camera fits this animation, from what the body does and what was asked. Only an idea: nothing is made or moved."""
-    hips = tracks.get("hips")
-    if not hips or not size or len(frames) < 8:
-        return None
-    flat, count = [i for i in range(3) if i != up], len(frames)
-    per = float(frames[1] - frames[0]) or 1.0
-    seconds = (frames[-1] - frames[0]) / max(fps, 1.0)
-    travel = _gap([hips[0][i] for i in flat], [hips[-1][i] for i in flat]) / size
-    feet = [tracks[p] for p in ("toe_L", "toe_R", "foot_L", "foot_R", "paw_L", "paw_R") if p in tracks]
-    air = []
-    if feet:
-        floors = [min(p[up] for p in t) for t in feet]
-        air = [i for i in range(count) if all(t[i][up] > low + 0.05 * size for t, low in zip(feet, floors))]
-    flights = [r for r in _runs(air) if len(r) * per >= 0.13 * fps] if air else []
-    best, quick = 0, 0.0  # the fastest hand or foot against the hips: the hit sits there
-    for part in ("hand_L", "hand_R", "foot_L", "foot_R"):
-        if part in tracks and not four:
-            way = [[a - b for a, b in zip(p, h)] for p, h in zip(tracks[part], hips)]
-            for i in range(1, count):
-                v = _gap(way[i], way[i - 1]) / per * fps / size
-                if v > quick:
-                    best, quick = i, v
-    pace = travel / max(seconds, 0.1)
-    named = next((k for k, words in SHOT_WORDS if re.search(words, job, re.I)), None)
-    fights = re.search(r"\b(punch|kick|attack|sword|slash|fight|hit|strike|combo|slam|maar)", job, re.I)
-    rise = (max(h[up] for h in hips) - sorted(h[up] for h in hips)[count // 2]) / size
-    moment = None
-    if four:
-        kind = "animal"
-    elif named and named not in ("dance", "joy"):
-        kind = named
-    elif flights and rise > 0.12 and (len(flights) == 1 or re.search(LEAPS, job, re.I)) and named != "dance":
-        kind = "jump"
-        moment = frames[min(max(flights, key=len)[-1] + 1, count - 1)]
-    elif fights or (quick > 4.5 and not named and pace < 1.0):
-        kind, moment = "strike", frames[best]
-    elif named:
-        kind = named
-    elif pace > 1.5 or re.search(r"\b(run|runs|running|sprint|sprints|jog|chase)\b", job, re.I):
-        kind = "run"
-    elif (travel > 0.6 and pace > 0.25) or re.search(r"\b(walk|walks|walking|sneak|march)\b", job, re.I):
-        kind = "walk"
-    elif re.search(r"\b(idle|breath|breathing|standing|waits|waiting)\b", job, re.I) or max(_gap(a, b) for a, b in zip(tracks.get("head", hips), tracks.get("head", hips)[1:])) / per * fps < 0.25 * size and quick < 0.8:
-        kind = "idle"
-    else:
-        kind = "act"
-    lens, eye, tall, angle, move, why, other = SHOTS[kind]
-    goes = kind in ("run", "walk", "animal") and travel > 0.3
-    centre = lambda i: hips[i] if goes else [sum(h[q] for h in hips) / count for q in range(3)]
-    spots = [[p[i][q] - centre(i)[q] for q in range(3)] for p in tracks.values() for i in range(count)]
-    low, high = min(p[up] + centre(0)[up] for p in spots) if not goes else min(p[i][up] for p in tracks.values() for i in range(count)), 0.0
-    high = max(p[i][up] for p in tracks.values() for i in range(count)) + 0.08 * size
-    wide = 2.0 * max(max(abs(p[q]) for q in flat) for p in spots) + 0.1 * size
-    seen = tall * size if tall else max(1.18 * (high - low), 1.15 * wide / 1.78)  # 16:9, everything stays inside
-    away = seen * lens / 20.25  # 36 x 20.25 mm picture
-    looks = []
-    for side in "LR":
-        if "foot_" + side in tracks and "toe_" + side in tracks:
-            looks += [[b[q] - a[q] for q in range(3)] for a, b in zip(tracks["foot_" + side], tracks["toe_" + side])]
-    if goes:
-        looks = [[hips[-1][q] - hips[0][q] for q in range(3)]]
-    elif four and "chest" in tracks:
-        looks = [[c[q] - h[q] for q in range(3)] for c, h in zip(tracks["chest"], hips)]
-    ahead = [sum(v[q] for v in looks) if q != up else 0.0 for q in range(3)] if looks else [0.0] * 3
-    long = sum(a * a for a in ahead) ** 0.5
-    if not long:
-        ahead, long = [0.0 if q != flat[1] else 1.0 for q in range(3)], 1.0
-    a, b = flat
-    turn = angle * 3.14159265 / 180.0
-    x, y = ahead[a] / long, ahead[b] / long
-    cos, sin = _cos_sin(turn)
-    aim = list(centre(0))
-    aim[up] = low + (eye * size if tall and kind not in ("sad", "power") else 0.5 * (high - low))
-    if kind == "hands" and quick:
-        part = max((p for p in ("hand_L", "hand_R") if p in tracks), key=lambda p: sum(_gap(m, n) for m, n in zip(tracks[p], tracks[p][1:])), default=None)
-        if part:
-            aim = list(tracks[part][best])
-    at = list(aim)
-    at[a], at[b], at[up] = aim[a] + away * (x * cos - y * sin), aim[b] + away * (x * sin + y * cos), low + eye * size
-    if kind == "hands":
-        at[up] = aim[up] + 0.05 * size
-    idea = {"camera": "%d mm, %s" % (lens, move), "why": why, "other_choice": other, "at": [round(v, 1) for v in at], "looks_at": [round(v, 1) for v in aim],
-            "goes_with_him": bool(goes), "frames": [frames[0], frames[-1]]}
-    if moment is not None:
-        idea["strongest_frame"] = moment
-    return idea
-
-
-def _cos_sin(angle):
-    import math
-    return math.cos(angle), math.sin(angle)
-
-
-def _offer_camera(idea):
-    """Said once for a job, when the animation is finished."""
-    if not idea or _job.get("camera_said") == (_job["task"] or "-"):
-        return None
-    _job["camera_said"] = _job["task"] or "-"
-    try:
-        own = [c for c in (cmds.listRelatives(cmds.ls(type="camera") or [], parent=True, fullPath=True) or [])
-               if _short(c) not in ("persp", "top", "front", "side", "bottom", "back", "left")]
-    except Exception:
-        own = []
-    if own:
-        idea = dict(idea, cameras_in_scene=[_short(c) for c in own[:4]])
-    return dict(idea, tell=("Offer this to the person in one short line at the end: move, lens, strongest frame, why, and ask if you should build it. Fit it to the shot if you know more (partner, prop, place, mood). "
-                            "Make no camera without a yes" + (", and never move the ones that are there." if own else ".") + " Skip it if they turned a camera down or said it is for the player camera."))
-
-
-FINGERS = ("index", "middle", "ring", "little")
-
-
-def _finger_chains(who):
-    """The finger bones of both hands, from the knuckle to the tip: {"L": {"index": [bones], ..., "thumb": [...], "wrist": bone}}."""
-    skinned = set(_skin_bones(["|" + who["top"].lstrip("|")]))
-    found = {"L": {}, "R": {}}
-    for path in cmds.ls("|" + who["top"].lstrip("|"), dag=True, type="joint", long=True) or []:
-        leaf = path.split("|")[-1]
-        if (leaf.rsplit(":", 1)[0] if ":" in leaf else "") != who["namespace"]:
-            continue
-        name = _short(path)
-        word = re.search(r"thumb|index|middle|ring|pinky|little", name, re.I)
-        side = _side(name)
-        if not word or side not in ("L", "R") or re.search(r"toe|foot|meta|cup|FKX|IKX|offset|extra|palm|carpal|twist", name, re.I):
-            continue
-        word = "little" if word.group(0).lower() == "pinky" else word.group(0).lower()
-        found[side].setdefault(word, []).append(path)
-    hands, body = {}, _body(who)
-    for side, fingers in found.items():
-        chains = {}
-        for word, paths in fingers.items():
-            if skinned and not any(p in skinned for p in paths):
-                continue
-            paths = sorted(paths, key=lambda p: p.count("|"))
-            line = [paths[0]]
-            for p in paths[1:]:
-                if p.startswith(line[-1] + "|"):
-                    line.append(p)
-            if len(line) >= 3:
-                chains[word] = line[-4:] if len(line) > 4 else line
-        if len([w for w in FINGERS if w in chains]) >= 3 and "hand_" + side in body:
-            chains["wrist"] = body["hand_" + side]
-            if "elbow_" + side in body:
-                chains["elbow"] = body["elbow_" + side]
-            hands[side] = chains
-    return hands
-
-
-def _unit(v):
-    long = sum(x * x for x in v) ** 0.5 or 1.0
-    return [x / long for x in v]
-
-
-def _cross(a, b):
-    return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
-
-
-def _angle(a, b):
-    import math
-    return math.degrees(math.acos(max(-1.0, min(1.0, sum(x * y for x, y in zip(_unit(a), _unit(b)))))))
-
-
-def _finger_faults(frames, hands, job="", fps=30.0):
-    """Hands from measured positions: bends the wrong way or sideways, a tip that bends alone, a stiff or frozen hand, a finger that a real hand cannot move alone.
-    hands: {side: [{"index": [points], ..., "wrist": point, "elbow": point} per frame]}. Angles come from the bones, so any rig works."""
-    faults, flat_on_purpose = [], re.search(r"\b(push|wall|floor|stop|salute|slap|chop|clap|namaste|pray|high ?five|wave|handstand|push ?up|crawl|swim|cartwheel|robot)", job, re.I)
-    minus = lambda a, b: [x - y for x, y in zip(a, b)]
-    for side, rows in sorted(hands.items()):
-        names = [w for w in FINGERS if w in rows[0]]
-        bends, sign = [], 0.0
-        for row in rows:
-            across, one = _unit(minus(row[names[0]][0], row[names[-1]][0])), {}
-            for w in names:
-                bones = [minus(b, a) for a, b in zip(row[w], row[w][1:])]
-                one[w] = []
-                for a, b in zip([minus(row[w][0], row["wrist"])] + bones, bones):
-                    size, axis = _angle(a, b), _unit(_cross(a, b))
-                    along = sum(x * y for x, y in zip(axis, across))
-                    one[w].append((size, along))
-                sign += sum(size * along for size, along in one[w][1:] if size > 12)
-            bends.append(one)
-        way = 1.0 if side == "R" else -1.0  # hands are mirror images, so the palm side is known
-        if sign * way < -25.0 * len(rows) * len(names):
-            way = -way  # left and right are named the other way round on this rig
-        curl = [{w: [size * (1 if along * way >= 0 else -1) for size, along in v] for w, v in one.items()} for one in bends]
-        hand, back, sideways, alone, tips = "hand_" + side, {}, {}, [], {}
-        for f, one, raw in zip(frames, curl, bends):
-            for w in names:
-                if one[w][1] < -14 or (len(one[w]) > 2 and one[w][2] < -28):
-                    back.setdefault(w, []).append(f)
-                if any(size > 35 and abs(along) < 0.6 for size, along in raw[w][1:]):
-                    sideways.setdefault(w, []).append(f)
-                if len(one[w]) > 2 and one[w][2] > 40 and one[w][2] > 1.5 * max(one[w][1], 1.0):
-                    tips.setdefault(w, []).append(f)
-            if len(names) == 4:
-                total = {w: sum(one[w][:2]) for w in names}
-                if total["ring"] - max(total["middle"], total["little"]) > 70 or min(total["middle"], total["little"]) - total["ring"] > 75:
-                    alone.append(f)
-        for table, problem, fix in ((back, "finger bent backwards at a joint that cannot", "Middle and tip joints bend one way only. Set that joint back to 0 or a small curl; bend back only at the knuckle."),
-                                    (sideways, "finger bent sideways at a hinge joint", "Use only the curl axis on the middle and tip joints. Spread belongs to the knuckle."),
-                                    (tips, "finger tip bends more than the middle joint", "A free tip follows its middle joint at 0.5 to 0.7. Give the bend to the knuckle and the middle joint; right only when the tip presses on something.")):
-            if table:
-                faults.append({"problem": problem, "part": "%s %s" % (hand, ", ".join(sorted(table))), "frames": _ranges(sorted({f for v in table.values() for f in v})), "fix": fix})
-        if alone:
-            faults.append({"problem": "ring finger moves alone", "part": hand, "frames": _ranges(alone), "fix": "In a real hand the middle and little finger go along with it, a third to two thirds of the way."})
-        if "thumb" in rows[0] and not re.search(r"thumbs? ?up|like sign|gun|pistol|rifle|sword|grip|holds?\b|holding|hitch", job, re.I):
-            out = []
-            for f, row, one in zip(frames, rows, curl):
-                if all(sum(one[w][:2]) > 135 for w in names):
-                    spots = [[a + (b - a) * k for a, b in zip(row[w][1], row[w][2])] for w in names[:2] for k in (0.0, 0.5, 1.0)]
-                    if min(_gap(row["thumb"][-1], q) for q in spots) > 0.42 * _gap(row[names[0]][0], row["wrist"]):
-                        out.append(f)
-            held = [f for i, f in enumerate(frames) if f in out and (len(frames) < 3 or any(all(0 <= k < len(frames) and frames[k] in out for k in range(j, j + 3)) for j in (i - 2, i - 1, i)))]
-            out = held  # on its way in or out of the fist it may stand off for a moment
-            if out:
-                faults.append({"problem": "thumb sticks out of the fist", "part": hand, "frames": _ranges(out), "fix": "Lay it outside across the index and middle finger, turned from its base at the wrist. Straight up only for a thumbs up."})
-        shape = [sum(sum(abs(x) for x in one[w][:2]) for w in names) / len(names) for one in curl]
-        stiff = [f for f, one in zip(frames, curl) if all(abs(one[w][1]) < 9 and abs(one[w][0]) < 16 for w in names)]
-        if len(stiff) > 0.6 * len(frames) and not flat_on_purpose:
-            faults.append({"problem": "stiff flat hand: all fingers straight", "part": hand, "frames": _ranges(stiff),
-                           "fix": "A loose hand is never straight: about 27, 26, 10 degrees at the index, a little more towards the little finger. Flat only when it pushes, salutes or shows stop."})
-        way_gone = sum(_gap(a["wrist"], b["wrist"]) for a, b in zip(rows, rows[1:]))
-        long = _gap(rows[0][names[0]][0], rows[0]["wrist"]) or 1.0
-        if len(frames) > 2 and frames[-1] - frames[0] > 1.5 * fps and way_gone > 25 * long and max(shape) - min(shape) < 1.5 and not re.search(r"\b(hold|holds|holding|grip|sword|gun|rifle|pistol|fist|punch|walk|run|jog)", job, re.I):
-            faults.append({"problem": "fingers never move while the hand travels a lot", "part": hand, "frames": "%g-%g" % (frames[0], frames[-1]),
-                           "fix": "Fingers trail the wrist by 2 to 4 frames and open or close a little with it: wrist forward opens them, wrist back closes them. 5 to 15 degrees are enough."})
-        if "elbow" in rows[0]:
-            tight = []
-            for f, row, amount in zip(frames, rows, shape):
-                arm, palm = minus(row["wrist"], row["elbow"]), minus(row[names[len(names) // 2 - 1]][0], row["wrist"])
-                across = minus(row[names[0]][0], row[names[-1]][0])
-                bent = _angle(arm, palm) * (1 if sum(x * y for x, y in zip(_cross(arm, palm), across)) * way >= 0 else -1)
-                if amount > 135 and bent > 55:
-                    tight.append(f)
-            if tight:
-                faults.append({"problem": "tight fist on a wrist bent far forward: a real hand cannot do that", "part": hand, "frames": _ranges(tight),
-                               "fix": "Bring the wrist in line with the forearm or 20 to 30 degrees back, or open the fingers."})
-    return faults
-
-
-def _close_up(who, close):
-    """Four looks at a hand or the face, turned with the part itself: a function that gives them for the frame Maya shows now."""
-    body = _body(who)
-    minus = lambda a, b: [x - y for x, y in zip(a, b)]
-    if close in ("hand_L", "hand_R"):
-        chain = _finger_chains(who).get(close[-1])
-        if not chain:
-            raise ValueError("The finger bones of %s were not recognised, so there is no close picture of it." % close)
-        names = [w for w in FINGERS if w in chain]
-
-        def look():
-            wrist, first, last = _place(chain["wrist"]), _place(chain[names[0]][0]), _place(chain[names[-1]][0])
-            middle = [(a + b) / 2.0 for a, b in zip(first, last)]
-            along, long = _unit(minus(middle, wrist)), _gap(middle, wrist)
-            out = _unit(_cross(minus(first, last), along))  # out of one flat side of the hand
-            tips = [_place(chain[w][-1]) for w in names]
-            inside = sum(sum(a * b for a, b in zip(minus(t, middle), out)) for t in tips)
-            known = 1.0 if close[-1] == "R" else -1.0  # hands are mirror images, so the palm side is known
-            if inside * known < -1.2 * long:
-                known = -known  # named the other way round on this rig: fingers curl to the palm
-            palm = [known * x for x in out]
-            to_index = _unit(_cross(along, out) if sum(a * b for a, b in zip(_cross(along, out), minus(first, last))) >= 0 else _cross(out, along))
-            centre = [m + 0.45 * long * a for m, a in zip(middle, along)]
-            wide = 3.1 * long
-            return [("back of hand", centre, [-x for x in palm], along, wide, 0.3), ("palm", centre, palm, along, wide, 0.36),
-                    ("thumb side", centre, to_index, along, wide, 0.36), ("finger tips", centre, along, [-x for x in palm], wide * 0.8, 0.65)]
-        return look
-    if "head" not in body:
-        raise ValueError("The head was not recognised, so there is no close picture of the face.")
-    eyes = {}
-    for path in cmds.ls("|" + who["top"].lstrip("|"), dag=True, type="joint", long=True) or []:
-        if re.search(r"^(eye|eyeball)(_?[LR]|joint|jnt|\d|$)|(left|right)eye$|^eye_[lr]", _short(path), re.I) and _side(_short(path)) in ("L", "R"):
-            eyes.setdefault(_side(_short(path)), path)
-    up_axis = [0.0, 0.0, 1.0] if cmds.upAxis(query=True, axis=True) == "z" else [0.0, 1.0, 0.0]
-    whole = [_place(p) for p in body.values()]
-    tall = max(sum(a * b for a, b in zip(p, up_axis)) for p in whole) - min(sum(a * b for a, b in zip(p, up_axis)) for p in whole)
-
-    def look():
-        head = _place(body["head"])
-        if len(eyes) == 2:
-            left, right = _place(eyes["L"]), _place(eyes["R"])
-            middle, across = [(a + b) / 2.0 for a, b in zip(left, right)], _unit(minus(left, right))
-            rough = minus(middle, head)
-            up = _unit([r - sum(a * b for a, b in zip(rough, across)) * c for r, c in zip(rough, across)])
-            front = _unit(_cross(across, up_axis if abs(sum(a * b for a, b in zip(across, up_axis))) < 0.7 else up))
-            if sum(a * b for a, b in zip(front, rough)) < 0:
-                front = [-x for x in front]
-            up = _unit(_cross(front, across))
-            up = up if sum(a * b for a, b in zip(up, up_axis)) >= 0 else [-x for x in up]
-            wide = max(5.0 * _gap(left, right), 0.16 * tall)
-            centre = [m - 0.09 * wide * u for m, u in zip(middle, up)]
-        else:
-            front, across, up, wide = ([0.0, -1.0, 0.0] if up_axis[2] else [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0], up_axis, 0.2 * tall
-            centre = [h + 0.05 * tall * u for h, u in zip(head, up)]
-        half = _unit([f + 0.9 * a for f, a in zip(front, across)])
-        return [("face front", centre, front, up, wide, 0.7), ("three quarter", centre, half, up, wide, 0.7), ("left side", centre, across, up, wide, 0.7), ("right side", centre, [-x for x in across], up, wide, 0.7)]
-    return look
-
-
 # ---------------------------------------------------------------- Know the rig before posing it, and see where skin goes through skin
-_known, _solid = {}, {}  # what was learned about each character, until Maya closes
-HAND_SLIDERS = re.compile(r"curl|fist|spread|splay|grip|clench|cup|relax|finger|thumb|index|middle|ring(?!s)|pinky|little", re.I)
-FACE_WORDS = re.compile(r"brow|lip|mouth|cheek|eyelid|lid_|blink|jaw|tongue|smile|nose|sneer|squint|face|viseme|phoneme", re.I)
-
-
-def _shown(shape):
-    path = shape
-    while path:
-        if not cmds.getAttr(path + ".visibility") or (cmds.getAttr(path + ".overrideEnabled") and not cmds.getAttr(path + ".overrideVisibility")):
-            return False
-        path = path.rsplit("|", 1)[0]
-    return True
-
-
-def _mesh_fn(shape):
-    return om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0))
-
-
-def _skin_parts(who):
-    """Every visible skin of the character, with the body part each point belongs to (by the bone that holds it most). Kept while the scene stays the same."""
-    top = "|" + who["top"].lstrip("|")
-    shapes = [s for s in cmds.ls(top, dag=True, type="mesh", long=True, noIntermediate=True) or [] if _shown(s)]
-    skins = [(s, (cmds.ls(cmds.listHistory(s, pruneDagObjects=True) or [], type="skinCluster") or [None])[0]) for s in shapes]
-    skins = [(s, k) for s, k in skins if k]
-    mark = (cmds.file(query=True, sceneName=True), who["name"], tuple(s for s, _ in skins), sum(cmds.polyEvaluate(s, vertex=True) for s, _ in skins))
-    if _solid.get("mark") == mark:
-        return _solid["meshes"]
-    body, name_of = _body(who), {}
-    for key, node in body.items():
-        base, _, side = key.partition("_")
-        part = {"head": "head", "chest": "torso", "hips": "torso", "shoulder": "upper_arm", "elbow": "forearm", "hand": "palm", "thigh": "thigh", "knee": "shin", "foot": "foot"}.get(base)
-        if part:
-            name_of[node] = part + ("_" + side if side else "")
-    for side, chains in _finger_chains(who).items():
-        for word, bones in chains.items():
-            if isinstance(bones, list):
-                for n, bone in enumerate(bones):
-                    name_of[bone] = "%s%d_%s" % (word, min(n + 1, 3), side)
-    meshes = []
-    if {"torso"} <= set(name_of.values()):
-        import maya.api.OpenMayaAnim as oma
-        for shape, skin in skins[:12]:
-            fn = oma.MFnSkinCluster(om.MSelectionList().add(skin).getDependNode(0))
-            joints = [p.fullPathName() for p in fn.influenceObjects()]
-            count = cmds.polyEvaluate(shape, vertex=True)
-            if count * len(joints) > 12000000 or count < 8:
-                continue
-            part_of = []
-            for joint in joints:
-                path = joint
-                while path and path not in name_of:
-                    path = path.rsplit("|", 1)[0]
-                part_of.append(name_of.get(path, "torso"))
-            weights, wide = fn.getWeights(om.MSelectionList().add(shape).getDagPath(0), om.MObject())
-            weights = list(weights)
-            parts = []
-            for v in range(count):
-                row = weights[v * wide:(v + 1) * wide]
-                parts.append(part_of[row.index(max(row))])
-            meshes.append({"shape": shape, "parts": parts})
-    _solid.clear()
-    _solid.update(mark=mark, meshes=meshes)
-    return meshes
-
-
-def _joined(a, b):
-    """Parts that touch by nature: neighbours along a limb, the roots of the fingers, the same finger."""
-    if a == b:
-        return True
-    pa, _, sa = a.rpartition("_") if a[-2:] in ("_L", "_R") else (a, "", "")
-    pb, _, sb = b.rpartition("_") if b[-2:] in ("_L", "_R") else (b, "", "")
-    if sa and sb and sa != sb:
-        return {pa, pb} == {"thigh"}
-    pair = {pa, pb}
-    if pair in ({"palm", "forearm"}, {"forearm", "upper_arm"}, {"upper_arm", "torso"}, {"torso", "head"}, {"torso", "thigh"}, {"thigh", "shin"}, {"shin", "foot"}, {"palm", "thumb2"}, {"index1", "thumb2"}):
-        return True
-    fa, fb = re.match(r"([a-z]+)([123])$", pa), re.match(r"([a-z]+)([123])$", pb)
-    if fa and fb:
-        return fa.group(1) == fb.group(1) or (fa.group(2) == "1" and fb.group(2) == "1") or {fa.group(0), fb.group(0)} in ({"thumb1", "index2"},)
-    one = fa or fb
-    return bool(one and "palm" in pair and one.group(2) == "1") or bool(one and "forearm" in pair and one.group(2) == "1")
-
-
-def _touch_limit(a, b, size):
-    """How deep soft skin may press in before it looks wrong."""
-    fingers = [bool(re.match(r"(thumb|index|middle|ring|little)\d", p)) for p in (a, b)]
-    return size * (0.0045 if any(p.startswith("thumb") for p in (a, b)) else 0.003 if any(fingers) else 0.005)
-
-
-def _props_near(who, spots, room):
-    """Visible models that do not belong to this character and are close to these points. Rooms, sky domes and very dense ones are left out."""
-    top, near = who["top"].lstrip("|"), []
-    low, high = [min(p[i] for p in spots) - room for i in range(3)], [max(p[i] for p in spots) + room for i in range(3)]
-    for shape in cmds.ls(type="mesh", long=True, noIntermediate=True) or []:
-        if shape.split("|")[1] == top or len(near) >= 8:
-            continue
-        try:
-            box = cmds.exactWorldBoundingBox(shape)
-            if any(box[i] > high[i] or box[i + 3] < low[i] for i in range(3)) or all(box[i] < low[i] - 4 * room and box[i + 3] > high[i] + 4 * room for i in range(3)):
-                continue
-            if cmds.polyEvaluate(shape, face=True) <= 60000 and _shown(shape):
-                near.append(shape)
-        except Exception:
-            continue
-    return near
-
-
-def _through(who, size, only=None, props=True, soft=1.0):
-    """On the frame Maya shows now: which parts of the skin are inside another part, another model or a prop, how deep, and which way is out.
-    Counts how often a line from the skin leaves and enters closed skin, so touching and lying close are fine. Read only."""
-    meshes = _skin_parts(who)
-    if not meshes or not size:
-        return []
-    solids, samples = [], []
-    for entry in meshes:
-        fn = _mesh_fn(entry["shape"])
-        fn.freeCachedIntersectionAccelerator()
-        solids.append((fn, fn.autoUniformGridParams(), entry["parts"], None))
-        points, by = fn.getPoints(om.MSpace.kWorld), {}
-        if len(points) != len(entry["parts"]):
-            continue
-        for v, part in enumerate(entry["parts"]):
-            if re.match(r"(palm|forearm|shin|foot|thumb[23]|index[23]|middle[23]|ring[23]|little[23])", part) and (not only or re.search(only, part)):
-                by.setdefault(part, []).append(v)
-        for part, ids in by.items():
-            step = max(1, len(ids) // (44 if part[:4] in ("palm", "fore", "shin", "foot") else 26))
-            normals = fn
-            for v in ids[::step]:
-                samples.append((part, points[v], normals.getVertexNormal(v, False, om.MSpace.kWorld)))
-    if not samples:
-        return []
-    if props:
-        hands = [p for part, p, _ in samples if not re.match(r"shin|foot|forearm", part)]
-        for shape in _props_near(who, hands, 0.02 * size) if hands else []:
-            try:
-                fn = _mesh_fn(shape)
-                fn.freeCachedIntersectionAccelerator()
-                solids.append((fn, fn.autoUniformGridParams(), None, shape.split("|")[-2]))
-            except Exception:
-                pass
-    reach, skin, found = 0.6 * size, 1e-4 * size, {}
-
-    def leaves(fn, grid, start, way):
-        """The first face where the line leaves something it did not enter before, and how far that is."""
-        hits = fn.allIntersections(om.MFloatPoint(start), om.MFloatVector(way), om.MSpace.kWorld, reach, False, accelParams=grid, sortHits=True)
-        if not hits or not len(hits[2]):
-            return None
-        inside = 0
-        for far, face in sorted(zip(hits[1], hits[2])):
-            inside += 1 if fn.getPolygonNormal(face, om.MSpace.kWorld) * way < 0 else -1
-            if inside < 0:
-                return far, face
-        return None
-    for part, point, normal in samples:
-        start = om.MPoint(point) + om.MVector(normal) * skin
-        for fn, grid, parts, prop in solids:
-            out = leaves(fn, grid, start, om.MVector(normal))
-            if not out:
-                continue
-            if not parts and re.match(r"shin|foot|forearm", part):
-                continue
-            best, agree = None, 0  # really inside when nearly every way leads out; the shortest one tells how deep and out of what
-            for way in [om.MVector(normal)] + [om.MVector(*w) for w in ((1, .1, .05), (-1, .1, .05), (.05, 1, .1), (.05, -1, .1), (.1, .05, 1), (.1, .05, -1))]:
-                way.normalize()
-                gone = leaves(fn, grid, start, way)
-                if gone:
-                    agree += 1
-                    if best is None or gone[0] < best[0]:
-                        best = (gone[0], way, gone[1])
-            if agree < 6:
-                continue
-            into = parts[fn.getPolygonVertices(best[2])[0]] if parts else "prop " + prop
-            if parts and _joined(part, into):
-                continue
-            entry = found.setdefault((part, into), {"depth": 0.0, "out": [0.0, 0.0, 0.0], "points": 0})
-            entry["points"] += 1
-            entry["out"] = [o + w * best[0] for o, w in zip(entry["out"], (best[1].x, best[1].y, best[1].z))]
-            entry["depth"] = max(entry["depth"], best[0])
-    for fn, _, _, _ in solids:
-        fn.freeCachedIntersectionAccelerator()
-    return [{"part": a, "into": b, "depth": e["depth"], "out": _unit(e["out"]), "points": e["points"]} for (a, b), e in found.items() if e["depth"] > _touch_limit(a, b, size) * (1.0 if b.startswith("prop ") else soft) and e["points"] > 1]
-
-
-def _solve3(columns, want):
-    """Three small turns that together give the wanted move (damped, so nothing explodes)."""
-    keep = 0.02 * max(sum(x * x for x in c) for c in columns) + 1e-9
-    m = [[sum(columns[i][k] * columns[j][k] for k in range(3)) + (keep if i == j else 0) for j in range(3)] + [sum(columns[i][k] * want[k] for k in range(3))] for i in range(3)]
-    for i in range(3):
-        pivot = m[i][i] or 1e-9
-        m[i] = [x / pivot for x in m[i]]
-        for j in range(3):
-            if j != i:
-                m[j] = [x - m[j][i] * y for x, y in zip(m[j], m[i])]
-    return [m[i][3] for i in range(3)]
-
-
-def _free_plug(plug):
-    try:
-        return cmds.getAttr(plug, settable=True) or bool(cmds.listConnections(plug, source=True, destination=False, type="animCurve"))
-    except Exception:
-        return False
-
-
-def _nudged(plug, by, read):
-    """What changes when this plug goes up by a little. Put back at once."""
-    was = cmds.getAttr(plug)
-    before = read()
-    cmds.setAttr(plug, was + by)
-    try:
-        return before, read()
-    finally:
-        cmds.setAttr(plug, was)
-
-
-def _way_out(who, item, size):
-    """How to turn the arm or leg so this part comes out, from what the controls of this rig really do on this frame."""
-    side = item["part"][-1]
-    if side not in "LR":
-        return None
-    arm = not re.match(r"shin|foot", item["part"])
-    roles, body = _roles(who)[0], _body(who)
-    ends = [("hand_" if arm else "foot_") + side] + ([("elbow_" if arm else "knee_") + side] if re.match(r"forearm|shin", item["part"]) else [])
-    if any(e not in body for e in ends):
-        return None
-    spot = lambda: [sum(p) / len(ends) for p in zip(*[_place(body[e]) for e in ends])]  # a forearm moves by its middle
-    limb = r"^(palm|forearm|thumb|index|middle|ring|little).*_%s$" % side if arm else r"^(shin|foot)_%s$" % side
-    for role, attrs, by, most in (("fk_upper_arm_" if arm else "fk_upper_leg_", ("rotateX", "rotateY", "rotateZ"), 4.0, 45.0), ("ik_hand_" if arm else "ik_foot_", ("translateX", "translateY", "translateZ"), 0.01 * size, 0.3 * size)):
-        control = roles.get(role + side)
-        if not control:
-            continue
-        plugs = ["%s.%s" % (control, a) for a in attrs]
-        free = [_free_plug(p) for p in plugs]
-        start, now, clean = [cmds.getAttr(p) for p in plugs], item, False
-        try:
-            for _ in range(4):  # turn, look again, turn a little more
-                columns = []
-                for plug, ok in zip(plugs, free):
-                    a, b = _nudged(plug, by, spot) if ok else ((0, 0, 0), (0, 0, 0))
-                    columns.append([(y - x) / by for x, y in zip(a, b)])
-                if max(_gap(c, (0, 0, 0)) for c in columns) * by < 0.002 * size:
-                    break  # this side of the switch does nothing now
-                for plug, ok, x in zip(plugs, free, _solve3(columns, [o * (now["depth"] + 0.004 * size) for o in now["out"]])):
-                    if ok:
-                        cmds.setAttr(plug, cmds.getAttr(plug) + x)
-                left = [i for i in _through(who, size, only=limb) if i["into"] == item["into"]]
-                if not left:
-                    clean = True
-                    break
-                now = max(left, key=lambda i: i["depth"])
-            if not clean and role.startswith("fk_"):  # the straight way did not do it: feel for it, elbow or knee included
-                hinge = _known.get(who["name"], {}).get("limbs", {}).get(("elbow_" if arm else "knee_") + side)
-                if hinge and hinge["plug"] not in plugs:
-                    plugs, free, start = plugs + [hinge["plug"]], free + [True], start + [cmds.getAttr(hinge["plug"])]
-                for plug, ok, v in zip(plugs, free, start):
-                    if ok:
-                        cmds.setAttr(plug, v)
-
-                def bad():
-                    here = _through(who, size, only=limb, props=item["into"].startswith("prop "))
-                    turned = sum(abs(cmds.getAttr(p) - v) for p, v in zip(plugs, start))
-                    return sum(i["depth"] * i["points"] for i in here) / (0.01 * size) + 0.02 * turned, not here
-                (score, clean), step, tries = bad(), 20.0, 0
-                while step > 4 and not clean and tries < 26:
-                    options = []
-                    for plug, ok in zip(plugs, free):
-                        for d in (step, -step) if ok else ():
-                            was = cmds.getAttr(plug)
-                            cmds.setAttr(plug, was + d)
-                            options.append(bad() + (plug, was + d))
-                            cmds.setAttr(plug, was)
-                            tries += 1
-                    best = min(options, key=lambda o: o[0])
-                    if best[0] < score - 1e-6:
-                        cmds.setAttr(best[2], best[3])
-                        score, clean = best[0], best[1]
-                    else:
-                        step /= 2.0
-            add = [cmds.getAttr(p) - v for p, v in zip(plugs, start)]
-        finally:
-            for plug, ok, v in zip(plugs, free, start):
-                if ok:
-                    cmds.setAttr(plug, v)
-        if max(abs(x) for x in add) < 0.05:
-            continue
-        if max(abs(x) for x in add) > most:
-            return None
-        turn = {}
-        for plug, x in zip(plugs, add):
-            if abs(x) >= 0.1:
-                turn.setdefault(_short(plug.rsplit(".", 1)[0]), {})[plug.rsplit(".", 1)[1]] = round(x, 1)
-        return {"add": turn, "tried": "clean with these values" if clean else "better, not yet clean: look at it and move the arm or leg further"}
-    return None
-
-
-def _skin_faults(who, frames, size, doubt=(), seconds=6.0):
-    """The faults of _through over an animation: evenly spread frames and those another check was not sure about."""
-    count = len(frames)
-    picks = sorted({int(round(i * (count - 1) / 23.0)) for i in range(24)} if count > 24 else set(range(count)))
-    unsure = [frames.index(f) for f in doubt if f in frames]
-    picks = sorted(set(picks) | set(unsure[::max(1, len(unsure) // 12)]), key=lambda i: (i not in unsure, i % 3 != 0, i))
-    began, seen, looked = time.time(), {}, []
-    with _auto_key_off(), _visit_frames():
-        for i in picks:
-            if time.time() - began > seconds:
-                break
-            cmds.currentTime(frames[i])
-            looked.append(frames[i])
-            for item in _through(who, size):
-                own = re.match(r"(palm|thumb|index|middle|ring|little)", item["into"]) and item["into"][-1] == item["part"][-1]
-                key = (re.sub(r"\d", "", item["part"]) if own else re.sub(r"^(palm|thumb\d|index\d|middle\d|ring\d|little\d)", "hand", item["part"]), re.sub(r"\d(?=_[LR]$)", "", item["into"]) if not item["into"].startswith("prop ") else item["into"])
-                old = seen.setdefault(key, {"frames": set(), "worst": None})
-                old["frames"].add(frames[i])
-                if not old["worst"] or item["depth"] > old["worst"][1]["depth"]:
-                    old["worst"] = (frames[i], item)
-        faults = []
-        for (part, into), hit in sorted(seen.items(), key=lambda x: -x[1]["worst"][1]["depth"])[:8]:
-            frame, item = hit["worst"]
-            inner = re.match(r"(thumb|index|middle|ring|little)_", part) and re.match(r"(thumb|index|middle|ring|little|palm)", into)
-            if inner and item["depth"] < 0.012 * size and (item["depth"] < 0.009 * size or len(hit["frames"]) < 3):
-                continue  # soft fingers press into each other, and brush past on their way
-            entry = {"problem": "skin goes through: %s is inside %s" % (part, into), "part": part, "frames": _ranges(sorted(hit["frames"])), "worst_frame": frame,
-                     "deep": round(item["depth"], 2), "way_out": [round(x, 2) for x in item["out"]]}
-            finger = re.match(r"(thumb|index|middle|ring|little)", part)  # only inside its own hand
-            if finger and re.match(r"(thumb|index|middle|ring|little|palm)", into) and into[-1] == part[-1]:
-                entry["fix"] = "Open the %s a few degrees at the middle joint, or run maya_pose_hand on that frame: it closes the hand only until skin touches skin." % finger.group(1)
-            else:
-                try:
-                    cmds.currentTime(frame)
-                    turn = _way_out(who, item, size)
-                except Exception:
-                    turn = None
-                if turn:
-                    entry["turn"] = turn
-                entry["fix"] = ("Add the values in turn to the keys near the worst frame, fade the change out over the 4 to 8 frames before and after, then check again. " if turn else
-                                "Move this part along way_out by a little more than deep, with the arm or leg control. ") + "Keep planted feet and wanted contacts."
-            faults.append(entry)
-    return faults, sorted(looked)
-
-
-def _hand_angles(chains, side, places=None):
-    """Knuckle, middle joint and tip of every finger in degrees, plus is curl to the palm. Left and right hands are mirror images, so the palm side is known."""
-    minus = lambda a, b: [x - y for x, y in zip(a, b)]
-    spots = {w: [_place(b) for b in v] if isinstance(v, list) else _place(v) for w, v in chains.items()}
-    names = [w for w in FINGERS if w in spots]
-    across = _unit(minus(spots[names[0]][0], spots[names[-1]][0]))
-    way, out = (1.0 if side == "R" else -1.0), {}
-    middle = [(a + b) / 2.0 for a, b in zip(spots[names[0]][0], spots[names[-1]][0])]
-    along = _unit(minus(middle, spots["wrist"]))
-    for w in names:
-        bones = [along] + [minus(b, a) for a, b in zip(spots[w], spots[w][1:])]
-        # only the part of the bend round the knuckle line counts as curl; the fan of the fingers does not
-        flat = [[x - sum(p * q for p, q in zip(b, across)) * c for x, c in zip(b, across)] for b in bones]
-        out[w] = [_angle(a, b) * (1 if sum(x * y for x, y in zip(_cross(a, b), across)) * way >= 0 else -1) for a, b in zip(flat, flat[1:])]
-    fan = _angle(minus(spots[names[0]][1], spots[names[0]][0]), minus(spots[names[-1]][1], spots[names[-1]][0]))
-    return out, fan
-
-
-def _roundness(who, joints):
-    """How full the skin is round these joints: mean distance of the nearest skin points. A function that measures it again later."""
-    sets = {}
-    for shape in [m["shape"] for m in _skin_parts(who)]:
-        points = _mesh_fn(shape).getPoints(om.MSpace.kWorld)
-        for name, (joint, reach) in joints.items():
-            centre = om.MPoint(*_place(joint))
-            near = sorted((points[v].distanceTo(centre), v) for v in range(len(points)) if abs(points[v].x - centre.x) < reach and abs(points[v].y - centre.y) < reach and abs(points[v].z - centre.z) < reach)
-            sets.setdefault(name, []).append((shape, [v for d, v in near if d < reach][:60]))
-
-    def measure():
-        clouds, out = {}, {}
-        for name, rows in sets.items():
-            centre, total, n = om.MPoint(*_place(joints[name][0])), 0.0, 0
-            for shape, ids in rows:
-                if shape not in clouds:
-                    clouds[shape] = _mesh_fn(shape).getPoints(om.MSpace.kWorld)
-                total += sum(clouds[shape][v].distanceTo(centre) for v in ids)
-                n += len(ids)
-            if n >= 6:
-                out[name] = total / n
-        return out
-    return measure
-
-
-def _shapes_of(who):
-    """Blend shapes of the visible meshes and which control moves each of them."""
-    controls, moved, own, loose = set(who["controls"]), {}, 0, []
-    for shape in [s for s in cmds.ls("|" + who["top"].lstrip("|"), dag=True, type="mesh", long=True, noIntermediate=True) or [] if _shown(s)][:20]:
-        for blend in cmds.ls(cmds.listHistory(shape, pruneDagObjects=True) or [], type="blendShape") or []:
-            pairs = cmds.aliasAttr(blend, query=True) or []
-            for target, weight in list(zip(pairs[::2], pairs[1::2]))[:120]:
-                if not weight.startswith("weight["):
-                    continue
-                queue, seen, hit, bone = [("%s.%s" % (blend, weight), 0)], set(), None, False
-                while queue and not hit and len(seen) < 60:
-                    plug, level = queue.pop(0)
-                    for src in cmds.listConnections(plug, source=True, destination=False, plugs=True, skipConversionNodes=True) or []:
-                        node = src.split(".")[0]
-                        long_name = (cmds.ls(node, long=True) or [node])[0]
-                        if long_name in controls:
-                            hit = "%s.%s" % (_short(long_name), src.split(".", 1)[1])
-                            break
-                        bone = bone or cmds.nodeType(node) == "joint"
-                        if node not in seen and level < 8 and cmds.nodeType(node) not in ("joint", "transform", "mesh"):
-                            seen.add(node)
-                            queue.append((node, level + 1))
-                if hit:
-                    moved.setdefault(hit, []).append(target)
-                elif bone or seen:
-                    own += 1
-                else:
-                    loose.append("%s.%s" % (blend, target))
-    return moved, own, loose
-
-
-def _know_rig(who, again=False):
-    """Try every hand and limb control once, a little, and see what this rig really does: which attribute bends what and to which side, sliders, blend shapes,
-    and how far each joint can bend before the skin collapses. Everything is put back; nothing is keyed."""
-    mark = (cmds.file(query=True, sceneName=True), who["name"], len(who["controls"]))
-    if not again and _known.get(who["name"], {}).get("mark") == mark:
-        return _known[who["name"]]
-    began, chains, body, roles = time.time(), _finger_chains(who), _body(who), _roles(who)[0]
-    know = {"mark": mark, "hands": {}, "limbs": {}, "sliders": {}, "skin": {}, "notes": []}
-    late = lambda: time.time() - began > 9
-    with _auto_key_off(), _visit_frames():
-        finger_controls = [c for c in who["controls"] if re.search(r"thumb|index|middle|ring|pinky|little|finger", _short(c), re.I) and not re.search(r"toe|foot|string|spring", _short(c), re.I)]
-        for side, chain in chains.items():
-            joints, read = {}, lambda: _hand_angles(chain, side)
-            start, fan = read()
-            for control in finger_controls:
-                if _side(_short(control)) != side:
-                    continue
-                if late():
-                    know["notes"].append("heavy rig: not every finger control was tried")
-                    break
-                word = re.search(r"thumb|index|middle|ring|pinky|little", _short(control), re.I)
-                word = {"pinky": "little"}.get(word.group(0).lower(), word.group(0).lower()) if word else None
-                for axis in "XYZ":
-                    plug = "%s.rotate%s" % (control, axis)
-                    if word == "thumb":
-                        if "thumb" in chain and _free_plug(plug):
-                            a, b = _nudged(plug, 20.0, lambda: _place(chain["thumb"][-1]))
-                            if _gap(a, b) > 1e-3:
-                                joints.setdefault("thumb", []).append(plug)
-                        continue
-                    if not word or word not in start or not _free_plug(plug):
-                        continue
-                    (a, _), (b, _) = _nudged(plug, 20.0, read)
-                    change = [y - x for x, y in zip(a[word], b[word])]
-                    n = max(range(len(change)), key=lambda k: abs(change[k]))
-                    gain = change[n] / 20.0
-                    if abs(gain) > 0.5:
-                        row = joints.setdefault(word, {})
-                        if n not in row or abs(gain) > abs(row[n]["gain"]) + 0.02:
-                            row[n] = {"plug": plug, "gain": gain}
-            for word, row in joints.items():
-                if word != "thumb":
-                    for n, entry in row.items():
-                        entry["zero"] = start[word][n] - entry["gain"] * cmds.getAttr(entry["plug"])
-            sliders = {}
-            for control in who["controls"]:
-                if _side(_short(control)) not in (side, "") or late():
-                    continue
-                for attribute in cmds.listAttr(control, userDefined=True, keyable=True, scalar=True) or []:
-                    if not (HAND_SLIDERS.search(attribute) and not re.search(r"ik|fk|vis|follow|space|stretch|toe|foot", attribute, re.I)) and not re.search(r"finger|fist", _short(control), re.I):
-                        continue
-                    plug = "%s.%s" % (control, attribute)
-                    if not _free_plug(plug) or cmds.getAttr(plug, type=True) not in ("double", "float", "doubleAngle", "doubleLinear", "long"):
-                        continue
-                    now = cmds.getAttr(plug)
-                    top = cmds.attributeQuery(attribute, node=control, maximum=True)[0] if cmds.attributeQuery(attribute, node=control, maxExists=True) else None
-                    low = cmds.attributeQuery(attribute, node=control, minimum=True)[0] if cmds.attributeQuery(attribute, node=control, minExists=True) else None
-                    by = (top - now) * 0.5 if top is not None and top - now > 1e-3 else (low - now) * 0.5 if low is not None and top is not None and now - low > 1e-3 else 2.0
-                    (a, fan_a), (b, fan_b) = _nudged(plug, by, read)
-                    moves = {w: [round((y - x) / by, 2) for x, y in zip(a[w], b[w])] for w in a if max(abs(y - x) for x, y in zip(a[w], b[w])) > 1.0}
-                    if moves or abs(fan_b - fan_a) > 1.0:
-                        sliders[plug] = {"curl_per_unit": moves, "spread_per_unit": round((fan_b - fan_a) / by, 2) if all(max(abs(x) for x in v) < 3 for v in moves.values()) else 0.0, "range": [low, top], "now": round(now, 2)}
-            know["hands"][side] = {"joints": joints, "chain": chain, "sliders": sliders}
-        # limbs: which axis bends, and to which side
-        minus = lambda a, b: [x - y for x, y in zip(a, b)]
-        for name, role, a, b, c in (("elbow", "fk_elbow", "shoulder", "elbow", "hand"), ("knee", "fk_knee", "thigh", "knee", "foot"), ("wrist", "fk_hand", "elbow", "hand", None)):
-            for side in "LR":
-                control = roles.get("%s_%s" % (role, side))
-                if not control or late() or any(p and "%s_%s" % (p, side) not in body for p in (a, b, c)):
-                    continue
-                if name == "wrist":
-                    if side not in chains:
-                        continue
-                    chain = chains[side]
-                    names = [w for w in FINGERS if w in chain]
-
-                    def bend(side=side, chain=chain, names=names):
-                        first, last, wrist = _place(chain[names[0]][0]), _place(chain[names[-1]][0]), _place(body["hand_" + side])
-                        arm, palm = minus(wrist, _place(body["elbow_" + side])), minus([(x + y) / 2.0 for x, y in zip(first, last)], wrist)
-                        across = _unit(minus(first, last))
-                        flat = [[x - sum(p * q for p, q in zip(v, across)) * k for x, k in zip(v, across)] for v in (arm, palm)]
-                        return _angle(*flat) * (1 if sum(x * y for x, y in zip(_cross(*flat), across)) * (1 if side == "R" else -1) >= 0 else -1)
-                else:
-                    def bend(side=side, a=a, b=b, c=c):
-                        x, y, z = (_place(body["%s_%s" % (p, side)]) for p in (a, b, c))
-                        return _angle(minus(y, x), minus(z, y))
-                now, best = bend(), None
-                for axis in "XYZ":
-                    plug = "%s.rotate%s" % (control, axis)
-                    if not _free_plug(plug):
-                        continue
-                    for by in (15.0, -15.0):
-                        change = (_nudged(plug, by, bend)[1] - now) / by
-                        if name != "wrist" and change * by < 0:
-                            continue  # past straight it bends again: only the side that closes counts
-                        if abs(change) > 0.6 and (not best or abs(change) > abs(best["gain"]) + 0.02):
-                            best = {"plug": plug, "gain": change, "zero": now - change * cmds.getAttr(plug)}
-                if best:
-                    know["limbs"]["%s_%s" % (name, side)] = best
-        # skin: how far can it bend before it falls in
-        tests = {}
-        for side, hand in know["hands"].items():
-            plugs = [(hand["joints"][w][1]) for w in FINGERS if isinstance(hand["joints"].get(w), dict) and 1 in hand["joints"][w]]
-            if plugs:
-                word = next(w for w in ("middle", "index", "ring", "little") if isinstance(hand["joints"].get(w), dict) and 1 in hand["joints"][w])
-                bones = chains[side][word]
-                tests["finger_" + side] = (plugs, bones[1], 0.45 * _gap(_place(bones[0]), _place(bones[1])), (45, 70, 90, 105))
-        for name, best in know["limbs"].items():
-            part, side = name.split("_")
-            joint = body[{"elbow": "elbow_", "knee": "knee_", "wrist": "hand_"}[part] + side]
-            parent = body.get({"elbow": "shoulder_", "knee": "thigh_", "wrist": "elbow_"}[part] + side)
-            tests[name] = ([best], joint, (0.22 if part != "wrist" else 0.16) * _gap(_place(joint), _place(parent)), (60, 90, 120, 140) if part != "wrist" else (40, 65, 80))
-        try:
-            old = {p["plug"]: cmds.getAttr(p["plug"]) for plugs, _, _, _ in tests.values() for p in plugs}
-            for plugs, _, _, _ in tests.values():
-                for p in plugs:
-                    cmds.setAttr(p["plug"], (8 - p["zero"]) / p["gain"])
-            if tests and not late():
-                measure = _roundness(who, {n: (t[1], t[2]) for n, t in tests.items()})
-                rest, kept = measure(), {n: [] for n in tests}
-                for step in range(4):
-                    if late():
-                        break
-                    for name, (plugs, _, _, steps) in tests.items():
-                        for p in plugs:
-                            cmds.setAttr(p["plug"], (steps[min(step, len(steps) - 1)] - p["zero"]) / p["gain"])
-                    full = measure()
-                    for name, (_, _, _, steps) in tests.items():
-                        if name in rest and name in full and step < len(steps):
-                            kept[name].append((steps[step], round(full[name] / rest[name], 2)))
-                for name, rows in kept.items():
-                    if rows:
-                        fine = [d for d, k in rows if k >= 0.8]
-                        know["skin"][name] = {"keeps": {str(d): k for d, k in rows}, "good_to": max(fine) if fine and rows[0][1] >= 0.8 else rows[0][0] // 2}
-            for plug, value in old.items():
-                cmds.setAttr(plug, value)
-        except Exception as exc:
-            know["notes"].append("skin was not tested: %s" % str(exc)[:100])
-    moved, own, loose = _shapes_of(who)
-    know["shapes"] = {"moved": moved, "own": own, "loose": loose}
-    know["face"] = [_short(c) for c in who["controls"] if FACE_WORDS.search(_short(c))]
-    know["seconds"] = round(time.time() - began, 1)
-    _known[who["name"]] = know
-    return know
-
-
-def _rig_card(who, again=False):
-    """What _know_rig found, short enough to read."""
-    know = _know_rig(who, again)
-    sign = lambda e: "%s %s closes" % (_short(e["plug"].split(".")[0]) + "." + e["plug"].split(".")[1], "plus" if e["gain"] > 0 else "minus")
-    card = {"character": who["name"]}
-    for side, hand in know["hands"].items():
-        rows = {w: [sign(row[n]) for n in sorted(row)] for w, row in hand["joints"].items() if w != "thumb" and row}
-        ways = {(r.rsplit(".", 1)[1]) for v in rows.values() for r in v}
-        card["fingers_" + side] = ({"all": "%s on %s" % (next(iter(ways)), ", ".join(v[0].split(".")[0] for v in rows.values()) + " and the joints below")} if len(ways) == 1 else rows) if rows else "no single finger controls that turn"
-        if rows:
-            card["fingers_%s_at_zero" % side] = {w: [int(round(row[n]["zero"])) for n in sorted(row)] for w, row in hand["joints"].items() if w != "thumb" and row}
-        if hand["sliders"]:
-            card["hand_sliders_" + side] = {_short(p.split(".")[0]) + "." + p.split(".")[1]: {k: v for k, v in s.items() if v not in ({}, 0.0, None, [None, None])} for p, s in list(hand["sliders"].items())[:10]}
-    twin = lambda x: re.sub(r"_R(?=[\s.,\"']|$)", "_L", json.dumps(x)).replace("Right", "Left")
-    for kind in ("fingers_%s", "fingers_%s_at_zero", "hand_sliders_%s"):
-        a, b = card.get(kind % "L"), card.get(kind % "R")
-        if a and b and twin(a) == twin(b):  # both hands work the same: said once
-            card[kind % "L" + " (right the same)"] = card.pop(kind % "L")
-            card.pop(kind % "R")
-    if know["limbs"]:
-        card["bends"] = {n: (sign(e) if not n.startswith("wrist") else sign(e).replace("closes", "goes to the palm")) for n, e in know["limbs"].items()}
-    if know["skin"]:
-        card["skin_looks_good_to_degrees"] = {n: s["good_to"] for n, s in know["skin"].items()}
-        weak = [n for n, s in know["skin"].items() if s["good_to"] < (90 if not n.startswith("wrist") else 60)]
-        if weak:
-            card["skin_is_weak_at"] = "%s: it falls in when bent further. Share the bend with the joints before and after it, and turn that side away from the camera." % ", ".join(weak)
-    shapes = know["shapes"]
-    if shapes["moved"]:
-        hand = {k: v for k, v in shapes["moved"].items() if HAND_SLIDERS.search(k.split(".")[1]) or any(HAND_SLIDERS.search(t) for t in v)}
-        face = {k: v for k, v in shapes["moved"].items() if k not in hand}
-        if hand:
-            card["hand_shapes"] = {k: v[:3] for k, v in list(hand.items())[:16]}
-        if face:
-            card["shapes_on_controls"] = {k: v[:2] for k, v in list(face.items())[:40]}
-    if shapes["own"]:
-        card["correctives"] = "%d shapes switch on by themselves with the pose: leave them alone, bend as far as the skin allows" % shapes["own"]
-    if shapes["loose"]:
-        card["shapes_without_control"] = shapes["loose"][:20]
-    if know["face"]:
-        card["face_controls"] = know["face"][:40]
-    else:
-        card["face"] = "no face controls: show feeling with head, eyes, body and hands" if not shapes["moved"] and not shapes["loose"] else "only shapes"
-    if know["notes"]:
-        card["notes"] = know["notes"]
-    card["use"] = ("Pose with exactly these attributes and signs, within the good range. Ready shapes and sliders first, single joints to correct. Hands: maya_pose_hand does it for this rig and stops where skin touches. "
-                   "After posing maya_check_quality shows where skin goes through skin, with the way out.")
-    return card
-
-
-HAND_POSES = {  # knuckle, middle joint, tip for index, middle, ring, little; spread; what the thumb does
-    "loose": (((27, 26, 10), (32, 27, 10), (25, 32, 9), (30, 34, 12)), 0, "rest"),
-    "hang": (((8, 14, 6), (10, 16, 6), (10, 18, 6), (8, 20, 8)), 0, "rest"),
-    "open": (((-8, 5, 2), (-4, 5, 2), (-5, 8, 3), (-10, 6, 2)), 8, "rest"),
-    "flat": (((0, 3, 1), (0, 3, 1), (0, 3, 1), (0, 4, 1)), 0, "rest"),
-    "fist": (((80, 95, 55), (85, 100, 58), (85, 100, 58), (85, 95, 52)), 0, "over"),
-    "point": (((0, 6, 3), (72, 88, 46), (78, 92, 50), (78, 88, 48)), 0, "over"),
-    "peace": (((-2, 5, 2), (0, 5, 2), (75, 92, 50), (78, 90, 48)), 6, "over_ring"),
-    "thumbs_up": (((82, 95, 55), (85, 100, 58), (85, 100, 58), (85, 95, 52)), 0, "rest"),
-    "grip": (((55, 65, 32), (62, 72, 36), (68, 78, 40), (72, 80, 40)), 0, "over"),
-    "claw": (((8, 45, 30), (4, 42, 28), (10, 48, 30), (4, 44, 26)), 6, "rest"),
-    "pinch": (((42, 48, 26), (34, 32, 14), (28, 32, 12), (24, 30, 12)), 0, "to_index")}
-
-
-def _pose_hand(pose="loose", side="both", character=None, frame=None, key=True, angles=None, strength=1.0, ripple=0.0):
-    """A hand pose for exactly this rig: angles are reached on the bones, the skin limit is kept, and fingers close only until skin or prop is touched."""
-    who = _character(character)
-    if pose not in HAND_POSES:
-        raise ValueError("pose must be one of: %s. For another one give angles, starting from the nearest pose." % ", ".join(HAND_POSES))
-    know = _know_rig(who)
-    sides = [s for s in ("LR" if side == "both" else side) if s in know["hands"]]
-    if not sides:
-        raise ValueError("The finger bones of this hand were not recognised. Pose it with its own controls and look with maya_view_sheet.")
-    body = {p: _place(n) for p, n in _body(who).items()}
-    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
-    size = max(1e-3, max(p[up] for p in body.values()) - min(p[up] for p in body.values())) * 1.1
-    if "thigh_L" in body and "knee_L" in body and "foot_L" in body:  # also right when he lies or sits
-        size = max(size, 2.05 * (_gap(body["thigh_L"], body["knee_L"]) + _gap(body["knee_L"], body["foot_L"])))
-    backup, original, report = _auto_backup(), cmds.currentTime(query=True), {}
-    at = float(frame) if frame is not None else original
-    protected = set(cmds.ls(_protected(), long=True) or []) if _lock_on() else set()
-    cmds.undoInfo(openChunk=True, chunkName="Claude")
-    try:
-        _stamp_bump()
-        if at != original:
-            cmds.currentTime(at)
-        for s in sides:
-            hand, notes = know["hands"][s], []
-            chain, joints, used = hand["chain"], hand["joints"], []
-            names = [w for w in FINGERS if isinstance(joints.get(w), dict) and joints[w]]
-            table, spread, thumb = HAND_POSES[pose]
-            goal = {w: [float(x) * strength for x in row] for w, row in zip(FINGERS, table)}
-            for w, row in (angles or {}).items():
-                w = {"pinky": "little"}.get(w, w)
-                if w in goal:
-                    goal[w] = [float(x) for x in row][:3] + goal[w][len(row):]
-            good = know["skin"].get("finger_" + s, {}).get("good_to")
-            if good and good < 90:
-                for w, row in goal.items():
-                    extra = row[1] - (good + 8)
-                    if extra > 0:
-                        row[1], row[0] = row[1] - extra, min(92.0, row[0] + 0.5 * extra)
-                notes.append("the skin at the middle joints falls in after %d degrees, so the bend was shared with the knuckles" % good)
-
-            def put(plug, value):
-                node, attr = plug.rsplit(".", 1)
-                if node in protected:
-                    raise RuntimeError(LOCKED)
-                for end, pick in (("minimum", max), ("maximum", min)):
-                    if attr.startswith("rotate"):
-                        limit = cmds.transformLimits(node, query=True, **{"enableRotation" + attr[-1]: True})
-                        if limit and limit[0 if end == "minimum" else 1]:
-                            value = pick(value, cmds.transformLimits(node, query=True, **{"rotation" + attr[-1]: True})[0 if end == "minimum" else 1])
-                    elif cmds.attributeQuery(attr, node=node, **{end[:3] + "Exists": True}):
-                        value = pick(value, cmds.attributeQuery(attr, node=node, **{end: True})[0])
-                cmds.setAttr(plug, value)
-                if plug not in used:
-                    used.append(plug)
-            fan = next((p for p, v in hand["sliders"].items() if abs(v["spread_per_unit"]) > 0.3 ), None)
-            if fan:
-                put(fan, spread / abs(hand["sliders"][fan]["spread_per_unit"]) * (1 if hand["sliders"][fan]["spread_per_unit"] > 0 else -1))
-
-            def reach():
-                """Set the controls until the bones have the wanted angles: measured, twice corrected."""
-                for _ in range(3):
-                    real = _hand_angles(chain, s)[0]
-                    off = 0.0
-                    for w in names:
-                        for n, entry in joints[w].items():
-                            miss = goal[w][n] - real[w][n]
-                            off = max(off, abs(miss))
-                            if abs(miss) > 0.5:
-                                put(entry["plug"], cmds.getAttr(entry["plug"]) + max(-120.0, min(120.0, miss / entry["gain"])))
-                    if off < 1.0:
-                        break
-            if names:
-                reach()
-            slides = {}
-            if not names:  # only sliders: each one as far as the finger it moves most needs
-                for plug, slider in hand["sliders"].items():
-                    if not slider["curl_per_unit"]:
-                        continue
-                    if len(slider["curl_per_unit"]) > 2 and len([1 for x in hand["sliders"].values() if len(x["curl_per_unit"]) == 1]) >= 3:
-                        put(plug, 0.0)  # there is one slider for each finger: the one for all stays out of it
-                        continue
-                    real = _hand_angles(chain, s)[0]
-                    w = max(slider["curl_per_unit"], key=lambda q: sum(abs(x) for x in slider["curl_per_unit"][q]))
-                    gain = sum(slider["curl_per_unit"][w])
-                    if abs(gain) > 0.2:
-                        put(plug, cmds.getAttr(plug) + (sum(goal[w]) - sum(real[w])) / gain)
-                        slides.update({q: (plug, gain) for q in slider["curl_per_unit"]})
-                notes.append("this rig has only sliders for the fingers")
-            tag, stuck = r"^(thumb|index|middle|ring|little)\d_%s$" % s, {}
-            long = _gap(_place(chain[[w for w in FINGERS if w in chain][0]][0]), _place(chain["wrist"]))
-            thumbs, span = joints.get("thumb", []), {}
-            order = sorted({p.rsplit(".", 1)[0] for p in thumbs}, key=lambda c: c.count("|"))
-            curls = [(e["plug"][-1], e["gain"] > 0) for w in names for e in joints[w].values()]
-            hinge, closes = max(set(curls), key=curls.count) if curls else ("Z", True)
-            if len(order) > 1 and sum(p[-1] == hinge for p in thumbs) == len(order):  # base: every way; the two joints after it are hinges and only close
-                thumbs = [p for p in thumbs if p.rsplit(".", 1)[0] == order[0] or p[-1] == hinge]
-                span = {p: ((-10.0, 70.0) if closes else (-70.0, 10.0)) for p in thumbs if p.rsplit(".", 1)[0] != order[0]}
-
-            def lay_thumb(room=0.0):
-                if not thumbs or "thumb" not in chain:
-                    return
-                for plug in joints.get("thumb", []):
-                    put(plug, 0.0)
-                if thumb == "rest":
-                    return
-                target = {"over": "middle", "over_ring": "ring", "to_index": "index"}[thumb]
-                target = target if target in chain else next(w for w in FINGERS if w in chain)
-                bones = [_place(b) for b in chain[target]]
-                palm = [(a + b) / 2.0 for a, b in zip(bones[0], _place(chain["wrist"]))]
-                thick = (0.18 + room) * long
-                if thumb == "to_index":
-                    pad = _unit([x - y for x, y in zip(palm, bones[-1])])
-                    aim = [x + (0.10 + room) * long * p for x, p in zip(bones[-1], pad)]
-                else:
-                    spot = [(a + b) / 2.0 for a, b in zip(bones[1], bones[2])]
-                    aim = [x + thick * o for x, o in zip(spot, _unit([a - b for a, b in zip(spot, palm)]))]
-                bend = [p for p in thumbs]
-                reach_of = {p: (_gap(*_nudged(p, 15.0, lambda: _place(chain["thumb"][-1])))) for p in bend}
-                bend = sorted(bend, key=lambda p: -reach_of[p])[:7]
-                values = {p: 0.0 for p in bend}
-                lines = [(a, b) for w in FINGERS[:3] if w in chain for a, b in zip([_place(k) for k in chain[w]][1:], [_place(k) for k in chain[w]][2:])]
-                lines += [(_place(chain[w][0]), _place(chain[w][1])) for w in FINGERS[:2] if w in chain]
-                clear = (0.16 + room) * long
-
-                def off_line(q, a, b):
-                    ab = [y - x for x, y in zip(a, b)]
-                    t = max(0.0, min(1.0, sum((c - x) * k for c, x, k in zip(q, a, ab)) / max(sum(k * k for k in ab), 1e-9)))
-                    return _gap(q, [x + t * k for x, k in zip(a, ab)])
-
-                def cost():
-                    spots = [_place(b) for b in chain["thumb"]]
-                    side_bend = 0.0
-                    if len(spots) > 3:  # the last two thumb joints are hinges: both bend the same way
-                        one, two = _cross([b - a for a, b in zip(spots[0], spots[1])], [b - a for a, b in zip(spots[1], spots[2])]), _cross([b - a for a, b in zip(spots[1], spots[2])], [b - a for a, b in zip(spots[2], spots[3])])
-                        side_bend = 0.05 * (1 - sum(x * y for x, y in zip(_unit(one), _unit(two)))) if _gap(one, (0, 0, 0)) > 1e-3 and _gap(two, (0, 0, 0)) > 1e-3 else 0.0
-                    dots = [[a + (b - a) * k for a, b in zip(spots[n], spots[n + 1])] for n in range(1, len(spots) - 1) for k in (0.0, 0.5, 1.0)]
-                    if thumb == "to_index":
-                        dots = dots[:-2]  # the tips are meant to meet
-                    crowd = sum(max(0.0, clear - min(off_line(q, a, b) for a, b in lines)) for q in dots)
-                    return _gap(spots[-1], aim) / long + 1.6 * crowd / long + side_bend + 0.0007 * sum(abs(v) for v in values.values())
-                results = []
-                for begin in ((0.0, 0.0), (35.0, 45.0), (15.0, 60.0)) if span else ((0.0, 0.0),):  # several ways to get there, the best one counts
-                    for p in bend:
-                        n = order.index(p.rsplit(".", 1)[0]) if p in span else 0
-                        values[p] = begin[min(n, 2) - 1] * (1 if closes else -1) if n else 0.0
-                        cmds.setAttr(p, values[p])
-                    best, step = cost(), 16.0
-                    while step > 1.9:
-                        better = False
-                        for p in bend:
-                            for d in (step, -step):
-                                was = values[p]
-                                values[p] = max(span.get(p, (-50.0, 50.0))[0], min(span.get(p, (-50.0, 50.0))[1], was + d))
-                                cmds.setAttr(p, values[p])
-                                c = cost()
-                                if c < best - 1e-4:
-                                    best, better = c, True
-                                    break
-                                values[p] = was
-                                cmds.setAttr(p, was)
-                        if not better:
-                            step /= 2.0
-                    results.append((best, dict(values)))
-                values = min(results, key=lambda r: r[0])[1]
-                for p, v in values.items():
-                    put(p, v)
-            # close until something is touched
-            tight = 2.0 if thumb in ("over", "over_ring") else 1.0  # in a closed fist soft skin is pressed, and nobody sees it
-            inside = lambda: [i for i in _through(who, size, only=tag, soft=tight) if re.match(tag, i["part"])]
-            if names and pose == "grip" and any(i for i in _props_near(who, [_place(b) for w in names for b in chain[w]], 0.06 * size)):
-                full, open_hand = {w: list(goal[w]) for w in names}, {w: [4.0, 8.0, 4.0] for w in names}
-                done = {}
-                for part in range(0, 11):
-                    for w in names:
-                        k = done.get(w, part / 10.0)
-                        goal[w] = [a + (b - a) * k for a, b in zip(open_hand[w], full[w])]
-                    reach()
-                    hit = {re.match(r"[a-z]+", i["part"]).group(0) for i in inside() if i["into"].startswith("prop ")}
-                    for w in names:
-                        if w in hit and w not in done:
-                            done[w] = max(0.0, (part - 1) / 10.0)
-                    if len(done) == len(names):
-                        break
-                for w in names:
-                    k = done.get(w, 1.0)
-                    goal[w] = [a + (b - a) * k for a, b in zip(open_hand[w], full[w])]
-                reach()
-                wrap = [w for w in names if w in done]
-                for _ in range(10):  # the finger lies on it: now the last two joints go on round it
-                    if not wrap:
-                        break
-                    before = {w: list(goal[w]) for w in wrap}
-                    for w in wrap:
-                        goal[w] = [goal[w][0], min(100.0, goal[w][1] + 7), min(62.0, goal[w][2] + 5)]
-                    reach()
-                    hit = {re.match(r"[a-z]+", i["part"]).group(0) for i in inside() if i["into"].startswith("prop ")}
-                    for w in list(wrap):
-                        if w in hit or goal[w] == before[w]:
-                            goal[w] = before[w]
-                            wrap.remove(w)
-                    if hit:
-                        reach()
-                wrap = [w for w in names if w in done]
-                for _ in range(8):  # and the tips bend down behind it
-                    if not wrap:
-                        break
-                    before = {w: list(goal[w]) for w in wrap}
-                    for w in wrap:
-                        goal[w] = [goal[w][0], goal[w][1], max(goal[w][2], min(62.0, 1.2 * goal[w][1] + 8, goal[w][2] + 6))]
-                    reach()
-                    hit = {re.match(r"[a-z]+", i["part"]).group(0) for i in inside() if i["into"].startswith("prop ")}
-                    for w in list(wrap):
-                        if w in hit or goal[w] == before[w]:
-                            goal[w] = before[w]
-                            wrap.remove(w)
-                    if hit:
-                        reach()
-                notes.append("closed round the prop until each finger touched" if done else "a model is near, but no finger reached it: move the hand to it first")
-            if names:
-                for _ in range(9):
-                    bad = {re.match(r"[a-z]+", i["part"]).group(0): i for i in inside() if not i["part"].startswith("thumb") and not i["into"].startswith("thumb") and not re.match(r"torso|head|thigh|forearm|upper|shin", i["into"])}
-                    if not bad:
-                        break
-                    for w, i in bad.items():
-                        if w in goal:
-                            goal[w] = [goal[w][0] - 1.5, goal[w][1] - 4.0, goal[w][2] - 2.0]
-                            stuck[w] = stuck.get(w, 0) + 1
-                    reach()
-            for _ in range(10 if slides else 0):
-                bad = {re.match(r"[a-z]+", i["part"]).group(0) for i in inside() if not i["part"].startswith("thumb") and re.match(r"palm|prop|index|middle|ring|little", i["into"])} & set(slides)
-                if not bad:
-                    break
-                for plug, gain in {slides[w] for w in bad}:
-                    put(plug, cmds.getAttr(plug) - 14.0 / gain)
-                for w in bad:
-                    stuck[w] = stuck.get(w, 0) + 1
-            lay_thumb(-0.05)
-            left = inside()
-            for more in (-0.03, -0.01, 0.01, 0.03, 0.055, 0.08):  # the thumb gives way, not the fist
-                if thumb == "rest" or not thumbs or not any(i["part"].startswith("thumb") or i["into"].startswith("thumb") for i in left):
-                    break
-                lay_thumb(more)
-                left = inside()
-            if thumbs and any(i["part"].startswith("thumb") and i["into"].startswith("prop ") for i in left):
-                full_thumb = {p: cmds.getAttr(p) for p in thumbs}
-                for k in (0.85, 0.7, 0.55, 0.4, 0.25, 0.1, 0.0):  # back until it only lies on the prop
-                    for p, v in full_thumb.items():
-                        put(p, v * k)
-                    left = inside()
-                    if not any(i["part"].startswith("thumb") and i["into"].startswith("prop ") for i in left):
-                        break
-            for _ in range(5 if pose != "grip" or not any(i["into"].startswith("prop ") for i in left) else 0):  # a finger tip still in the palm or in the thumb: it opens, then the thumb lies down again
-                tips = {re.match(r"[a-z]+", i["part"]).group(0) for i in left if not i["part"].startswith("thumb") and re.match(r"thumb|palm", i["into"])}
-                tips = [w for w in tips if w in goal and w in names]
-                if not tips:
-                    break
-                for w in tips:
-                    goal[w] = [goal[w][0] - 1.0, goal[w][1] - 5.0, goal[w][2] - 3.0]
-                    stuck[w] = stuck.get(w, 0) + 1
-                reach()
-                for more in (-0.04, -0.02, 0.0, 0.025, 0.05):
-                    lay_thumb(more)
-                    left = inside()
-                    if not any(i["part"].startswith("thumb") or i["into"].startswith("thumb") for i in left):
-                        break
-            if stuck:
-                notes.append("opened a little so nothing goes through: %s" % ", ".join("%s about %d degrees" % (w, 4 * n) for w, n in stuck.items()))
-            if key:
-                line = [w for w in FINGERS if w in chain]
-                line = (line[::-1] if thumb == "over" and pose != "point" else line) + ["thumb"]  # a fist closes from the little finger, opening starts at the index
-                late_by = {e["plug"]: line.index(w) for w in names for e in joints[w].values()}
-                late_by.update({p: len(line) - 1 for p in joints.get("thumb", [])})
-                for plug in used:
-                    cmds.setKeyframe(plug.rsplit(".", 1)[0], attribute=plug.rsplit(".", 1)[1], time=at + ripple * late_by.get(plug, 0), value=cmds.getAttr(plug))
-            real = _hand_angles(chain, s)[0]
-            report[s] = {"bones_now": {w: [int(round(x)) for x in v] for w, v in real.items()}, "controls_set": len(used)}
-            if notes:
-                report[s]["notes"] = notes
-            if left:
-                report[s]["still_inside"] = [{"part": i["part"], "into": i["into"], "deep": round(i["depth"], 2)} for i in left[:6]]
-    finally:
-        if at != original and key:
-            cmds.currentTime(original)
-        cmds.undoInfo(closeChunk=True)
-    return {"character": who["name"], "pose": pose, "frame": at, "keyed": bool(key), "hands": report, "auto_backup": backup,
-            "next": "Look at it: maya_view_sheet frames=[%g] close=hand_%s. Correct single joints by hand if the shape needs it.%s" % (at, sides[0], "" if ripple else " In motion use ripple 1 to 2, so the fingers do not all arrive on one frame.")}
-
-
-def _check_quality(character=None, start=None, end=None, loop=False):
-    """Every frame: jumps, floor, hands, gravity, frozen or mirrored motion, foot sliding, hands inside the body or head, hinge joints bending sideways, pops, hidden keys and loop ends."""
-    who = _character(character)
-    start = cmds.playbackOptions(query=True, minTime=True) if start is None else start
-    end = cmds.playbackOptions(query=True, maxTime=True) if end is None else end
-    if end <= start:
-        raise ValueError("The end frame must be after the start frame.")
-    began, issues, skipped = time.time(), [], []
-    body = _body(who)
-    body.update(_front_paws(who, body))
-    chains = _limb_middles(who, body)
-    watch = dict(body, **{"%s#%d" % (name, i): node for name, nodes in chains.items() for i, node in enumerate(nodes)})
-    tails = [j for j in cmds.ls("|" + who["top"].lstrip("|"), dag=True, type="joint", long=True) or [] if re.search("tail", _short(j), re.I) and j.split("|")[-1].startswith(who["namespace"])]
-    if tails:
-        watch["tail tip"] = max(tails, key=lambda j: j.count("|"))
-    step = int((end - start) // 480) + 1  # every frame, up to 480 in one check
-    wanted = [start + i * step for i in range(int((end - start) / step) + 1)]
-    try:
-        fingers, grips = _finger_chains(who), {}
-    except Exception:
-        fingers, grips = {}, {}
-    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
-    flat = [i for i in range(3) if i != up]
-    seen, order = {}, sorted(range(len(wanted)), key=lambda i: (i % 4 != 0, i % 2 != 0, i))  # coarse first, so a slow rig is still covered
-    with _visit_frames():
-        for i in order:
-            if time.time() - began > 18:
-                skipped.append("%d of %d frames (heavy rig, stopped after 18 seconds): check again in two halves" % (len(wanted) - len(seen), len(wanted)))
-                break
-            cmds.currentTime(wanted[i])
-            seen[wanted[i]] = {part: _place(node) for part, node in watch.items()}
-            if fingers and i % 4 == 0:  # every 4th frame is enough for hand poses
-                grips[wanted[i]] = {side: {w: [_place(b) for b in v] if isinstance(v, list) else _place(v) for w, v in chains.items()} for side, chains in fingers.items()}
-    visited = time.time() - began
-    frames = sorted(seen)
-    every = {part: [seen[f][part] for f in frames] for part in watch}
-    tracks = {part: every[part] for part in body}
-    size = 0.0
-    four = _on_four_legs(tracks, up)
-    try:
-        four = four or _kind(who).get("stands_on") == "four legs"  # also when it rears up
-    except Exception:
-        pass
-    if not four:
-        for part in ("paw_L", "paw_R"):
-            tracks.pop(part, None)
-    feet = [k for k in ("foot_L", "foot_R", "toe_L", "toe_R") + (("paw_L", "paw_R") if four else ()) if k in tracks]
-    if four:
-        skipped.append("balance, time in the air and the details of the walk: this one goes on four legs. Compare foot order, stops and height with the notes for the animal")
-    if "head" in tracks and feet:
-        size = max(1e-3, (max(p[up] for p in tracks["head"]) - min(p[up] for k in feet for p in tracks[k])) * 1.12)
-    hips = tracks.get("hips")
-    travel = _gap([hips[0][i] for i in flat], [hips[-1][i] for i in flat]) if hips else 0
-    if size:
-        rows = {}  # speed and side of every foot while it is down: in place, all feet on the ground move back together
-        for part in feet:
-            low, spots = min(p[up] for p in tracks[part]), tracks[part]
-            rows[part] = {i: [(spots[i][q] - spots[i - 1][q]) / (frames[i] - frames[i - 1]) for q in flat]
-                          for i in range(1, len(spots)) if max(spots[i][up], spots[i - 1][up]) < low + 0.012 * size}
-        for part in feet:
-            if part.startswith("foot") and part.replace("foot", "toe") in tracks:
-                continue  # the toe stays down longest, so it shows sliding best
-            spots, floor, bad, most = tracks[part], min(p[up] for p in tracks[part]), [], 0.0
-            edge = max(1, int(round(0.1 * _fps() / step)))  # landing and lifting are not sliding
-            slow = [0.0] + [_gap([a[q] for q in flat], [b[q] for q in flat]) / (f - e) for a, b, e, f in zip(spots, spots[1:], frames, frames[1:])]
-            for run in _runs([i for i, p in enumerate(spots) if p[up] < floor + 0.012 * size]):
-                core = run[edge:len(run) - edge]
-                if len(core) < 2:
-                    continue
-                gone = _gap([spots[core[0]][q] for q in flat], [spots[core[-1]][q] for q in flat])
-                over = [i for i in core[1:] if slow[i] > 0.0035 * size]
-                if travel < 0.05 * size and len(over) >= 3 / step:  # a cycle in place: the ground moves under it, at one even speed
-                    pace = sorted(slow[i] for i in core[1:])
-                    if pace[-1] < 1.5 * pace[len(pace) // 2] and pace[0] > 0.5 * pace[len(pace) // 2]:
-                        continue
-                    alone = []  # slowing to a stop is fine as long as the other foot on the ground slows with it
-                    for i in over:
-                        others = [rows[o][i] for o in feet if o != part and o[-2:] != part[-2:] and i in rows[o]] or [rows[o][i] for o in feet if o != part and i in rows[o]]
-                        mine = rows[part].get(i)
-                        if not mine or not others or min(_gap(mine, o) for o in others) > max(0.3 * slow[i], 0.0035 * size):
-                            alone.append(i)
-                    if len(alone) < 3 / step:
-                        continue
-                    over = alone
-                if len(over) >= 3 / step and gone > 0.015 * size:
-                    bad += [frames[i] for i in over]
-                    most = max([most] + [slow[i] for i in over])
-            if bad:
-                issues.append({"problem": "foot sliding", "part": part, "frames": _ranges(bad), "worst_per_frame": round(most, 3),
-                               "fix": "Hold the IK foot control still on these frames (same translate and rotate on every contact key, flat tangents)."
-                               + (" The hips do not travel, so if this is an in-place cycle the foot must go back at one even speed on the ground; here it does not." if travel < 0.05 * size else "")})
-        for side in "LR":
-            hand = tracks.get("hand_" + side)
-            if not hand or four:
-                continue
-            in_head = [f for f, p, h in zip(frames, hand, tracks.get("head", [])) if _gap(p, [h[i] + (0.055 * size if i == up else 0) for i in range(3)]) < 0.065 * size]
-            if in_head:
-                issues.append({"problem": "hand may be inside the head", "part": "hand_" + side, "frames": _ranges(in_head), "fix": "Look with maya_view_sheet, then move the arm out with the upper arm or IK hand control."})
-            if hips and "chest" in tracks:
-                inside = []
-                for f, p, a, b in zip(frames, hand, hips, tracks["chest"]):
-                    line = [b[i] - a[i] for i in range(3)]
-                    along = sum((p[i] - a[i]) * line[i] for i in range(3)) / max(sum(x * x for x in line), 1e-6)
-                    if 0 <= along <= 1.1 and _gap(p, [a[i] + line[i] * along for i in range(3)]) < 0.06 * size:
-                        inside.append(f)
-                if inside:
-                    issues.append({"problem": "hand may be inside the body", "part": "hand_" + side, "frames": _ranges(inside), "fix": "Look with maya_view_sheet, then move the hand away from the body."})
-    else:
-        skipped.append("feet and hands (the head or foot bones were not recognised)")
-    if step > 1:
-        skipped.append("every %d. frame only: check again in parts of 480 frames" % step)
-    even = [f for i, f in enumerate(frames) if i == 0 or abs(f - frames[i - 1] - step) < 1e-6]
-    faults, moves = _motion_faults(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"], four) if len(even) == len(frames) else ([], {})
-    page = None
-    if len(even) == len(frames) and size and step == 1 and not four and not re.search(CARTOON, _job["task"], re.I):
-        try:
-            more, page = _moving_or_standing(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"], loop)
-            faults = faults + more
-        except Exception:
-            skipped.append("walk and standing details (unusual rig)")
-    bends = {name: tuple(every["%s#%d" % (name, i)] for i in range(3)) for name in chains}
-    for a, b, c, name in (("thigh", "knee", "foot", "knee"), ("shoulder", "elbow", "hand", "elbow")):
-        for side in "LR":
-            if all("%s_%s" % (p, side) in every for p in (a, b, c)):
-                bends["%s_%s" % (name, side)] = tuple(every["%s_%s" % (p, side)] for p in (a, b, c))
-    parts = {p: t for p, t in every.items() if "#" not in p}
-    parts.update({name: every[name + "#1"] for name in chains})
-    parts.update({name + " end": every[name + "#2"] for name in chains})
-    below = {name: every[name + "#2"] for name in chains}
-    below.update({"%s_%s" % (a, side): every["%s_%s" % (b, side)] for a, b in (("knee", "foot"), ("elbow", "hand")) for side in "LR" if "%s_%s" % (b, side) in every})
-    marks = {}
-    if len(even) == len(frames) and size and step == 1:
-        flips, shakes = _bend_flips(frames, bends, size), _shaking(frames, parts, size, below)
-        for name, bad in flips.items():
-            marks.setdefault(name, []).extend(bad)
-            faults.insert(0, {"problem": "knee or elbow flips or swings out sideways", "part": name, "frames": _ranges(bad),
-                              "fix": "The IK cannot tell where to bend. Move the pole vector control further out on the bend side, or turn the IK twist; is there no such control, bend that limb a little more on these frames or use FK there. Then look at its trail again."})
-        for name, bad in shakes.items():
-            marks.setdefault(name, []).extend(bad)
-        if shakes:
-            worst = sorted(shakes, key=lambda p: -max(shakes[p].values()))
-            faults.append({"problem": "fine shaking (jitter)", "part": ", ".join(worst[:6]), "frames": _ranges(sorted({f for p in worst for f in shakes[p]}))[:200],
-                           "fix": "Not smooth on neighbouring frames. Look at the keys there: too close together, a flat tangent beside a steep one, keys between frames, a flip above it. Take the extra key out or smooth it, keep contacts."})
-        if four:
-            faults += _animal_faults(frames, tracks, up, size, om.MTime(1, om.MTime.kSeconds).asUnits(om.MTime.uiUnit()), _job["task"])
-    try:
-        _job["camera"] = _camera_idea(frames, tracks, up, size, _fps(), _job["task"], four) if size else None
-    except Exception:
-        _job["camera"] = None  # an idea is never worth an error
-    if grips:
-        at = sorted(grips)
-        try:
-            faults += _finger_faults(at, {side: [grips[f][side] for f in at] for side in fingers}, _job["task"], _fps())
-        except Exception:
-            skipped.append("fingers (unusual hand bones)")
-    if size and not four or size and fingers:
-        doubt = set()
-        rough = [i for i in faults + issues if "may be inside" in i["problem"]]
-        for i in rough:
-            for a, b in re.findall(r"(-?[\d.]+)(?:-([\d.]+))?", str(i.get("frames", ""))):
-                doubt.update(f for f in frames if float(a) <= f <= float(b or a))
-        try:
-            real, looked = _skin_faults(who, frames, size, sorted(doubt))
-            if looked:  # measured on the skin itself: the guesses from the bones are not needed any more
-                faults = real + [i for i in faults if i not in rough]
-                issues = [i for i in issues if i not in rough]
-                if len(looked) < len(frames):
-                    skipped.append("skin through skin: seen on %d of %d frames, evenly spread%s" % (len(looked), len(frames), " and where it was doubtful" if doubt else ""))
-        except Exception:
-            skipped.append("skin through skin (unusual meshes): look with maya_view_sheet")
-    _paths.update(name=who["name"], frames=frames, parts=parts, marks=marks, up=up, size=size or 1.0)
-    issues = faults + issues
-    hands = []
-    try:
-        hands = [] if four else _free_hands(who, frames, tracks, up, size)  # a question, not a fault: a prop or a partner cannot be seen here
-    except Exception:
-        skipped.append("IK or FK of the hands (unusual rig)")
-    if len(frames) >= 3:
-        _note_frame_cost(visited, len(frames))
-    roles, _ = _roles(who)
-    for role in ("fk_elbow_L", "fk_elbow_R", "fk_knee_L", "fk_knee_R"):
-        control = roles.get(role)
-        if not control:
-            continue
-        spread = {}
-        for axis in "XYZ":
-            values = cmds.keyframe("%s.rotate%s" % (control, axis), query=True, valueChange=True) or [cmds.getAttr("%s.rotate%s" % (control, axis))]
-            spread[axis] = max(abs(v) for v in values)
-        main = max(spread, key=spread.get)
-        side_way = {a: round(v, 1) for a, v in spread.items() if a != main and v > 12}
-        if side_way:
-            issues.append({"problem": "hinge joint bends sideways", "part": _short(control), "axes": side_way, "main_axis": main,
-                           "fix": "Keep the bend on rotate%s; turn the limb with the control above it." % main})
-    same = {}  # curves that share exactly the same key frames
-    for curve in cmds.keyframe(who["controls"], query=True, name=True) or []:
-        times = tuple(cmds.keyframe(curve, query=True, timeChange=True, time=(start, end)) or [])
-        if len(times) >= 3 and len(times) < 0.2 * (end - start):  # denser keys carry the timing in their values: same frames say nothing
-            same[times] = same.get(times, 0) + 1
-    if sum(same.values()) >= 12 and max(same.values()) > 0.5 * sum(same.values()):
-        issues.append({"problem": "no overlap: most controls are keyed on the same frames, so everything starts and stops together", "part": "whole body",
-                       "fix": "Give delay where it belongs: hips lead, chest 1 to 3 frames later, head 2 to 4, elbow 1 to 2 after the shoulder, wrist 2 to 3, fingers, cloth and tail last. Keep contacts (feet, a hit) on their frames."})
-    pops = _check_animation(who["controls"], start, end)
-    for p in pops["issues"][:12]:
-        issues.append({"problem": p["issue"], "part": "%s.%s" % (_short(p["node"]), p["attribute"]), "frames": p["frames"], "fix": "maya_fix_animation on this control, or fix the key."})
-    for text in _idle_keys(who):
-        issues.append({"problem": "keys that do not show", "part": text, "fix": "Key the active controls, or switch that limb."})
-    if loop:
-        off = []
-        for c in who["controls"]:
-            for curve in cmds.keyframe(c, query=True, name=True) or []:
-                a, b = (cmds.keyframe(curve, query=True, eval=True, time=(f, f)) or [0] for f in (start, end))
-                if abs(a[0] - b[0]) > 0.05:
-                    off.append((cmds.listConnections(curve + ".output", plugs=True) or [curve])[0])
-        if off:
-            issues.append({"problem": "loop does not close", "part": ", ".join(off[:8]) + (" and %d more" % (len(off) - 8) if len(off) > 8 else ""),
-                           "fix": "First and last frame must match, except the travel direction of a moving cycle."})
-    keyed = len(cmds.keyframe(who["controls"], query=True, name=True) or [])
-    if issues:
-        issues = _root_first(issues)
-        _job["rounds"] += 1
-        for item in issues:  # kept until Maya closes, never written to disk: the next job starts with it
-            _job["learned"][re.sub(r"\d+%", "too little or too much", item["problem"])] = item["fix"]
-        after = ("Not done. The list starts with the root cause: fix that one first, on the controls, then check again. It often clears the ones below it. Skip what the person asked for on purpose." if _job["rounds"] < 4 else
-                 "Fourth round with faults left: stop here and tell the person exactly what is still wrong.")
-        if _job["unchecked"]:
-            _job["measured"] = [frames[0], frames[-1]]  # only what is left on purpose stays: then the viewing may go on
-            after += " Only wanted things left? Then " + _to_watch()[len("Not finished: "):]
-    else:
-        _job["rounds"] = 0
-        _job["measured"] = [frames[0], frames[-1]] if _job["unchecked"] else None
-        after = "The numbers are clean. " + (_to_watch() or "Already watched twice since the last change.")
-    offer = _offer_camera(_job["camera"]) if not _job["unchecked"] and (not issues or re.search(r"camera|cinematic|film", _job["task"], re.I)) else None
-    return {"next": after, "character": who["name"], "moves_percent_of_height": moves, "frames_checked": "%d frames, %g-%g" % (len(frames), frames[0], frames[-1]), "animated_channels": keyed,
-            "issues": issues[:30], "passed": not issues, "not_checked": skipped, "seconds": round(time.time() - began, 1),
-            "note": "Measured, not seen: 'may be' items need a look.", **({"camera_idea": offer} if offer else {}), **({"decide_ik_or_fk": hands} if hands else {}), **({"page": page} if page and issues else {})}
-
-
-def _motion_sheet(who, span):
-    """The whole motion in one small picture, drawn from measured positions: the body as sticks on the frames that matter,
-    and below it the path of every main part, one dot per frame. The scene, the view and the time are not touched."""
-    _, QtGui, _, _ = _qt()
-    start, end = min(span), max(span)
-    body, step = _body(who), int((max(span) - min(span)) // 240) + 1
-    frames = [start + i * step for i in range(int((end - start) / step) + 1)]
-    if len(frames) < 3 or "hips" not in body:
-        raise ValueError("A motion sheet needs at least three frames and a character whose hips are known.")
-    tracks = {part: [] for part in body}
-    with _visit_frames():
-        for f in frames:
-            cmds.currentTime(f)
-            for part, node in body.items():
-                tracks[part].append(_place(node))
-    up = 2 if cmds.upAxis(query=True, axis=True) == "z" else 1
-    across = [1.0, 0.0, 0.0]
-    for pair in ("thigh", "shoulder", "foot"):
-        if pair + "_L" in tracks and pair + "_R" in tracks:
-            across = [a - b for a, b in zip(tracks[pair + "_L"][0], tracks[pair + "_R"][0])]
-            break
-    ahead = [-across[2], 0.0, across[0]] if up == 1 else [across[1], -across[0], 0.0]  # where the character looks
-    long = sum(a * a for a in ahead) ** 0.5 or 1.0
-    ahead = [a / long for a in ahead]
-    flat = {p: [(-sum(a * b for a, b in zip(q, ahead)), -q[up]) for q in t] for p, t in tracks.items()}  # looks to the left, like a side view
-    # frames for the poses: equal shares of all movement, so fast parts get more poses
-    total, sums = 0.0, [0.0]
-    for i in range(1, len(frames)):
-        total += sum(_gap(t[i], t[i - 1]) for t in tracks.values())
-        sums.append(total)
-    picks = sorted(set([0, len(frames) - 1] + [min(range(len(frames)), key=lambda i: abs(sums[i] - total * k / 13.0)) for k in range(1, 13)]))
-    wide, tall = 1400, 800
-    sheet = QtGui.QImage(wide, tall, QtGui.QImage.Format_RGB32)
-    sheet.fill(QtGui.QColor(24, 26, 30))
-    painter = QtGui.QPainter(sheet)
-    painter.setRenderHint(QtGui.QPainter.Antialiasing)
-    painter.setFont(_font(QtGui, 13, 500))
-    low, high = max(q[1] for t in flat.values() for q in t), min(q[1] for t in flat.values() for q in t)
-    cell = wide / float(len(picks))
-    reach = max(max(abs(t[i][0] - flat["hips"][i][0]) for t in flat.values()) for i in picks) or 1.0
-    scale = min(330.0 / max(low - high, 1e-3), cell * 0.62 / reach)
-    sticks = [("hips", "chest", None), ("chest", "head", None)] + [(a + "_" + s, b + "_" + s, s) for s in "LR" for a, b in
-              (("shoulder", "elbow"), ("elbow", "hand"), ("thigh", "knee"), ("knee", "foot"), ("foot", "toe"))]
-    tint = {None: QtGui.QColor(240, 240, 240), "L": QtGui.QColor(90, 170, 255), "R": QtGui.QColor(255, 150, 80)}
-    for column, i in enumerate(picks):
-        middle, base = cell * (column + 0.5), 375.0
-        spot = lambda q: (int(middle + (q[0] - flat["hips"][i][0]) * scale), int(base + (q[1] - low) * scale))
-        painter.setPen(QtGui.QPen(QtGui.QColor(80, 80, 80), 1))
-        painter.drawLine(int(cell * column) + 3, int(base), int(cell * (column + 1)) - 3, int(base))
-        for a, b, side in sticks:
-            if a in flat and b in flat:
-                painter.setPen(QtGui.QPen(tint[side], 3))
-                painter.drawLine(*(spot(flat[a][i]) + spot(flat[b][i])))
-        if "head" in flat:
-            painter.setPen(QtGui.QPen(tint[None], 3))
-            x, y = spot(flat["head"][i])
-            painter.drawEllipse(x - 5, y - 5, 10, 10)
-        painter.setPen(QtGui.QColor(255, 255, 255))
-        painter.drawText(int(cell * column) + 6, 20, "%g" % frames[i])
-    parts = [p for p in ("hips", "chest", "head", "hand_L", "hand_R", "elbow_L", "elbow_R", "knee_L", "knee_R", "foot_L", "foot_R") if p in flat][:12]
-    cell = wide / 6.0
-    for n, part in enumerate(parts):
-        track, left, top = flat[part], cell * (n % 6), 395 + 200 * (n // 6)
-        x0, x1, y0, y1 = min(q[0] for q in track), max(q[0] for q in track), min(q[1] for q in track), max(q[1] for q in track)
-        zoom = min((cell - 30) / max(x1 - x0, 1e-3), 160 / max(y1 - y0, 1e-3), 400.0 / max(low - high, 1e-3))
-        at = lambda q: (int(left + cell / 2 + (q[0] - (x0 + x1) / 2) * zoom), int(top + 108 + (q[1] - (y0 + y1) / 2) * zoom))
-        for i in range(1, len(track)):
-            painter.setPen(QtGui.QPen(QtGui.QColor.fromHsv(int(280.0 * i / len(track)), 200, 255), 2))
-            painter.drawLine(*(at(track[i - 1]) + at(track[i])))
-            x, y = at(track[i])
-            painter.drawEllipse(x - 1, y - 1, 3, 3)
-        painter.setPen(QtGui.QColor(255, 255, 255))
-        painter.drawText(int(left) + 8, int(top) + 16, part)
-    painter.end()
-    folder = tempfile.mkdtemp(prefix="wrapline_")
-    try:
-        path = os.path.join(folder, "motion.png")
-        sheet.save(path)
-        with open(path, "rb") as handle:
-            data = base64.b64encode(handle.read()).decode("ascii")
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
-    return {"png_base64": data, "character": who["name"], "frames": [frames[i] for i in picks],
-            "how_to_read": "Top: side view poses, left side blue, right side orange. Below: the path of each part, a dot per frame, red first, violet last. "
-                           "Look at every path: clean curves, dots wide apart where fast and close together where slow, no corner, no stop everywhere at once."}
-
-
-def _seen(top):
-    """Is at least one model of this character visible? Looks at its own switches, those of the groups above and display layers."""
-    for mesh in (cmds.listRelatives(top, allDescendents=True, type="mesh", fullPath=True, noIntermediate=True) or [])[:200]:
-        path, on = mesh, True
-        while path and on:
-            on = cmds.getAttr(path + ".visibility") and not (cmds.getAttr(path + ".overrideEnabled") and not cmds.getAttr(path + ".overrideVisibility"))
-            path = path.rsplit("|", 1)[0]
-        if on:
-            return True
-    return not cmds.listRelatives(top, allDescendents=True, type="mesh")
-
-
-def _trail_parts():
-    """Up to ten parts for the trails: those with a fault first, then what matters most."""
-    order = ["head", "chest", "hips", "foot_L", "foot_R", "paw_L", "paw_R", "hand_L", "hand_R", "tail tip", "elbow_L", "elbow_R", "knee_L", "knee_R"]
-    parts = _paths["parts"]
-    return (sorted(_paths["marks"], key=lambda p: -len(_paths["marks"][p]))[:6] + [p for p in order if p in parts and p not in _paths["marks"]] + [p for p in parts if p not in order and p not in _paths["marks"]])[:10]
-
-
-def _draw_trails(QtGui, painter, cell, top, names, first, last):
-    """Motion trails, one dot per frame, first row from the side, second row from the front, travel taken out. A red ring is a fault."""
-    frames, up, ways = _paths["frames"], _paths["up"], _paths["parts"]
-    picks = [i for i, f in enumerate(frames) if first <= f <= last]
-    flat = [i for i in range(3) if i != up]
-    base = ways.get("hips") or ways[names[0]]
-    ahead, side_way = flat[1], flat[0]  # the same directions as in the pictures above
-    stays = _gap([base[0][q] for q in flat], [base[-1][q] for q in flat]) < 0.3 * _paths["size"]
-    def calm(q, i):  # where the body is on its way, without its small moves
-        if stays:
-            return 0.0
-        near = range(max(0, i - 12), min(len(base), i + 13))
-        mid, level = sum(near) / float(len(near)), sum(base[k][q] for k in near) / len(near)
-        return level + (i - mid) * sum((k - mid) * (base[k][q] - level) for k in near) / max(sum((k - mid) ** 2 for k in near), 1e-9)
-    for n, name in enumerate(names):
-        for row, across in enumerate((ahead, side_way)):
-            dots = [(ways[name][i][across] - calm(across, i), -ways[name][i][up]) for i in picks]
-            x0, x1, y0, y1 = min(d[0] for d in dots), max(d[0] for d in dots), min(d[1] for d in dots), max(d[1] for d in dots)
-            zoom = min((cell - 26) / max(x1 - x0, 0.03 * _paths["size"]), (cell - 46) / max(y1 - y0, 0.03 * _paths["size"]))
-            spot = lambda d: (int(n * cell + cell / 2 + (d[0] - (x0 + x1) / 2) * zoom), int(top + row * cell + 12 + cell / 2 + (d[1] - (y0 + y1) / 2) * zoom))
-            for k in range(1, len(dots)):
-                painter.setPen(QtGui.QPen(QtGui.QColor.fromHsv(int(280.0 * k / len(dots)), 170, 255), 1))
-                painter.drawLine(*(spot(dots[k - 1]) + spot(dots[k])))
-                x, y = spot(dots[k])
-                painter.drawEllipse(x - 1, y - 1, 2, 2)
-            painter.setPen(QtGui.QPen(QtGui.QColor(255, 40, 40), 2))
-            for k, i in enumerate(picks):
-                if frames[i] in _paths["marks"].get(name, []):
-                    x, y = spot(dots[k])
-                    painter.drawEllipse(x - 5, y - 5, 10, 10)
-            painter.setPen(QtGui.QColor(255, 255, 255))
-            painter.drawText(n * cell + 6, top + row * cell + 16, name[:18] + (" side" if row == 0 else " front"))
 
 
 def _skin_bones(tops):
@@ -7004,155 +4365,6 @@ def _skin_bones(tops):
         for skin in cmds.ls(cmds.listHistory(mesh, pruneDagObjects=True) or [], type="skinCluster") or []:
             bones += cmds.ls(cmds.skinCluster(skin, query=True, weightedInfluence=True) or [], long=True) or []
     return list(dict.fromkeys(bones))[:300]
-
-
-def _view_sheet(frames=None, character=None, views=None, motion=None, nodes=None, play=None, close=None):
-    """One small picture: rows are frames, columns are front, side, back and the game camera.
-    play=[start, end]: the whole animation, ten moments from every side; the second time the moments in between.
-    close="hand_L", "hand_R" or "face": four near looks that turn with that part."""
-    QtC, QtGui, QtW, _ = _qt()
-    things = cmds.ls(nodes or [], long=True, objectsOnly=True) or []
-    if nodes and not things:
-        raise ValueError("Not in the scene: %s" % ", ".join(nodes[:5]))
-    who = {"name": ", ".join(_short(t) for t in things[:4]), "top": ""} if things else _character(character)
-    if motion and len(motion) == 2:
-        return _motion_sheet(who, [float(f) for f in motion])
-    near = _close_up(who, close) if close and not things else None
-    if near:
-        play, views = None, ["1", "2", "3", "4"]
-    whole = bool(play and len(play) == 2)
-    if whole:
-        first, last = float(min(play)), float(max(play))
-        gap = max((last - first) / 9.5, 1.0)
-        frames = sorted({float(round(first + (i + (0.5 if _job["looks"] % 2 else 0)) * gap)) for i in range(10)})
-        frames = [f for f in frames if f <= last] or [first]
-        views = ["side", "front", "back", "top"]
-    frames = [float(f) for f in (frames or [cmds.currentTime(query=True)])][:10 if whole else 6]
-    panel = next((p for p in [cmds.getPanel(withFocus=True)] + (cmds.getPanel(visiblePanels=True) or [])
-                  if p and cmds.getPanel(typeOf=p) == "modelPanel"), None)
-    if not panel:
-        raise ValueError("No 3D view is open in Maya, so no picture was taken.")
-    games = [c for c in (cmds.listRelatives(cmds.ls(type="camera") or [], parent=True, fullPath=True) or [])
-             if _short(c) not in ("persp", "top", "front", "side", "bottom", "back", "left")]
-    views = views if near else [v for v in (views or ["front", "side", "back", "camera"]) if v in ("front", "side", "back", "top") or (v == "camera" and games)] or ["front"]
-    cell, picks = 170 if whole else 300 if len(frames) <= 3 else 220, cmds.ls(selection=True, long=True) or []
-    old_camera = cmds.modelEditor(panel, query=True, camera=True)
-    shown = {f: cmds.modelEditor(panel, query=True, **{f: True}) for f in ("nurbsCurves", "joints", "locators", "ikHandles", "grid", "cameras", "handles")}
-    folder, made, cells = tempfile.mkdtemp(prefix="wrapline_"), [], []
-    visit = _visit_frames(draw=True)
-    visit.__enter__()
-    alone, sets = False, set(cmds.ls(type="objectSet") or [])
-    try:
-        tops = things or ["|" + who["top"].lstrip("|")]
-        if (not cmds.isolateSelect(panel, query=True, state=True) and cmds.objExists(tops[0])
-                and (things or cmds.listRelatives(tops[0], allDescendents=True, type="mesh"))):  # only this character in the picture
-            cmds.isolateSelect(panel, state=1)
-            alone = True
-            for top in tops:
-                cmds.isolateSelect(panel, addDagObject=top)
-            if near and close.startswith("hand"):  # what the hand holds belongs in the picture
-                cmds.currentTime(frames[0])
-                chain = _finger_chains(who)[close[-1]]
-                spots = [_place(b) for v in chain.values() if isinstance(v, list) for b in v]
-                for prop in _props_near(who, spots, 0.5 * max(_gap(a, b) for a in spots for b in spots[:2])):
-                    cmds.isolateSelect(panel, addDagObject=prop.rsplit("|", 1)[0])
-        cmds.select(clear=True)
-        cmds.modelEditor(panel, edit=True, nurbsCurves=False, joints=False, locators=False, ikHandles=False, grid=False, cameras=False, handles=False)
-        z_up = cmds.upAxis(query=True, axis=True) == "z"
-        joints, room = [] if things else [b for b in _body(who).values()], 1.35
-        if things or len(joints) < 12:  # an unusual rig or a chosen model: frame the bones that move it
-            joints, room = _skin_bones(tops) or joints, 1.65  # ears, nose and tail reach further than the bones
-        camera = cmds.camera(orthographic=True, name="wraplineView")[0]
-        made.append(camera)
-        for row, frame in enumerate(frames):
-            cmds.currentTime(frame)
-            box = cmds.exactWorldBoundingBox(things) if things and not joints else None
-            spots = [box[:3], box[3:]] if box else [_place(j) for j in joints] or [[0, 0, 0], [0, 180, 0]]
-            low, high = [min(p[i] for p in spots) for i in range(3)], [max(p[i] for p in spots) for i in range(3)]
-            mid = [(a + b) / 2.0 for a, b in zip(low, high)]
-            wide = max(max(b - a for a, b in zip(low, high)) * (1.35 if box else room), 1.0)
-            looks = near() if near else []
-            for column, view in enumerate(views):
-                use, label = camera, view
-                if near:
-                    label, centre, out_way, up_way, wide, before = looks[column]
-                    across = _unit(_cross(up_way, out_way))
-                    up_way = _unit(_cross(out_way, across))
-                    away = wide * 5
-                    spot = [c + away * o for c, o in zip(centre, out_way)]
-                    cmds.xform(camera, worldSpace=True, matrix=across + [0.0] + up_way + [0.0] + list(out_way) + [0.0] + spot + [1.0])
-                    shape = cmds.listRelatives(camera, shapes=True)[0]
-                    cmds.setAttr(shape + ".orthographicWidth", wide)
-                    cmds.setAttr(shape + ".nearClipPlane", away - before * wide)  # body parts in front of it are cut away
-                    cmds.setAttr(shape + ".farClipPlane", away * 10)
-                elif view == "camera":
-                    use = games[0]
-                    label = _short(use)
-                else:
-                    turn = {"front": 0, "side": 90, "back": 180, "top": 0}[view]
-                    import math
-                    away = wide * 5
-                    if view == "top":  # from above, the front of the character at the bottom
-                        cmds.xform(camera, worldSpace=True, translation=[mid[0], mid[1], mid[2] + away] if z_up else [mid[0], mid[1] + away, mid[2]], rotation=[0, 0, 0] if z_up else [-90, 0, 0])
-                    elif z_up:
-                        spot = [mid[0] + math.sin(math.radians(turn)) * away, mid[1] - math.cos(math.radians(turn)) * away, mid[2]]
-                        cmds.xform(camera, worldSpace=True, translation=spot, rotation=[90, 0, turn])
-                    else:
-                        spot = [mid[0] + math.sin(math.radians(turn)) * away, mid[1], mid[2] + math.cos(math.radians(turn)) * away]
-                        cmds.xform(camera, worldSpace=True, translation=spot, rotation=[0, turn, 0])
-                    shape = cmds.listRelatives(camera, shapes=True)[0]
-                    cmds.setAttr(shape + ".orthographicWidth", wide)
-                    cmds.setAttr(shape + ".farClipPlane", away * 10)
-                cmds.modelEditor(panel, edit=True, camera=use)
-                path = os.path.join(folder, "%d_%d.png" % (row, column))
-                cmds.playblast(frame=[frame], format="image", compression="png", completeFilename=path, viewer=False, offScreen=True,
-                               percent=100, widthHeight=[cell, cell], showOrnaments=False, editorPanelName=panel)
-                cells.append((row, column, path, "%s  f%g" % (label, frame)))
-        trails = _trail_parts() if whole and _paths.get("name") == who["name"] else []
-        if whole:  # time runs from left to right
-            cells = [(column, row, path, label) for row, column, path, label in cells]
-        sheet = QtGui.QImage(cell * (len(frames) if whole else len(views)), cell * ((len(views) + (2 if trails else 0)) if whole else len(frames)), QtGui.QImage.Format_RGB32)
-        sheet.fill(QtGui.QColor(0, 0, 0))
-        painter = QtGui.QPainter(sheet)
-        painter.setPen(QtGui.QColor(255, 255, 255))
-        painter.setFont(_font(QtGui, 15, 600))
-        for row, column, path, label in cells:
-            painter.drawImage(column * cell, row * cell, QtGui.QImage(path))
-            painter.drawText(column * cell + 8, row * cell + 20, label)
-        if trails:
-            _draw_trails(QtGui, painter, cell, len(views) * cell, trails, first, last)
-        painter.end()
-        out = os.path.join(folder, "sheet.png")
-        sheet.save(out)
-        with open(out, "rb") as handle:
-            data = base64.b64encode(handle.read()).decode("ascii")
-    finally:
-        if alone:
-            try:
-                cmds.isolateSelect(panel, state=0)
-                made += [n for n in cmds.ls(type="objectSet") or [] if n not in sets and "ViewSelectedSet" in n]
-            except Exception:
-                pass
-        try:
-            cmds.modelEditor(panel, edit=True, camera=old_camera, **shown)
-        except Exception:
-            pass
-        for node in made:
-            if cmds.objExists(node):
-                cmds.delete(node)
-        if picks:
-            cmds.select(picks)
-        visit.__exit__(None, None, None)
-        shutil.rmtree(folder, ignore_errors=True)
-    about = {"png_base64": data, "views": views, "frames": frames, "character": who["name"]}
-    if not things and not _seen(tops[0]):
-        about["next"] = "Nothing to see: this character is hidden (visibility or its display layer is off). This look does not count. Ask the person to show it, or whether another character is meant."
-    elif whole and not things:
-        about["next"] = _watched(first, last)
-        offer = _offer_camera(_job["camera"]) if not _job["unchecked"] else None
-        if offer:
-            about["camera_idea"] = offer
-    return about
 
 
 # ---------------------------------------------------------------- Maya to Blender and back: only movement travels, never the rig
@@ -7520,7 +4732,7 @@ def _blender_trip(do, character=None, start=None, end=None):
     return {"changed": {n: _short(plan[n]) for n in changed}, "also_keyed_to_match": [_short(c) for n, c in plan.items() if n not in changed], "frames": [first, last], "layer": layer, "auto_backup": backup, "largest_error_cm": round(worst, 4),
             "note": "Only these FK controls got keys, on their own override layer. A control that had no key also got one key with its old value, so it goes back to it. Muting or deleting the layer gives the old animation back. Bones, skin and the first animation were not touched. "
                     "Outside these frames the layer has no effect. If the clip goes on there, the change must start and end at zero, or it jumps.",
-            "next": "Run maya_check_quality on these frames, then look once."}
+            "next": "Run %s on these frames, then look once." % ("maya_check_quality" if _smart["on"] else "maya_check_animation")}
 
 
 # ---------------------------------------------------------------- Bones and skin: read always, change only when Safety is off
@@ -7535,139 +4747,6 @@ def _skin_weights(skin):
     weights, count = fn.getWeights(path, om.MObject())
     names = [p.partialPathName() for p in fn.influenceObjects()]
     return shape, weights, count, names
-
-
-def _vertex_list(shape, ids, limit=6):
-    return ["%s.vtx[%d]" % (shape.split("|")[-1], i) for i in ids[:limit]]
-
-
-def _bind_spots(joints):
-    """Where the bones stood when the skin was bound: {short name: place}. Empty when nothing is skinned."""
-    own, spots = set(joints), {}
-    for skin in cmds.ls(type="skinCluster") or []:
-        for i in cmds.getAttr(skin + ".matrix", multiIndices=True) or []:
-            found = cmds.ls(cmds.listConnections("%s.matrix[%d]" % (skin, i), source=True, destination=False, type="joint") or [], long=True)
-            if found and found[0] in own and _short(found[0]) not in spots:
-                m = om.MMatrix(cmds.getAttr("%s.bindPreMatrix[%d]" % (skin, i))).inverse()
-                spots[_short(found[0])] = [m[12], m[13], m[14]]
-    return spots
-
-
-def _check_rig(what="roles", character=None, skin=None, frames=None, max_influences=4):
-    """Read only. what: posing (try the controls and learn this rig), roles, joints, skin, or stretch (how the skin holds up at the given frames)."""
-    if what == "posing":
-        return _rig_card(_character(character), again=True)
-    if what == "roles":
-        who = _character(character)
-        roles, how = _roles(who)
-        return {"character": who["name"], "type": who["type"], "found_by": how, "roles": {r: c.split("|")[-1] for r, c in sorted(roles.items())},
-                "switches": _switches(who)[:12], "warnings": _idle_keys(who), "controls_total": len(who["controls"]),
-                "note": "Roles found by names can be wrong on an unusual rig: test one control before keying many."}
-    if what == "joints":
-        who = _character(character) if _characters() else None
-        joints = [j for j in cmds.ls(type="joint", long=True) or [] if not who or j.split("|")[1] == who["top"]]
-        names, problems = {}, []
-        for j in joints:
-            names.setdefault(j.split("|")[-1], []).append(j)
-
-        def add(kind, items):
-            if items:
-                problems.append({"problem": kind, "count": len(items), "examples": items[:6]})
-        add("same name used twice", [n for n, p in names.items() if len(p) > 1])
-        add("scale is not 1", [_short(j) for j in joints if any(abs(v - 1) > 1e-3 for v in cmds.getAttr(j + ".scale")[0])])
-        add("rotate axis is not zero", [_short(j) for j in joints if any(abs(v) > 1e-3 for v in cmds.getAttr(j + ".rotateAxis")[0])])
-        add("zero length (sits on its parent)", [_short(j) for j in joints if (cmds.listRelatives(j, parent=True, type="joint")
-            and max(abs(v) for v in cmds.getAttr(j + ".translate")[0]) < 1e-4)])
-        straight = []
-        for handle in cmds.ls(type="ikHandle") or []:
-            chain = cmds.ikHandle(handle, query=True, jointList=True) or []
-            if len(chain) != 2 or any(abs(v) > 0.05 for v in cmds.getAttr(chain[1] + ".preferredAngle")[0]):
-                continue
-            a, b = (cmds.xform(j, query=True, worldSpace=True, translation=True) for j in chain)
-            tip = (cmds.listRelatives(chain[1], children=True, type="joint", fullPath=True) or [None])[0]
-            if tip:
-                c = cmds.xform(tip, query=True, worldSpace=True, translation=True)
-                if _gap(a, b) + _gap(b, c) - _gap(a, c) < 1e-4 * _gap(a, c):  # dead straight: the solver cannot know where to bend
-                    straight.append(chain[1])
-        add("IK chain has no preferred bend", straight)
-        pairs, spots, bound = [], {}, _bind_spots(joints)  # skinned: the pose it was skinned in, whatever frame is open
-        for j in joints:
-            if bound:
-                if _short(j) in bound and _side(_short(j)):
-                    spots[_short(j)] = bound[_short(j)]
-            elif _side(_short(j)):
-                spots[_short(j)] = cmds.xform(j, query=True, worldSpace=True, translation=True)
-        size = max([p[1] for p in spots.values()] or [1]) - min([p[1] for p in spots.values()] or [0]) or 1
-        for name, spot in spots.items():
-            other = spots.get(re.sub(r"_L$", "_R", name) if name.endswith("_L") else name.replace("Left", "Right") if "Left" in name else "")
-            if other and (abs(spot[0] + other[0]) > 0.01 * size or _gap(spot[1:], other[1:]) > 0.01 * size):
-                pairs.append(name)
-        add("left and right do not mirror in the bind pose" if bound else "left and right do not mirror in this pose", pairs)
-        return {"joints": len(joints), "problems": problems, "note": "Read only. Left and right were compared in the pose the skin was bound in." if bound else
-                "Read only. There is no skin yet, so left and right were compared as they stand now: this only means something in the rest pose."}
-    skins = [skin] if skin else (cmds.ls(type="skinCluster") or [])
-    if not skins:
-        raise ValueError("There is no skinned mesh in this scene.")
-    if what == "skin":
-        report = []
-        for name in skins[:12]:
-            try:
-                shape, weights, count, names = _skin_weights(name)
-            except Exception as exc:
-                report.append({"skin": name, "error": str(exc)[:120]})
-                continue
-            none, off, many, tiny, used = [], [], [], 0, set()
-            for v in range(len(weights) // count):
-                row = weights[v * count:(v + 1) * count]
-                live = [(i, w) for i, w in enumerate(row) if w > 1e-5]
-                total = sum(w for _, w in live)
-                if not live:
-                    none.append(v)
-                elif abs(total - 1) > 1e-3:
-                    off.append(v)
-                if len(live) > max_influences:
-                    many.append(v)
-                tiny += sum(1 for _, w in live if w < 0.01)
-                used.update(i for i, _ in live)
-            report.append({"skin": name, "mesh": shape.split("|")[-1], "vertices": len(weights) // count, "influences": count,
-                           "no_weight": {"count": len(none), "examples": _vertex_list(shape, none)},
-                           "does_not_add_to_1": {"count": len(off), "examples": _vertex_list(shape, off)},
-                           "more_than_%d_influences" % max_influences: {"count": len(many), "examples": _vertex_list(shape, many)},
-                           "tiny_weights_under_0.01": tiny, "influences_doing_nothing": [names[i] for i in range(count) if i not in used][:12]})
-        return {"skins": report, "to_fix": "maya_fix_skin, only after the person unlocks Safety."}
-    if what == "stretch":
-        frames = [float(f) for f in (frames or [])][:4]
-        if len(frames) < 2:
-            raise ValueError("Give 2 to 4 frames: first a relaxed pose, then the poses to test.")
-        report = []
-        with _visit_frames():
-            for name in skins[:3]:
-                shape, weights, count, names = _skin_weights(name)
-                mesh = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0))
-                if mesh.numEdges > 80000:
-                    report.append({"mesh": shape.split("|")[-1], "skipped": "too dense for this check"})
-                    continue
-                edges = [mesh.getEdgeVertices(e) for e in range(mesh.numEdges)]
-                rest = None
-                for frame in frames:
-                    cmds.currentTime(frame)
-                    p = om.MFnMesh(om.MSelectionList().add(shape).getDagPath(0)).getPoints()
-                    lengths = [p[a].distanceTo(p[b]) for a, b in edges]
-                    if rest is None:
-                        rest = lengths
-                        continue
-                    where = {}
-                    for (a, b), was, now_long in zip(edges, rest, lengths):
-                        if was > 1e-4 and (now_long < 0.3 * was or now_long > 2.2 * was):
-                            row = weights[a * count:(a + 1) * count]
-                            joint = names[max(range(count), key=row.__getitem__)]
-                            entry = where.setdefault(joint, [0, 0])
-                            entry[0 if now_long < was else 1] += 1
-                    worst = sorted(where.items(), key=lambda x: -sum(x[1]))[:8]
-                    report.append({"mesh": shape.split("|")[-1], "frame": frame, "compared_with": frames[0],
-                                   "worst": [{"near": j, "pinched_edges": c, "stretched_edges": s} for j, (c, s) in worst if c + s >= 4]})
-        return {"result": report, "note": "Edges under 30% or over 220% of their relaxed length, grouped by the bone that holds them."}
-    raise ValueError("what must be posing, roles, joints, skin or stretch.")
 
 
 def _write_weights(skin, weights, count, rows):
@@ -7774,7 +4853,7 @@ def _fix_skin(skin, fix, vertices=None, max_influences=4, confirmed=False):
     if _lock_on():
         raise ValueError(LOCKED)
     if not cmds.objExists(skin) or cmds.nodeType(skin) != "skinCluster":
-        raise ValueError("%s is not a skin cluster. maya_check_rig what=skin lists them." % skin)
+        raise ValueError("%s is not a skin cluster. Find them with cmds.ls(type='skinCluster')." % skin)
     if not confirmed:
         raise ValueError("Nothing was changed. Tell the person exactly what will change (%s on %s) and call again with confirmed=true after a yes." % (fix, skin))
     shape, weights, count, _ = _skin_weights(skin)
@@ -7828,7 +4907,7 @@ def _fix_skin(skin, fix, vertices=None, max_influences=4, confirmed=False):
     really = sum(1 for v in range(total) if any(abs(after[v * count + i] - weights[v * count + i]) > 1e-5 for i in range(count))) if len(after) == len(weights) else None
     return {"fix": fix, "skin": skin, "vertices_considered": changed, "vertices_really_changed": really,
             **({"without_an_exact_partner": loose, "look_there": "The mesh is not the same on both sides at these points: the nearest point was used."} if loose else {}),
-            "next": "Check again with maya_check_rig what=skin, then look at a bent pose. One maya_undo takes it back."}
+            "next": "Measure the weights again, then look at a bent pose. One maya_undo takes it back."}
 
 
 @contextlib.contextmanager
@@ -7864,11 +4943,11 @@ def _perform(request):
         "get_attributes": _get_attributes,
         "get_animation": _get_animation,
         "set_keyframes": _set_keyframes,
-        "pose_hand": _pose_hand,
+        "pose_hand": _smart_part("_pose_hand"),
         "write_animation": _write_animation,
         "preview_frames": _preview_frames,
         "check_scene": _check_scene,
-        "check_asset": _check_asset,
+        "check_asset": _smart_part("_check_asset"),
         "backup": _backup,
         "undo": _undo,
         "plan": _plan,
@@ -7880,9 +4959,9 @@ def _perform(request):
         "hotkeys": _hotkeys,
         "animo": _animo,
         "start": _start,
-        "quality": _check_quality,
-        "view_sheet": _view_sheet,
-        "check_rig": _check_rig,
+        "quality": _smart_part("_check_quality"),
+        "view_sheet": _smart_part("_view_sheet"),
+        "check_rig": _smart_part("_check_rig"),
         "fix_skin": _fix_skin,
         "delete_files": _delete_files,
         "close_windows": _close_windows,
@@ -7925,27 +5004,14 @@ def _to_watch():
     """Strict rule for every animation: watched twice from start to end, from all sides, and the last time after the last change. Says the next step."""
     if not _job["unchecked"]:
         return None
+    if not _smart["on"]:
+        _job["unchecked"] = False
+        return "Check it once before you say it is done: maya_check_animation on the controls you keyed, then one look with maya_screenshot."
     if not _job["measured"]:
         return "Not finished: run maya_check_quality on all animated frames (it plays every frame), then maya_view_sheet play=[first, last]. Viewing %d of 2 is still open." % (min(_job["looks"], 1) + 1)
     return "Not finished: viewing %d of 2 is still open. Now maya_view_sheet play=[%g, %g]: the whole animation from side, front, back and top." % ((min(_job["looks"], 1) + 1,) + tuple(_job["measured"]))
 
 
-def _watched(start, end):
-    """The whole animation was shown from all sides. Counts only after every frame was measured."""
-    span = _job["measured"]
-    if not _job["unchecked"]:
-        return "Nothing changed since the last viewing."
-    if not span:
-        return "This one does not count yet: the animation changed after the last maya_check_quality. Run it on all animated frames, then look again."
-    if start > span[0] + 1 or end < span[1] - 1:
-        return "This one does not count: it must show the whole animation, play=[%g, %g]." % tuple(span)
-    _job["looks"] += 1
-    see = "Last two rows: the motion trail of every part, from the side and the front, one dot per frame. A clean trail is a smooth curve; a corner, a zigzag, a spike or a red ring is a fault: fix it. Then go through every picture, row by row: weight over the feet, both sides of the body, spine and head from the front and the top, hands and feet, parts inside each other, anything that stands still or moves all at once. "
-    if _job["looks"] < 2:
-        _job["measured"] = None
-        return "Viewing 1 of 2. " + see + "Fix every fault on the controls. Then viewing 2: maya_check_quality, then play again. It shows the frames in between. Not done before that."
-    _job.update(unchecked=False, rounds=0, looks=0, measured=None)
-    return "Viewing 2 of 2. " + see + "A fault left? Fix it and watch again. Nothing left? Then it is done: tell the person it was watched twice from all sides, and name what is still weak."
 MODELS = re.compile(r"\bpoly(?!Evaluate|Info|ListComponentConversion|ColorPerVertex|UVOverlap|Select|Options)[A-Z]\w+\s*\(")
 SHADES = re.compile(r"shadingNode|colorSpace|fileTextureName|\bhyperShade\s*\(")
 ANIMATES = re.compile(r"setKeyframe|pasteKey|cutKey|keyTangent|\bkeyframe\s*\([^)]*(edit|\be)\s*=\s*True")
@@ -7954,8 +5020,10 @@ ANIMATES = re.compile(r"setKeyframe|pasteKey|cutKey|keyTangent|\bkeyframe\s*\([^
 def _after_change(request, data):
     """Remember that animation changed, and say in the reply that the job is not finished until it was checked."""
     action = request.get("action")
-    if action == "save" and isinstance(data, dict) and _to_watch():
-        data["next"] = "Saved, but the job is not done. " + _to_watch()
+    if action == "save" and isinstance(data, dict) and _job["unchecked"]:
+        data["next"] = "Saved. " + str(_to_watch() or "")
+    if isinstance(data, dict) and data.get("locked"):
+        return data
     if not isinstance(data, dict) or action not in ("python", "set_keyframes", "pose_hand", "write_animation", "fix", "animo", "tool_run") and not (action == "blender_trip" and data.get("layer")):
         return data
     if action == "tool_run" and not re.search(r"retarget|rebake", json.dumps(request, default=str), re.I):
@@ -7970,7 +5038,7 @@ def _after_change(request, data):
     elif action == "python" and data.get("changed", {}).get("scene_edited"):
         code = str(request.get("code", ""))
         kind = "model" if MODELS.search(code) else "textures" if SHADES.search(code) else None
-        if kind:
+        if kind and _smart["on"]:
             data["next"] = "When this part is ready: maya_check_asset what=%s, fix, check again." % kind
     return data
 
@@ -8003,12 +5071,15 @@ def _status():
 
 
 _half_told = [False]
+_right_chat = [0.0]  # when a chat side of this same version was last heard
 
 
 def _half_updated(chat):
     """The chat side and this plug-in come from two different versions: an update stopped halfway. Then nothing runs, only the way out is told."""
     old_chat = _version_tuple(chat or "0") < _version_tuple(VERSION)
-    way = ("quit Claude and ChatGPT completely (also the icon beside the clock) and open them again" if old_chat else "save, close every Maya and open it again")
+    twice = old_chat and time.time() - _right_chat[0] < 86400  # the new one is there too: an old copy was left behind in Claude
+    way = ("remove the old copy: in Claude open Settings > Extensions, uninstall the older Wrapline MCP for Maya, then quit Claude completely and open it again" if twice else
+           "quit Claude and ChatGPT completely (also the icon beside the clock) and open them again" if old_chat else "save, close every Maya and open it again")
 
     def tell():
         _dialog("Update not finished", "Wrapline MCP is %s in the chat app and %s in Maya, so nothing was run.\n\nPlease %s.\n\nStill the same? "
@@ -8025,6 +5096,7 @@ def _run_guarded(request):
     action = request.get("action")
     if request.get("chat") != VERSION and action != "undo":
         return _half_updated(re.sub(r"[^0-9.]", "", str(request.get("chat") or ""))[:12])
+    _right_chat[0] = time.time()
     if _tool_state.get("state") == "running":
         return {"ok": False, "error": "A Wrapline tool (%s) is still running inside Maya, so nothing new was sent. "
                 "Call maya_status and wait until tool_run.state is done." % _tool_state.get("tool")}
@@ -8368,7 +5440,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.6.3"
+VERSION = "1.6.4"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
@@ -8783,7 +5855,7 @@ def _progress_bar(QtCore, QtGui, QtWidgets):
     return Bar()
 
 
-def _card(subtitle, message, buttons, on_close=None, on_top=False, alert=False, bar=False):
+def _card(subtitle, message, buttons, on_close=None, on_top=False, alert=False, bar=False, extra=None):
     """Wrapline pop-up: a dark frameless card. It never blocks Maya or the bridge."""
     QtCore, QtGui, QtWidgets, window = _qt()
     Qt = QtCore.Qt
@@ -8912,6 +5984,8 @@ def _card(subtitle, message, buttons, on_close=None, on_top=False, alert=False, 
                 body.addSpacing(8)
                 body.addWidget(self.status)
                 body.addSpacing(16)
+            if extra:
+                extra(self, body, label)
             row = QtWidgets.QHBoxLayout()
             row.setSpacing(10)
             row.addStretch(1)
@@ -8976,14 +6050,14 @@ def _screen_pos(event):
     return event.globalPosition().toPoint() if hasattr(event, "globalPosition") else event.globalPos()
 
 
-def _dialog(subtitle, message, buttons, on_close=None, on_top=False, alert=False, question=False, bar=False):
+def _dialog(subtitle, message, buttons, on_close=None, on_top=False, alert=False, question=False, bar=False, extra=None):
     """Show a Wrapline pop-up. buttons: (name, look, action or None); look is False, True (blue) or "danger" (red).
     on_top: above other programs, with a flash in the taskbar, for a question that is waiting for the person."""
     if not question and _delete_state.get("state") == "waiting" and getattr(builtins, "_claude_maya_dialog", None) is not None:
         return  # a delete question is open: nothing else may cover or replace it
     _close_dialog()
     try:
-        card = _card(subtitle, message, buttons, on_close, on_top, alert, bar)
+        card = _card(subtitle, message, buttons, on_close, on_top, alert, bar, extra)
         card.appear()
         builtins._claude_maya_dialog = card
         if on_top:
@@ -9005,6 +6079,149 @@ def _report_problem():
             "Tell us what you did and what happened.\n\nMaya %s, version %s" % (cmds.about(version=True), VERSION),
             [("Close", False, None), ("GitHub", False, lambda: webbrowser.open(ISSUES_URL)),
              ("Contact", True, lambda: webbrowser.open(CONTACT_URL))])
+
+
+# --- Sign in: optional, the mail ID is enough. It sits in About. Everything else works without it ---
+GATE = os.environ.get("WRAPLINE_GATE") or "https://script.google.com/macros/s/AKfycbzw_LxFUGlCf_VWyTl8NmNwFWxaKPVvgnuhvSLHFCqrX4nMhdkDk8Z6ZmBuspEoZ8-7/exec"
+SIGNED_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".wrapline_pro.json")
+MAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$")
+
+
+def _signed():
+    try:
+        with open(SIGNED_FILE, encoding="utf-8") as handle:
+            data = json.load(handle)
+        return data if data.get("key") and data.get("mail") else {}
+    except Exception:
+        return {}
+
+
+def _curl():
+    """The system's own curl by its full path, so a program of that name in some folder is never run instead."""
+    own = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "curl.exe") if os.name == "nt" else "/usr/bin/curl"
+    return own if os.path.isfile(own) else shutil.which("curl") or shutil.which("curl.exe")
+
+
+def _ask_gate(data, done):
+    """Send one small request to the Wrapline gate with the system's own curl; done(answer) comes later on Maya's main thread. Nothing blocks."""
+    QtCore = _qt()[0]
+    curl = _curl()
+    if not curl or not GATE.startswith("https://"):
+        done({"ok": False, "why": "setup"})
+        return
+    proc = subprocess.Popen([curl, "-s", "-f", "-L", "-m", "25", "--proto", "=https", "--proto-redir", "=https", "-H", "content-type: text/plain;charset=utf-8", "--data-binary", "@-", GATE],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    proc.stdin.write(json.dumps(data).encode("utf-8"))
+    proc.stdin.close()
+    began = time.time()
+
+    def poll():
+        if proc.poll() is None:
+            if time.time() - began > 28:
+                proc.kill()
+                done({"ok": False, "why": "net"})
+            else:
+                QtCore.QTimer.singleShot(250, poll)
+            return
+        try:
+            done(json.loads(proc.stdout.read().decode("utf-8")))
+        except Exception:
+            done({"ok": False, "why": "net"})
+    QtCore.QTimer.singleShot(250, poll)
+
+
+SIGN_WORDS = {"mail": "That does not look like a mail ID.", "invited": "This mail ID is not invited. Check the spelling or write to support@wrapline.in.",
+              "full": "This mail ID is already used on its number of computers. Write to support@wrapline.in.", "tries": "Too many tries. Please wait 15 minutes.",
+              "error": "Something went wrong at Wrapline. Please try again in a minute.",
+              "net": "No answer. Is this computer online?", "setup": "Sign-in is not set up in this copy."}
+
+
+def _sign_in():
+    """The sign-in card: only the mail ID. It sends by itself when the mail ID is complete; Enter works too and tries again."""
+    if _signed():
+        _about()
+        return
+    QtCore, QtGui, QtWidgets, _ = _qt()
+    state = {"busy": False}
+
+    def fields(card, body, label):
+        mail, note = QtWidgets.QLineEdit(), label("", "#8F96A3", 12)
+        mail.setPlaceholderText("Your mail ID")
+        mail.setFixedSize(320, 38)
+        mail.setStyleSheet("QLineEdit { background: #17181A; color: #F4F6FA; border: 1px solid #42454B; border-radius: 8px; padding: 0 12px; font-size: 13px; } QLineEdit:focus { border-color: #3D8BFF; }")
+        body.addWidget(mail)
+        body.addSpacing(10)
+        note.setFixedSize(320, 36)  # room for two lines, so the card never changes its size
+        note.setWordWrap(True)
+        note.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
+        body.addWidget(note)
+        body.addSpacing(14)
+        wait = QtCore.QTimer(card)
+        wait.setSingleShot(True)
+
+        def say(text, bad=False):
+            note.setText(text)
+            note.setStyleSheet(note.styleSheet().replace("#8F96A3", "#F2666A") if bad else note.styleSheet().replace("#F2666A", "#8F96A3"))
+
+        def send():
+            wait.stop()
+            text = mail.text().strip().lower()
+            if state["busy"]:  # still typing while the first answer is on its way: look again after it
+                wait.start(700)
+                return
+            if not MAIL.match(text):
+                return
+            if not _computer():
+                say("This computer's system number could not be read. Write to support@wrapline.in.", True)
+                return
+            state["busy"] = True
+            say("Signing in...")
+
+            def answer(got):
+                state["busy"] = False
+                if not card.isVisible():
+                    return
+                if got.get("ok") and got.get("key"):
+                    with os.fdopen(os.open(SIGNED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:  # for this user only
+                        json.dump({"mail": text, "key": got["key"]}, handle)
+                    _dialog("Signed in", "You are signed in as %s.\n\nClose Claude or ChatGPT fully, open it again and start a new chat." % text, [("Done", True, None)])
+                elif mail.text().strip().lower() == text:
+                    say(SIGN_WORDS.get(got.get("why"), SIGN_WORDS["error"]), True)
+            _ask_gate({"do": "join", "mail": text, "pc": _computer(), "name": platform.node()[:40]}, answer)
+        wait.timeout.connect(send)
+        mail.textEdited.connect(lambda *_: (say(""), wait.start(2200)))
+        mail.returnPressed.connect(send)
+        QtCore.QTimer.singleShot(300, mail.setFocus)
+    _dialog("Sign in", "Type your mail ID.", [("Close", False, None)], extra=fields)
+
+
+def _computer():
+    """A fingerprint of this computer's own system number. The key only works together with it, so a copied key is useless elsewhere."""
+    import hashlib
+    number = ""
+    try:
+        if os.name == "nt":
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography", 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY) as place:
+                number = str(winreg.QueryValueEx(place, "MachineGuid")[0])
+        else:
+            text = subprocess.check_output(["/usr/sbin/ioreg", "-rd1", "-c", "IOPlatformExpertDevice"], timeout=5).decode("utf-8", "replace")
+            number = re.search(r'"IOPlatformUUID" = "([^"]+)"', text).group(1)
+    except Exception:
+        number = ""
+    return hashlib.sha256(("wrapline|" + number.strip().lower()).encode("utf-8")).hexdigest() if number.strip() else ""
+
+
+def _sign_out():
+    key = _signed().get("key")
+    try:
+        os.remove(SIGNED_FILE)
+    except OSError:
+        pass
+    _drop_smart()
+    if key:
+        _ask_gate({"do": "leave", "key": key}, lambda got: None)
+    _about()
 
 
 # --- Update notice: reads one small public version file from GitHub, when Maya opens, sends nothing about the person ---
@@ -9031,6 +6248,12 @@ def _is_newer(found):
 
 
 _update_told = [False]
+
+
+def _known_retired():
+    """What the last check said, so it also counts without internet."""
+    if cmds.optionVar(exists="wraplineRetired"):
+        _set_retired(cmds.optionVar(query="wraplineRetired"))
 
 
 def _known_update():
@@ -9129,7 +6352,7 @@ def _start_update(*_):
     windows = os.name == "nt"
     name = "Wrapline_MCP_for_Maya_%s.zip" % ("Windows" if windows else "Mac")
     start = "1_START_HERE_Windows.bat" if windows else "1_START_HERE_Mac.command"
-    curl = shutil.which("curl") or shutil.which("curl.exe")
+    curl = _curl()
     desk = _desktop()
     try:
         with tempfile.TemporaryFile(dir=desk):
@@ -9321,9 +6544,8 @@ def _check_update(ask=False, second=False):
     with a Qt timer on Maya's main thread. Nothing blocks and nothing runs in the background inside Maya; it never
     fails loudly: offline, blocked or no curl means no notice."""
     try:
-        if not ask and not _update_check_on():
-            return
-        curl = shutil.which("curl") or shutil.which("curl.exe")
+        quiet = not ask and not _update_check_on()  # switched off: no notice about new versions, only whether this one is still supported
+        curl = _curl()
         if not curl:
             return
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -9347,15 +6569,22 @@ def _check_update(ask=False, second=False):
                         return
                     QtCore.QTimer.singleShot(700, poll)
                     return
-                found = ""
+                found, told = "", {}
                 try:
-                    found = str(json.loads(proc.stdout.read().decode("utf-8")).get("version", ""))
+                    told = json.loads(proc.stdout.read().decode("utf-8"))
+                    found = str(told.get("version", ""))
                 except Exception:
                     found = ""
                 if not found and not second:
                     _check_update(ask, True)
                     return
-                if found and _is_newer(found):
+                if found and _set_retired(told.get("minimum"), found):
+                    _latest[0] = found
+                    _dialog("Update needed", "Version %s is no longer supported. Update to continue.\n\nYour scenes are not touched." % VERSION,
+                            [("Later", False, None), ("Update", "danger", lambda: _later(_start_update, 0.25))], alert=True)
+                elif quiet:
+                    return
+                elif found and _is_newer(found):
                     _show_update(found, ask)
                 elif found:
                     _latest[0] = None
@@ -9373,9 +6602,11 @@ def _check_update(ask=False, second=False):
 
 
 def _about():
+    who = _signed().get("mail")
     _dialog("Version %s" % VERSION,
-            "Connects Maya to your AI assistant, Claude or ChatGPT.\n\nFor Maya 2022 or newer. Not made by Autodesk.",
-            [("Close", True, None)])
+            "Connects Maya to your AI assistant, Claude or ChatGPT.\n\nFor Maya 2022 or newer. Not made by Autodesk."
+            + ("\n\nSigned in as %s" % who if who else ""),
+            [("Sign out", False, _sign_out) if who else ("Sign in", False, _sign_in), ("Close", True, None)])
 
 
 def _uninstall():
@@ -9420,7 +6651,7 @@ def _remove_files(path):
             cmds.optionVar(remove=LOCK_VAR)
         others = os.path.join(cmds.internalVar(userAppDir=True), "*", "plug-ins", "claude_bridge.py")
         if not glob.glob(others):  # no other Maya version still uses these
-            for leftover in [TOKEN_FILE, PLAN_FILE] + glob.glob(os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_70*.json")):
+            for leftover in [TOKEN_FILE, PLAN_FILE, SIGNED_FILE] + glob.glob(os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_70*.json")):
                 if os.path.exists(leftover):
                     os.remove(leftover)
     except Exception as exc:
@@ -9571,6 +6802,7 @@ def initializePlugin(plugin):
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
     _later(_start_with_maya, 3.0)  # only when the person switched it on
+    _known_retired()
     _latest[0] = _known_update()
     _later(_check_update, 8.0)  # after start-up, so it never slows Maya opening
 

@@ -15,14 +15,13 @@ After setup
 3. Say: check Maya
 
 What's new
-- Learns your rig first: what every control does, sliders, blend shapes, and how far the skin stays good
-- New hand poses for any rig, with a grip that closes round a prop; close pictures of hands and face
-- Finds where skin goes through skin or a prop and gives control values that were already tried
-- Watches every animation twice from all sides with motion trails; recognises people and animals; suggests a camera
-- Update from inside Maya with one click; several Mayas can be open at once
-- Fixed: Auto Key no longer writes extra keys while a script runs; only a person can start or stop the bridge
+- New, first version: basic support for Cascadeur 2026.2 or newer: reads the scene, finds pops and flips, prepares AutoPhysics, sets keys, takes a picture. In Cascadeur choose Scripts > MCP > Start script server
+- Fixed: an older copy could stay in Claude after an update, and Maya then said "Update not finished". The setup now removes every older copy
+- Versions that are no longer supported ask for an update
+
+By invitation: the smart features and knowledge pages now need an invited account (Wrapline MCP > About > Sign in). Everything else works for everyone. Questions: support@wrapline.in
 
 If Claude does not show the tool: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick app/maya-bridge.mcpb (it cannot be installed by double-clicking).
 
-Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic or OpenAI. Wrapline collects no data.
+Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Nekki, Anthropic or OpenAI. Without the optional sign-in Wrapline collects no data.
 Help: support@wrapline.in

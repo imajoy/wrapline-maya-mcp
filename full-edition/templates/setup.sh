@@ -36,7 +36,7 @@ note_mayas() { # every open Maya: its app and, when the bridge was on there, the
     cmd="$(ps -p "$pid" -o command= 2>/dev/null)"; app="${cmd%%/Contents/*}"; [ -d "$app" ] || continue
     scene=""
     for f in "$HOME"/.claude_maya_70??.json; do
-      [ -f "$f" ] && [ -x "$NODE" ] && grep -q "\"pid\": $pid[,}]" "$f" && scene="$(F="$f" "$NODE" -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.env.F,"utf8")).path||""))' 2>/dev/null)"
+      [ -f "$f" ] && [ -x "$NODE" ] && grep -q "\"pid\": ${pid}[,}]" "$f" && scene="$(F="$f" "$NODE" -e 'process.stdout.write(String(JSON.parse(require("fs").readFileSync(process.env.F,"utf8")).path||""))' 2>/dev/null)"
     done
     MAYAS+=("$pid|$app|$scene")
   done; }
@@ -94,13 +94,14 @@ reopen_apps() { # what the setup closed comes back by itself
   return 0; }
 maya_versions() { [ -d "$MAYA_PREFS" ] && for d in "$MAYA_PREFS"/20[0-9][0-9]; do [ -d "$d" ] && [ "$(basename "$d")" -ge 2022 ] && echo "$d"; done; }
 strip_autoload() { f="$1"; [ -f "$f" ] || return 0; awk -v a="$MARK_A" -v b="$MARK_B" '$0==a{s=1;next} $0==b{s=0;next} !s{print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
-strip_codex() { f="$CODEX_DIR/config.toml"; [ -f "$f" ] || return 0; awk 'BEGIN{s=0} /^\[mcp_servers\.wrapline_maya\]/{s=1;next} /^\[/{s=0} !s{print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
+strip_codex() { # $1 = all: also the parts ChatGPT added itself
+  f="$CODEX_DIR/config.toml"; [ -f "$f" ] || return 0; awk -v all="$1" 'BEGIN{s=0} /^\[mcp_servers\.wrapline_maya(\.env)?\]/{s=1;next} all!="" && /^\[mcp_servers\.wrapline_maya\./{s=1;next} /^\[/{s=0} !s{print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
 claude_json() { # $1 = add|remove
   [ -f "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] || return 1
   F="$CLAUDE_DIR/claude_desktop_config.json" MODE="$1" N="$NODE" S="$SERVER" "$NODE" -e '
     const fs=require("fs");const f=process.env.F;let o={};
     if(fs.existsSync(f)){const raw=fs.readFileSync(f,"utf8");if(raw.trim()){try{o=JSON.parse(raw)}catch(e){process.exit(3)}fs.copyFileSync(f,f+".wrapline-backup")}}
-    o.mcpServers=o.mcpServers||{};delete o.mcpServers.wrapline_maya;
+    o.mcpServers=o.mcpServers||{};for(const n of Object.keys(o.mcpServers)){const s=o.mcpServers[n]||{};if(n==="wrapline_maya"||/Wrapline[\\/]+MayaMCP[\\/]/.test([].concat(s.args||[]).join("|")))delete o.mcpServers[n]}
     if(process.env.MODE==="add")o.mcpServers.wrapline_maya={command:process.env.N,args:[process.env.S],env:{WRAPLINE_CLIENT:"claude"}};
     fs.mkdirSync(require("path").dirname(f),{recursive:true});fs.writeFileSync(f,JSON.stringify(o,null,2)+"\n");'
 }
@@ -121,7 +122,15 @@ claude_ext() { # $1 = add|remove ; installs the extension the way Claude's own "
     let o={};
     if(fs.existsSync(reg)){const raw=fs.readFileSync(reg,"utf8");if(raw.trim()){try{o=JSON.parse(raw)}catch(e){process.exit(3)}fs.copyFileSync(reg,reg+".wrapline-backup")}}
     if(!o.extensions||typeof o.extensions!=="object")o.extensions={};
-    delete o.extensions[id];
+    // every copy of this tool, whatever name Claude gave it (installed by hand it gets another one); never one of another maker
+    const ours=m=>{if(!m||typeof m!=="object")return false;const by=String((m.author&&m.author.name)||m.author||""),t=m.name+" "+(m.display_name||"");return /wrapline|ajoy/i.test(by)&&(m.name==="maya-bridge"||(/maya/i.test(t)&&/mcp|bridge/i.test(t)))};
+    const all=path.join(dir,"Claude Extensions"),old=new Set([id]);
+    for(const n of fs.existsSync(all)?fs.readdirSync(all):[]){try{if(ours(JSON.parse(fs.readFileSync(path.join(all,n,"manifest.json"),"utf8"))))old.add(n)}catch(e){}}
+    for(const n of Object.keys(o.extensions))if(ours(o.extensions[n]&&o.extensions[n].manifest))old.add(n);
+    for(const n of old){delete o.extensions[n];if(n===id||path.basename(n)!==n||n==="."||n==="..")continue;
+      try{fs.rmSync(path.join(all,n),{recursive:true,force:true,maxRetries:4,retryDelay:300})}catch(e){}
+      try{fs.unlinkSync(path.join(dir,"Claude Extensions Settings",n+".json"))}catch(e){}
+      console.log("      Removed an older copy from Claude.")}
     const sf=path.join(dir,"Claude Extensions Settings",id+".json");
     if(mode==="add"){
       const manifest=JSON.parse(fs.readFileSync(path.join(dir,"Claude Extensions",id,"manifest.json"),"utf8"));
@@ -137,8 +146,8 @@ echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endo
 
 if [ "$1" = "--remove" ]; then
   while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done <<< "$(maya_versions)"
-  claude_json remove; claude_ext remove; strip_codex; rm -rf "$INSTALL"
-  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json"
+  claude_json remove; claude_ext remove; strip_codex all; rm -rf "$INSTALL"
+  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json" "$HOME/.claude_maya_turn.json" "$HOME/.wrapline_pro.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
   say "Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
@@ -187,12 +196,11 @@ say "      Ready ($("$NODE" --version))"
 
 say "[4/5] Connecting the Claude desktop app..."
 if [ -d "$CLAUDE_DIR" ]; then
-  OLDEXT=0; ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -i maya | grep -qv '^maya-bridge$' && OLDEXT=1
   if claude_ext add; then
     claude_json remove  # no second copy in the settings file
     say "      Installed in Claude as an extension."
     still_open Claude && NOTES+=('Claude: quit Claude completely (press Cmd+Q in Claude), then open it again.')
-    [ $OLDEXT = 1 ] && NOTES+=('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.')
+    ls "$CLAUDE_DIR/Claude Extensions" 2>/dev/null | grep -i maya | grep -qi wrapline && NOTES+=('Claude: if the tools show twice, open Claude > Settings > Extensions and remove the older Wrapline / Maya extension.')
   else
     claude_json add; rc=$?
     if [ $rc = 0 ]; then say "      Could not install it as a Claude extension, so it was added to Claude another way."; still_open Claude && NOTES+=('Claude: quit Claude completely (press Cmd+Q in Claude), then open it again.'); NOTES+=('Claude: if it does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick '"$EXTFILE")
@@ -204,7 +212,7 @@ else say "      The Claude desktop app was not found."; TODO+=('To use Claude: i
 say "[5/5] Connecting the ChatGPT desktop app..."
 if [ -d "$APPS/ChatGPT.app" ] || [ -d "$CODEX_DIR" ]; then
   mkdir -p "$CODEX_DIR"; touch "$CODEX_DIR/config.toml"; strip_codex
-  { [ -s "$CODEX_DIR/config.toml" ] && echo; echo "[mcp_servers.wrapline_maya]"; echo "command = '$NODE'"; echo "args = ['$SERVER']"; echo 'env = { WRAPLINE_CLIENT = "chatgpt" }'; echo "tool_timeout_sec = 120"; } >> "$CODEX_DIR/config.toml"
+  { [ -s "$CODEX_DIR/config.toml" ] && echo; echo "[mcp_servers.wrapline_maya]"; echo "command = \"$NODE\""; echo "args = [\"$SERVER\"]"; echo 'env = { WRAPLINE_CLIENT = "chatgpt" }'; echo "tool_timeout_sec = 120"; } >> "$CODEX_DIR/config.toml"
   say "      Added to ChatGPT."; still_open ChatGPT && NOTES+=('ChatGPT: quit it completely and open it again.')
 else say "      The ChatGPT desktop app was not found."; TODO+=('To use ChatGPT too (handy when one app hits its limit): install the ChatGPT desktop app from https://openai.com/chatgpt/download, open it once and sign in, then run this setup again.'); fi
 

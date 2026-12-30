@@ -133,6 +133,10 @@ meta = {
     "release": REPO + "/releases/latest",
     "whatsNew": notes,
 }
+least = read(HERE, "oldest_supported.txt").strip()  # versions older than this ask for an update before they go on
+if not re.match(r"^\d+\.\d+\.\d+$", least) or tuple(map(int, least.split("."))) > tuple(map(int, version.split("."))):
+    sys.exit("build failed: full-edition/oldest_supported.txt must hold a version that is not newer than this one.")
+meta["minimum"] = least
 with open(os.path.join(ROOT, "version.json"), "w", encoding="utf-8", newline="\n") as f:
     json.dump(meta, f, indent=2, ensure_ascii=False)
     f.write("\n")

@@ -20,7 +20,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Careful with your work:** crash recovery copies, scene backups, and a safety lock for skin weights, the bone hierarchy and deleting bones, nodes or drivers
 - **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
-- **Private:** no account, no Wrapline server, no data collected by Wrapline
+- **Private:** no account needed and no data collected; only the optional sign-in keeps a mail ID
 - **Free to use**, with support at [wrapline.in/contact](https://wrapline.in/contact)
 
 ## Features
@@ -31,7 +31,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Visual checks:** screenshots of the viewport, including several frames to check motion
 - **Crash protection:** recovery copies and scene backups kept beside your scene
 - **Long jobs:** split into small steps, checked and saved one by one
-- **Runs locally:** Wrapline collects no data
+- **Runs locally:** without the optional sign-in Wrapline collects no data
 - **Windows and macOS**, Maya 2022 or newer
 
 ## Maya versions
@@ -45,8 +45,8 @@ endorsed or supported by Autodesk. Autodesk and Maya are trademarks of Autodesk,
 
 ## Privacy Policy
 
-Wrapline does not collect, store, sell or share any information or data. There is no tracking,
-no account and no Wrapline server. The bridge listens only on your own computer
+Without the optional sign-in, Wrapline does not collect, store, sell or share any information or data.
+There is no tracking, and no account is needed. Only if you use the optional sign-in, Wrapline keeps your mail ID, computer name and last use. Nothing from your scenes is ever sent to Wrapline. The bridge listens only on your own computer
 (127.0.0.1, port 7007) and uses a secret token kept in your user folder.
 When you ask Claude to work in Maya, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay

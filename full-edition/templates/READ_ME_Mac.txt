@@ -1,6 +1,7 @@
 Wrapline MCP for Maya
 Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic or OpenAI.
-Wrapline collects no data. Everything stays on your computer.
+Without the optional sign-in Wrapline collects no data. If you sign in,
+Wrapline keeps your mail ID, computer name and last use. Your scenes are never sent to Wrapline.
 
 It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya.
 If one app reaches its usage limit, carry on in the other (use one at a time).

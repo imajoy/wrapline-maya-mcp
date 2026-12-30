@@ -1,7 +1,7 @@
 @echo off
 title Wrapline MCP for Maya - setup
-set "WLPS=powershell"
-where powershell >nul 2>&1 || set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+set "WLPS=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
+if not exist "%WLPS%" set "WLPS=powershell"
 if not exist "%~dp0app\Setup.ps1" (
   echo.
   echo The "app" folder next to this file is missing.

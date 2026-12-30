@@ -1,16 +1,14 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.6.3",
-  "updated": "2026-12-29",
+  "version": "1.6.4",
+  "updated": "2026-12-30",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "Learns your rig first: what every control does, sliders, blend shapes, and how far the skin stays good",
-    "New hand poses for any rig, with a grip that closes round a prop; close pictures of hands and face",
-    "Finds where skin goes through skin or a prop and gives control values that were already tried",
-    "Watches every animation twice from all sides with motion trails; recognises people and animals; suggests a camera",
-    "Update from inside Maya with one click; several Mayas can be open at once",
-    "Fixed: Auto Key no longer writes extra keys while a script runs; only a person can start or stop the bridge"
-  ]
+    "New, first version: basic support for Cascadeur 2026.2 or newer: reads the scene, finds pops and flips, prepares AutoPhysics, sets keys, takes a picture. In Cascadeur choose Scripts > MCP > Start script server",
+    "Fixed: an older copy could stay in Claude after an update, and Maya then said \"Update not finished\". The setup now removes every older copy",
+    "Versions that are no longer supported ask for an update"
+  ],
+  "minimum": "1.6.4"
 }
