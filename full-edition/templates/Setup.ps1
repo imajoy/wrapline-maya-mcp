@@ -87,9 +87,10 @@ function Get-OpenApps {
     $found = @()
     foreach ($p in (Get-Process -ErrorAction SilentlyContinue)) {
         $n = $p.ProcessName; $app = ''
-        if ($n -notmatch '^(maya|claude|chatgpt|codex)$') { continue }
+        if ($n -notmatch '^(maya|claude|chatgpt|codex|cascadeur)$') { continue }
         $path = ''; try { $path = [string]$p.Path } catch {}
         if ($n -eq 'maya') { if (-not ($path -match '\\Maya(\d{4})' -and [int]$Matches[1] -lt 2022)) { $app = 'Maya' } }   # older ones never get the tool, so they stay open
+        elseif ($n -eq 'cascadeur') { $app = 'Cascadeur' }
         elseif ($n -eq 'claude') {
             if ($path -match '\\AnthropicClaude\\|\\WindowsApps\\Claude_|\\Programs\\Claude\\|\\AppData\\Local\\Claude\\' -or (-not $path -and $p.MainWindowTitle -match 'Claude')) { $app = 'Claude' }
         }
@@ -155,6 +156,35 @@ function Reopen-Mayas {
     }
     return $back
 }
+$script:heldCascs = [ordered]@{}   # every open Cascadeur: its program and the scene in front
+function Note-Cascs {
+    foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Cascadeur' })) { if (-not $script:heldCascs.Contains([string]$x.Id)) { $script:heldCascs[[string]$x.Id] = @{ Path = $x.Path; Scene = '' } } }
+    if ($script:heldCascs.Count -eq 0) { return }
+    foreach ($port in 8765..8774) {   # its own script server says which scene is open; without it only the program comes back
+        try {
+            $line = New-Object Net.Sockets.TcpClient; $go = $line.BeginConnect('127.0.0.1', $port, $null, $null)
+            $there = $go.AsyncWaitHandle.WaitOne(300) -and $line.Connected; $line.Close(); if (-not $there) { continue }
+            $h = Invoke-RestMethod -UseBasicParsing -TimeoutSec 4 "http://127.0.0.1:$port/health"
+            $front = @($h.scenes | Where-Object { $_.current -and $_.path })
+            if ($front.Count -and $script:heldCascs.Contains([string]$h.pid)) { $script:heldCascs[[string]$h.pid].Scene = [string]$front[0].path }
+        } catch {}
+    }
+}
+function Reopen-Cascs {
+    $back = 0
+    $opens = ''; try { $opens = [string](Get-ItemProperty -LiteralPath ('Registry::HKEY_CLASSES_ROOT\' + (Get-ItemProperty -LiteralPath 'Registry::HKEY_CLASSES_ROOT\.casc' -ErrorAction Stop).'(default)' + '\shell\open\command') -ErrorAction Stop).'(default)' } catch {}
+    foreach ($key in @($script:heldCascs.Keys)) {
+        if (@(Get-OpenApps | Where-Object { $_.App -eq 'Cascadeur' -and [string]$_.Id -eq $key }).Count) { continue }   # this one never closed
+        $c = $script:heldCascs[$key]
+        try {
+            if ($c.Scene -and (Test-Path -LiteralPath $c.Scene) -and $opens -match 'cascadeur') { Start-Process -FilePath $c.Scene }   # Windows knows how Cascadeur opens its own files
+            elseif ($c.Path -and (Test-Path -LiteralPath $c.Path)) { Start-Process -FilePath $c.Path -WorkingDirectory (Split-Path $c.Path) }
+            else { continue }
+            $back++; for ($i = 0; $i -lt 6; $i++) { Pulse "Opening Cascadeur $back of $($script:heldCascs.Count)" 700 }
+        } catch {}
+    }
+    return $back
+}
 function Copy-Proved([string]$from, [string]$to) {
     # copies and then compares: a half written file never stays unnoticed
     for ($i = 0; $i -lt 4; $i++) {
@@ -171,6 +201,7 @@ function Close-Apps {
     $open = @(Open-Names)
     $script:wasOpen = $open
     Note-Mayas
+    Note-Cascs
     # remember which file to open again: the app itself, never one of its helpers; Microsoft Store apps are opened by their Start menu entry
     $running = @(Get-OpenApps)
     foreach ($app in @('Claude', 'ChatGPT')) {
@@ -179,7 +210,7 @@ function Close-Apps {
         $main = @($paths | Where-Object { (Split-Path $_ -Leaf) -eq "$app.exe" -and $_ -notmatch '\\(bin|resources)\\' })
         if ($main.Count) { $script:exe[$app] = $main[0] }
     }
-    if ($open.Count -eq 0) { Say '  Maya, Claude and ChatGPT are not running. Good.' 'Green'; return }
+    if ($open.Count -eq 0) { Say '  Maya, Cascadeur, Claude and ChatGPT are not running. Good.' 'Green'; return }
     Say ''
     Say "  Open right now: $(Join-Names $open)" 'Yellow'
     Say '  They keep the old version until they are closed.' 'DarkGray'
@@ -211,6 +242,12 @@ function Close-Apps {
         $left = [int][math]::Ceiling(($end - (Get-Date)).TotalSeconds)
         $turn = (Get-Date).AddSeconds([math]::Max(1, [math]::Min(60, $left)))
         while ((Get-Date) -lt $turn -and -not (Wait-Closed 'Maya' 1 'Waiting for Maya')) { Note-Mayas }
+    }
+    # Cascadeur too is only asked, once: with unsaved work it asks to save, and the setup waits for that answer
+    if ((Open-Names) -contains 'Cascadeur') {
+        Say '  Cascadeur is closing. If it asks to save your scene, answer there. The setup then goes on by itself.' 'Cyan'
+        foreach ($x in (Get-OpenApps | Where-Object { $_.App -eq 'Cascadeur' })) { try { [void](Get-Process -Id $x.Id -ErrorAction Stop).CloseMainWindow() } catch {} }
+        [void](Wait-Closed 'Cascadeur' $script:mayaWait 'Waiting for Cascadeur')
     }
     # helper programs of this tool that lost their app
     Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -347,6 +384,13 @@ function Set-MayaAutoload([System.IO.DirectoryInfo]$ver, [bool]$add) {
     Write-Utf8 $file $text
 }
 
+function Set-Cascadeur([string]$what) {
+    # 0 = done, 3 = Cascadeur is not here or was never opened, 4 = its settings were left alone
+    $js = Join-Path $here 'cascadeur_setup.js'
+    if (-not (Test-Path $js) -or -not (Test-Path $node)) { return 3 }
+    & $node $js $what | ForEach-Object { Say $_ 'DarkGray' }
+    return $LASTEXITCODE
+}
 function Get-Existing {
     $f = New-Object System.Collections.ArrayList
     if (Test-Path (Join-Path $InstallDir 'server\index.js')) { [void]$f.Add('the tool folder') }
@@ -411,6 +455,7 @@ try {
                 if (Test-Path $pl) { Remove-Item $pl -Force }
             }
         }
+        if (-not $ForRepair) { Step 'Removing it from Cascadeur' { [void](Set-Cascadeur 'remove') } }
         Step 'Deleting the tool folder' {
             if (Test-Path $InstallDir) {
                 # when repairing, the private Node.js is kept (it is checked first), so nothing big has to be downloaded again
@@ -509,6 +554,7 @@ try {
         $un = Join-Path (Split-Path $InstallDir -Parent) 'Uninstall'
         New-Item -ItemType Directory -Force -Path $un | Out-Null
         Copy-Item (Join-Path $here 'Setup.ps1') (Join-Path $un 'Setup.ps1') -Force
+        Copy-Item (Join-Path $here 'cascadeur_setup.js') (Join-Path $un 'cascadeur_setup.js') -Force -ErrorAction SilentlyContinue
         $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
         [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
     } catch {}
@@ -517,7 +563,7 @@ try {
     $keptOk = $false
     try {
         if ($here.TrimEnd('\') -ne $keepApp.TrimEnd('\')) {
-            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js')) {
+            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js', 'cascadeur_setup.js', 'cascadeur\start.py', 'cascadeur\menu.py', 'cascadeur\sign_in.py', 'sign_in.js')) {
                 $src = Join-Path $here $rel
                 if (Test-Path $src) {
                     $dst = Join-Path $keepApp $rel
@@ -542,6 +588,7 @@ try {
     Pulse 'Working'
     $mayas = Maya-Folders
     if ($mayas.Count -eq 0) {
+        $mayaTodo = $todo.Count
         [void]$todo.Add($(if ($keptOk) { "Maya was not found. When you install Maya later: open it once, close it, then double-click  $keepBat" } else { 'Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app\install_in_maya.py into the Maya window.)' }))
         Say '      Maya (2022 or newer) was not found on this computer.' 'Yellow'
     } else {
@@ -552,7 +599,7 @@ try {
             Set-MayaAutoload $v $true
             Say "      Maya $($v.Name): ready" 'Green'
         }
-        [void]$notes.Add($(if ($script:stillOpen -contains 'Maya') { 'Restart Maya. Then click' } else { 'In Maya, click' }) + '  Wrapline MCP > Start bridge  each time you open Maya.')
+        [void]$notes.Add($(if ($script:stillOpen -contains 'Maya') { 'Restart Maya. ' } else { '' }) + 'Maya connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).')
     }
 
     # Step 3 - private Node.js (only needed for the settings-file route)
@@ -583,6 +630,21 @@ try {
         }
     }
     Say "      Ready ($(& $node --version))" 'Green'
+
+    # Cascadeur: its own script server starts with it from now on. Needs the helper program from the step before.
+    $casc = Set-Cascadeur 'add'
+    if ($casc -eq 0) {
+        Say '      Cascadeur: ready. It connects by itself each time it opens.' 'Green'
+        if ($script:stillOpen -contains 'Cascadeur') { [void]$notes.Add('Restart Cascadeur, so that it connects by itself.') }
+    }
+    $blender = [bool](Test-Path (Join-Path $env:APPDATA 'Blender Foundation\Blender'))
+    if ($mayas.Count -eq 0) {
+        if ($casc -eq 0 -or $blender) {
+            Say "      Without Maya it works in $(Join-Names @(@('Cascadeur') * [int]($casc -eq 0) + @('Blender') * [int]$blender)). Nothing is missing." 'Green'
+            $todo.RemoveAt($mayaTodo)
+            [void]$notes.Add($(if ($keptOk) { "If you install Maya later: open it once, close it, then double-click  $keepBat" } else { 'If you install Maya later: open it once, close it, then run this setup again.' }))
+        }
+    }
 
     # Step 4 - Claude desktop app
     Stage 'Connecting the Claude desktop app'
@@ -648,6 +710,7 @@ try {
     $back = @(Reopen-Apps)
     $mayasBack = Reopen-Mayas
     if ($mayasBack) { $back = @('Maya') + $back }
+    if (Reopen-Cascs) { $back = @('Cascadeur') + $back }
     if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' }
     $mine = @($script:wasOpen | Where-Object { $script:stillOpen -notcontains $_ -and $back -notcontains $_ })
     if ($mine.Count) { [void]$notes.Add("Open $(Join-Names $mine) again.") }
@@ -658,7 +721,7 @@ try {
     }
     Say ''; Say '  NEXT:' 'Cyan'
     $i = 1; foreach ($t in $notes) { Say "   $i. $t"; $i++ }
-    Say "   $i. In your chat, say:  check Maya"
+    Say "   $i. In your chat, say:  check $(if ($mayas.Count) { 'Maya' } elseif ($casc -eq 0) { 'Cascadeur' } elseif ($blender) { 'Blender' } else { 'Maya' })"
     Say ''
     Say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  $mcpbHint" 'DarkGray'
     if ($keptOk) { Say "  To update or repair it later, double-click:  $keepBat" 'DarkGray' }
@@ -735,7 +798,7 @@ try {
     Say "Where it happened: $($_.InvocationInfo.PositionMessage)" 'DarkGray'
     if (-not $script:reopened -and $script:wasOpen.Count) {   # nobody is left without the programs that were open before
         $script:reopened = $true
-        try { $back = @(Reopen-Apps); if (Reopen-Mayas) { $back = @('Maya') + $back }; if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' } } catch {}
+        try { $back = @(Reopen-Apps); if (Reopen-Mayas) { $back = @('Maya') + $back }; if (Reopen-Cascs) { $back = @('Cascadeur') + $back }; if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' } } catch {}
     }
     try { Stop-Transcript | Out-Null } catch {}
     try {
@@ -748,5 +811,5 @@ try {
 }
 # 0 = all good, the window may close by itself. 2 = something is still to do, so it stays open to be read.
 if ($Remove) { exit 0 }
-if ($failed -or $mayas.Count -eq 0 -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir))) { exit 2 }
+if ($failed -or ($mayas.Count -eq 0 -and $casc -ne 0 -and -not $blender) -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir))) { exit 2 }
 exit 0

@@ -7,7 +7,7 @@ It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya
 If one app reaches its usage limit, carry on in the other (use one at a time).
 
 WHAT YOU NEED
-  - Autodesk Maya 2022 or newer (Windows)
+  - Autodesk Maya 2022 or newer (Windows), or Cascadeur 2026.2 or newer, or Blender with its own connector
   - The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
     Claude:   https://claude.ai/download
     ChatGPT:  https://openai.com/chatgpt/download
@@ -23,7 +23,7 @@ SET UP (once, about 2 minutes)
   2. Double-click   1_START_HERE_Windows.bat
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
-  4. The setup closes Claude, ChatGPT and Maya by itself. No key is needed. If a scene is not saved, Maya asks first: click Save.
+  4. The setup closes Claude, ChatGPT, Maya and Cascadeur by itself. No key is needed. If a scene is not saved, they ask first: click Save.
      Then Maya (with the same scene), Claude and ChatGPT open again by themselves.
   5. At the end the setup deletes this download folder and the zip by itself when its window closes.
      It only does this for a normal download (a folder inside Downloads, Desktop or Temp). To keep a folder for sure,
@@ -33,8 +33,11 @@ SET UP (once, about 2 minutes)
   A step counter and a progress bar show that it is working. Keep the window open until it says finished.
 
 EVERY TIME YOU USE IT
-  1. Open Maya. Click  Wrapline MCP > Start bridge  (the dot beside the menu blinks green).
-  2. In Claude or ChatGPT, say:  check Maya
+  1. Open Maya or Cascadeur. They connect by themselves (in Maya the dot beside  Wrapline MCP  blinks green).
+     Off and on: in Maya  Wrapline MCP > Start with Maya,  in Cascadeur  Scripts > Wrapline MCP.
+     Invited people sign in once: in Maya  Wrapline MCP > About > Sign in.  Without Maya: double-click  Sign_in_Windows.bat
+     or in Cascadeur  Scripts > Wrapline MCP.  Everything else works without it.
+  2. In Claude or ChatGPT, say:  check Maya  (or: check Cascadeur)
   To carry on where the other app stopped, say:  Check the Maya plan and continue.
 
 FOLDERS (nothing is spread around)
@@ -73,7 +76,7 @@ RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, af
 REMOVE: double-click  Remove_Windows.bat (or, if you deleted the download, %LOCALAPPDATA%\Wrapline\Uninstall\Remove_Wrapline_MCP_for_Maya.bat). It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
 Safety is on each time Maya opens: bones can be selected but not changed, and skin weights are protected. To rig, untick
-Safety in the Wrapline MCP menu. Files on your computer are only deleted after you press Delete in a pop-up in Maya.
+Safety in the Wrapline MCP menu. Files on your computer are only deleted after you press Delete in a pop-up.
 Your scene is backed up before changes, and Undo works. The tool talks only to Maya on your own computer (127.0.0.1).
 Claude and ChatGPT can run Python in Maya, so save your work before you ask for changes.
 

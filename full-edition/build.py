@@ -76,20 +76,27 @@ shutil.rmtree(mcpb_tmp)
 
 install_py = read(T, "install_in_maya.py").replace('"@@PLUGIN@@"', repr(plugin))
 compile(install_py, "install_in_maya.py", "exec")
+for name in ("cascadeur_start.py", "cascadeur_menu.py", "cascadeur_sign_in.py"):
+    compile(read(T, name), name, "exec")
 
 COMMON = {
     "app/server/index.js": full_server,
     "app/maya/claude_bridge.py": plugin,
     "app/install_in_maya.py": install_py,
+    "app/cascadeur_setup.js": read(T, "cascadeur_setup.js"),
+    "app/cascadeur/start.py": read(T, "cascadeur_start.py"),
+    "app/cascadeur/menu.py": read(T, "cascadeur_menu.py"),
+    "app/cascadeur/sign_in.py": read(T, "cascadeur_sign_in.py"),
+    "app/sign_in.js": once(read(T, "sign_in.js"), "@@GATE@@", re.search(r'GATE = os\.environ\.get\("WRAPLINE_GATE"\) or "(https://[^"]+)"', plugin).group(1)),
     "LICENSE.txt": read(T, "LICENSE.txt"),
 }
 EDITIONS = {
     "Windows": {"1_START_HERE_Windows.bat": "1_START_HERE_Windows.bat", "Remove_Windows.bat": "Remove_Windows.bat",
                 "Check_Connection_Windows.bat": "Check_Connection_Windows.bat", "app/Check_Connection_Windows.bat": "Check_Connection_Windows.bat",
-                "app/Setup.ps1": "Setup.ps1", "READ_ME.txt": "READ_ME_Windows.txt"},
+                "app/Setup.ps1": "Setup.ps1", "Sign_in_Windows.bat": "Sign_in_Windows.bat", "READ_ME.txt": "READ_ME_Windows.txt"},
     "Mac": {"1_START_HERE_Mac.command": "1_START_HERE_Mac.command", "Remove_Mac.command": "Remove_Mac.command",
             "Check_Connection_Mac.command": "Check_Connection_Mac.command",
-            "app/setup.sh": "setup.sh", "READ_ME.txt": "READ_ME_Mac.txt"},
+            "app/setup.sh": "setup.sh", "Sign_in_Mac.command": "Sign_in_Mac.command", "READ_ME.txt": "READ_ME_Mac.txt"},
 }
 for edition, files in EDITIONS.items():
     out = os.path.join(DIST, "Wrapline_MCP_for_Maya_%s.zip" % edition)

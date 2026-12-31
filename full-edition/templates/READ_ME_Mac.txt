@@ -7,7 +7,7 @@ It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya
 If one app reaches its usage limit, carry on in the other (use one at a time).
 
 WHAT YOU NEED
-  - Autodesk Maya 2022 or newer (Mac)
+  - Autodesk Maya 2022 or newer (Mac), or Cascadeur 2026.2 or newer, or Blender with its own connector
   - The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
     Claude:   https://claude.ai/download
     ChatGPT:  https://openai.com/chatgpt/download
@@ -19,11 +19,14 @@ SET UP (once, about 2 minutes)
      (if the Mac refuses: right-click it > Open > Open)
   3. Read the list at the end. It tells you exactly what is still to do, for example
      "install the Claude desktop app, then run this setup again".
-  4. The setup closes Maya, Claude and ChatGPT and opens them again. No key is needed. If a scene is not saved, Maya asks first.
+  4. The setup closes Maya, Cascadeur, Claude and ChatGPT and opens them again. No key is needed. If a scene is not saved, they ask first.
      The Mac may ask once whether Terminal may control Maya: click OK, so the setup can close it for you.
 
 EVERY TIME YOU USE IT
-  1. Open Maya. Click  Wrapline MCP > Start bridge  (the dot beside the menu blinks green).
+  1. Open Maya or Cascadeur. They connect by themselves (in Maya the dot beside  Wrapline MCP  blinks green).
+     Off and on: in Maya  Wrapline MCP > Start with Maya,  in Cascadeur  Scripts > Wrapline MCP.
+     Invited people sign in once: in Maya  Wrapline MCP > About > Sign in.  Without Maya: double-click  Sign_in_Mac.command
+     or in Cascadeur  Scripts > Wrapline MCP.  Everything else works without it.
   2. In Claude or ChatGPT, say:  check Maya
   To carry on where the other app stopped, say:  Check the Maya plan and continue.
 

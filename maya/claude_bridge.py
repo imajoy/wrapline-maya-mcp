@@ -894,8 +894,8 @@ def _memory_needed():
     return LOW_MEMORY_MB + 400 * min(3, len(_other_lines()))
 
 
-HEAVY = ("python", "quality", "pose_hand", "view_sheet", "preview_frames", "write_animation", "blender_trip", "tool_run", "check_rig", "check_asset", "fix_skin", "motion_trail")
-TURNS = ("quality", "view_sheet", "blender_trip", "tool_run", "fix_skin")  # the biggest ones; small scripts never wait
+HEAVY = ("python", "quality", "pose_hand", "view_sheet", "preview_frames", "write_animation", "blender_trip", "motion", "tool_run", "check_rig", "check_asset", "fix_skin", "motion_trail")
+TURNS = ("quality", "view_sheet", "blender_trip", "motion", "tool_run", "fix_skin")  # the biggest ones; small scripts never wait
 TURN_FILE = os.path.join(os.path.dirname(TOKEN_FILE), ".claude_maya_turn.json")
 TURN_WAIT = 12  # seconds: never longer, a slow computer is better than a stuck one
 
@@ -2466,7 +2466,7 @@ def _recovery():
 @contextlib.contextmanager
 def _journal(action):
     """Leave a note while a change runs. If Maya crashes, the note is still there next time."""
-    if action not in CHANGING + ("blender_trip",):
+    if action not in CHANGING + ("blender_trip", "motion"):
         yield
         return
     _watch_saves()
@@ -2641,8 +2641,8 @@ def _ensure_maya_autosave():
 
 # --- The smart part: rig learning, hand poses, all-round checks. It is not in this file. When the person is signed in, the chat side fetches it from
 # Wrapline and hands it over; it is accepted only if its fingerprint is the one written here, so nobody can slip in other code. It stays in memory only.
-SMART_PRINT = "d55abd8e2fb0c5bd1aabe73754bae1c485033962cbfd43ad6f8f79bd58fa76a7"
-SMART_ACTIONS = ("quality", "view_sheet", "pose_hand", "check_rig", "check_asset")
+SMART_PRINT = "8e7887c9a5dfd36f68423f5356f1ca997676fdace8c3b6ba4fe5a2c93c0866a2"
+SMART_ACTIONS = ("quality", "view_sheet", "pose_hand", "check_rig", "check_asset", "motion")
 _smart = {"on": False, "names": []}
 
 
@@ -2703,7 +2703,7 @@ def _handle(request):
                            "Saving and undo still work. Do not work around it." % VERSION)
     if action in SMART_ACTIONS and not _smart["on"]:
         return {"locked": True}
-    changing = action in CHANGING or (action == "blender_trip" and request.get("do") == "back")  # sending only reads
+    changing = action in CHANGING or (action == "blender_trip" and request.get("do") == "back") or (action == "motion" and request.get("do") in ("home", "clip"))  # sending only reads
     promoted = None
     if action in HEAVY and action != "python" and request.get("off") is not True:  # scripts are checked where they run
         free, needed = _free_memory(), _memory_needed()
@@ -4374,11 +4374,17 @@ TRIP_FREE = "not driven by a control in a way that can be read"
 BLENDER_BUILD = '''import bpy, json
 from mathutils import Matrix
 d = json.load(open(%(out)r))
+last = json.load(open(%(back)r))
+if last.get("trip") == d["trip"] and last.get("world"):
+    d["world"] = last["world"]  # another program worked on it since Maya sent it
 name = "Wrapline motion"
 if name in bpy.data.scenes:
     old = bpy.data.scenes[name]
     for o in list(old.objects):
+        data = o.data
         bpy.data.objects.remove(o, do_unlink=True)
+        if data and not data.users:
+            bpy.data.batch_remove([data])
     sc = old
 else:
     sc = bpy.data.scenes.new(name)
@@ -4445,7 +4451,7 @@ for f in range(d["start"], d["end"] + 1):
         back["world"][n].append([round(v, 6) for r in m.transposed() for v in r])
 json.dump(back, open(%(back)r, "w"))
 home = bpy.data.scenes.get(sc.get("came_from", ""))
-if home:
+if home and len(home.objects):  # an empty scene is nothing to go back to: the person keeps seeing the movement
     if ob.mode != "OBJECT":
         bpy.context.view_layer.objects.active = ob
         bpy.ops.object.mode_set(mode="OBJECT")
@@ -4508,11 +4514,15 @@ def _same_step():
 def _trip_read(bones, start, end, visit=None):
     """World matrices of all bones on every frame. The time slider goes back where it was."""
     world, begun = {n: [] for n in bones}, time.time()
+    chosen, plugs = om.MSelectionList(), {}
+    for i, (name, path) in enumerate(bones.items()):
+        chosen.add(path)
+        plugs[name] = om.MFnDependencyNode(chosen.getDependNode(i)).findPlug("worldMatrix", False).elementByLogicalIndex(0)
     with (visit or _visit_frames)():
         for frame in range(start, end + 1):
             cmds.currentTime(frame)
-            for name, path in bones.items():
-                world[name].append([round(v, 6) for v in cmds.getAttr(path + ".worldMatrix[0]")])
+            for name, plug in plugs.items():
+                world[name].append([round(v, 6) for v in om.MFnMatrixData(plug.asMObject()).matrix()])
             if time.time() - begun > 45:
                 raise ValueError("This scene is slow (%d frames in 45 seconds). Take a shorter range." % (frame - start + 1))
     return world
@@ -4541,6 +4551,36 @@ def _trip_driver(path):
         if up.count("|") < 1:
             break
     return None, "in IK now: switch this limb to FK first (match the pose), then send again"
+
+
+def _trip_open(who, bones):
+    """The file that came back, proven to belong to this scene, character and trip, and the movement as it stands in Maya now."""
+    out, back = _trip_files()
+    try:
+        with open(out) as handle:
+            sent = json.load(handle)
+        with open(back) as handle:
+            came = json.load(handle)
+    except (OSError, ValueError):
+        raise ValueError("Nothing was sent yet, or the file is damaged. Start with do=send.")
+    if not came.get("world"):
+        raise ValueError("The other program has not saved the movement yet: do that there first.")
+    if came.get("trip") != sent.get("trip") or sent["character"] != who["name"] or sent["scene"] != cmds.file(query=True, sceneName=True):
+        raise ValueError("What came back belongs to another scene, character or an older trip. Nothing was changed. Send again.")
+    first, last = sent["start"], sent["end"]
+    count = last - first + 1
+    parent = {b["name"]: b["parent"] for b in sent["bones"]}
+    if set(parent) != set(bones) or set(came["world"]) != set(bones) or any(len(m) != count for m in came["world"].values()):
+        raise ValueError("The bones or frames are not the same as when it was sent. Nothing was changed. Send again.")
+    if any(v != v or abs(v) > 1e6 for m in came["world"].values() for row in m for v in row):
+        raise ValueError("The other program sent back broken numbers. Nothing was changed.")
+    if _loose_pose(cmds.currentTime(query=True)):
+        raise ValueError("There is a pose in Maya that is not keyed yet and would be lost. Ask the person to key it or let it go, then send again.")
+    here = _trip_read(bones, first, last)
+    drift = max(_apart(a[12:15], b[12:15]) for n in bones for a, b in zip(here[n], sent["world"][n]))
+    if drift > 0.05:
+        raise ValueError("The animation in Maya was changed after sending (%.2f cm). Nothing was changed. Send again." % drift)
+    return sent, came, first, last, parent, here
 
 
 def _blender_trip(do, character=None, start=None, end=None):
@@ -4578,30 +4618,8 @@ def _blender_trip(do, character=None, start=None, end=None):
                         "on the object WL_motion, never location or scale; look at it there. 3 Run blender_save unchanged. 4 Call this again with do=back. Do not change the animation in Maya in between."}
     if do != "back":
         raise ValueError("do must be send or back.")
-    try:
-        with open(out) as handle:
-            sent = json.load(handle)
-        with open(back) as handle:
-            came = json.load(handle)
-    except (OSError, ValueError):
-        raise ValueError("Nothing was sent yet, or the file is damaged. Start with do=send.")
-    if not came.get("world"):
-        raise ValueError("Blender has not saved yet: run blender_save there first.")
-    if came.get("trip") != sent.get("trip") or sent["character"] != who["name"] or sent["scene"] != cmds.file(query=True, sceneName=True):
-        raise ValueError("What came back belongs to another scene, character or an older trip. Nothing was changed. Send again.")
-    first, last = sent["start"], sent["end"]
+    sent, came, first, last, parent, here = _trip_open(who, bones)
     count = last - first + 1
-    parent = {b["name"]: b["parent"] for b in sent["bones"]}
-    if set(parent) != set(bones) or set(came["world"]) != set(bones) or any(len(m) != count for m in came["world"].values()):
-        raise ValueError("The bones or frames are not the same as when it was sent. Nothing was changed. Send again.")
-    if any(v != v or abs(v) > 1e6 for m in came["world"].values() for row in m for v in row):
-        raise ValueError("Blender sent back broken numbers. Nothing was changed.")
-    if _loose_pose(cmds.currentTime(query=True)):
-        raise ValueError("There is a pose in Maya that is not keyed yet and would be lost. Ask the person to key it or let it go, then send again.")
-    here = _trip_read(bones, first, last)
-    drift = max(_apart(a[12:15], b[12:15]) for n in bones for a, b in zip(here[n], sent["world"][n]))
-    if drift > 0.05:
-        raise ValueError("The animation in Maya was changed after sending (%.2f cm). Nothing was changed. Send again." % drift)
     old = {n: [_turn(m) for m in sent["world"][n]] for n in bones}
     new = {n: [_turn(m) for m in came["world"][n]] for n in bones}
     inside = lambda q, n, i: q[n][i] * q[parent[n]][i].inverse() if parent[n] else q[n][i]
@@ -4622,11 +4640,18 @@ def _blender_trip(do, character=None, start=None, end=None):
         raise ValueError("Bones were moved or stretched in Blender, not only turned: %s. Nothing was changed in Maya. Undo that in Blender and save there again." % ", ".join(pulled[:6]))
     if not changed:
         return {"changed": [], "note": "Nothing is different from what was sent, so nothing was done."}
+    return _trip_apply(bones, came, first, last, parent, here, new, changed, "Blender")
+
+
+def _trip_apply(bones, came, first, last, parent, here, new, changed, app, whole=None, layer_name=TRIP_LAYER):
+    """Puts the turns on the FK controls, on a layer of their own, and proves it bone by bone. whole: more for a whole body."""
+    out, back = _trip_files()
+    count = last - first + 1
     drivers = {n: _trip_driver(p) for n, p in bones.items()}
-    for n in changed:
+    for n in changed if not whole else ():
         if not drivers[n][0]:
-            raise ValueError("%s was changed in Blender but cannot come back: %s. Nothing was changed in Maya." % (n, drivers[n][1]))
-    hands = [drivers[n][0] for n in bones if drivers[n][0]]
+            raise ValueError("%s was changed in %s but cannot come back: %s. Nothing was changed in Maya." % (n, app, drivers[n][1]))
+    hands = [drivers[n][0] for n in bones if drivers[n][0]] if not whole else []
     if len(hands) != len(set(hands)):
         raise ValueError("Two bones hang on one control on this rig. Nothing was changed in Maya.")
     if len(changed) * count * 3 > 40000:
@@ -4656,33 +4681,40 @@ def _blender_trip(do, character=None, start=None, end=None):
                     values[n].append([math.degrees(v) for v in (e.x, e.y, e.z)])
         return values
 
-    def write(values):
-        fresh = [n for n in values if n not in plan]
+    def on_layer(plugs):
         root = cmds.animLayer(query=True, root=True)
-        for n in fresh:
-            plan[n] = drivers[n][0]
-            for plug in [plan[n] + ".rotate" + a for a in "XYZ"]:
-                if not cmds.listConnections(plug, source=True, destination=False):
-                    still[plug] = cmds.getAttr(plug)  # without a key it would keep the layer's value when the layer is deleted
-                    cmds.setKeyframe(plug, time=first, value=still[plug], **({"animLayer": root} if root else {}))
+        for plug in plugs:
+            if not cmds.listConnections(plug, source=True, destination=False):
+                still[plug] = cmds.getAttr(plug)  # without a key it would keep the layer's value when the layer is deleted
+                cmds.setKeyframe(plug, time=first, value=still[plug], **({"animLayer": root} if root else {}))
         if not state["layer"]:
-            state["layer"] = cmds.animLayer(TRIP_LAYER, override=True)
+            state["layer"] = cmds.animLayer(layer_name, override=True)
             for frame, weight in ((first - 1, 0), (first, 1), (last, 1), (last + 1, 0)):  # no effect outside these frames
                 cmds.setKeyframe(state["layer"] + ".weight", time=frame, value=weight)
             cmds.keyTangent(state["layer"] + ".weight", edit=True, inTangentType="linear", outTangentType="step")
-        if fresh:
-            cmds.animLayer(state["layer"], edit=True, attribute=["%s.rotate%s" % (plan[n], a) for n in fresh for a in "XYZ"])
+        if plugs:
+            cmds.animLayer(state["layer"], edit=True, attribute=plugs)
+
+    def write(values):
+        fresh = [n for n in values if n not in plan]
+        for n in fresh:
+            plan[n] = drivers[n][0]
+        on_layer([plan[n] + ".rotate" + a for n in fresh for a in "XYZ"])
         for n, rows in values.items():
-            for i, row in enumerate(rows):
-                for a, v in zip("XYZ", row):
-                    cmds.setKeyframe(plan[n] + ".rotate" + a, time=first + i, value=v, animLayer=state["layer"])
+            for k, a in enumerate("XYZ"):
+                column = [row[k] for row in rows]
+                still_there = n not in fresh or max(column) - min(column) > 1e-5  # one that never changes needs only its ends
+                for i in range(count) if still_there else (0, count - 1):
+                    cmds.setKeyframe(plan[n] + ".rotate" + a, time=first + i, value=column[i], animLayer=state["layer"])
 
     problem, worst, where, marker = None, 0.0, None, None
     backup = _auto_backup()
     cmds.undoInfo(openChunk=True, chunkName="Claude %d" % time.time_ns())
     try:
         marker = _stamp_bump()
-        for _ in range(len(bones)):  # from the hips outwards: each round puts right the highest bones that differ
+        if whole:
+            free, problem = whole(drivers, changed, on_layer, state, write, turns_for)
+        for _ in range(len(bones)) if not problem else ():  # from the hips outwards: each round puts right the highest bones that differ
             shown = _trip_read(bones, first, last, _same_step)
             off = {n for n in free if max(_degrees_between(_turn(shown[n][i]), new[n][i]) for i in range(count)) > 0.03}
             top = []
@@ -4696,14 +4728,14 @@ def _blender_trip(do, character=None, start=None, end=None):
                 break
             stuck = [n for n in top if not drivers[n][0]]
             if stuck:
-                problem = "%s does not follow as it does in Blender: %s" % (stuck[0], drivers[stuck[0]][1])
+                problem = "%s does not follow as it does in %s: %s" % (stuck[0], app, drivers[stuck[0]][1])
                 break
             if any(n in state.get("last", ()) for n in top):
-                problem = "%s does not reach the turn from Blender" % top[0]
+                problem = "%s does not reach the turn from %s" % (top[0], app)
                 break
             state["last"] = top
             write(turns_for(top))
-        for n in bones if not problem else ():
+        for n in (bones if not whole else free) if not problem else ():
             for i in range(count):
                 far = _apart(shown[n][i][12:15], came["world"][n][i][12:15])
                 if far > worst:
@@ -4729,10 +4761,13 @@ def _blender_trip(do, character=None, start=None, end=None):
     for path in (out, back):  # done: the movement does not stay on the disk
         with open(path, "w") as handle:
             handle.write("{}")
-    return {"changed": {n: _short(plan[n]) for n in changed}, "also_keyed_to_match": [_short(c) for n, c in plan.items() if n not in changed], "frames": [first, last], "layer": layer, "auto_backup": backup, "largest_error_cm": round(worst, 4),
+    return {"changed": {n: _short(drivers[n][0]) for n in changed}, "also_keyed_to_match": [_short(c) for n, c in plan.items() if n not in changed], "frames": [first, last], "layer": layer, "auto_backup": backup, "largest_error_cm": round(worst, 4),
             "note": "Only these FK controls got keys, on their own override layer. A control that had no key also got one key with its old value, so it goes back to it. Muting or deleting the layer gives the old animation back. Bones, skin and the first animation were not touched. "
                     "Outside these frames the layer has no effect. If the clip goes on there, the change must start and end at zero, or it jumps.",
             "next": "Run %s on these frames, then look once." % ("maya_check_quality" if _smart["on"] else "maya_check_animation")}
+
+
+# ---------------------------------------------------------------- A clip of another character onto this rig: by the body, not by rest poses
 
 
 # ---------------------------------------------------------------- Bones and skin: read always, change only when Safety is off
@@ -4967,6 +5002,7 @@ def _perform(request):
         "close_windows": _close_windows,
         "motion_trail": _motion_trail,
         "blender_trip": _blender_trip,
+        "motion": _smart_part("_motion"),
         "tool_window": _tool_window,
         "tool_run": _run_tool_window,
         "studio_info": _studio_info,
@@ -5070,6 +5106,7 @@ def _status():
             "last_finished": last, "tool_run": tool_run, "delete_question": _delete_state.get("state")}
 
 
+_inside = [False]  # a command is really running on Maya's main thread now
 _half_told = [False]
 _right_chat = [0.0]  # when a chat side of this same version was last heard
 
@@ -5089,6 +5126,27 @@ def _half_updated(chat):
         maya.utils.executeDeferred(tell)
     return {"ok": False, "error": "UPDATE NOT FINISHED, so nothing was run: Wrapline MCP is %s in the chat app but %s in Maya. Ask the person to %s. Still the same after that: "
             "run the setup again (1_START_HERE from the newest download). Do not work around it and do not repeat the call before that." % (chat or "an older version", VERSION, way)}
+
+
+def _sendable(value, inside=()):
+    """The answer in a form that can always be sent: a script may return keys, numbers or text that JSON does not know."""
+    if value is None or isinstance(value, (bool, int)):
+        return value
+    if isinstance(value, float):
+        return value if value - value == 0 else str(value)
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if id(value) in inside or len(inside) > 60:
+        return "..."
+    inside += (id(value),)
+    try:
+        if isinstance(value, dict):
+            return {_sendable(k if isinstance(k, str) else str(k)): _sendable(v, inside) for k, v in value.items()}
+        if isinstance(value, (list, tuple, set, frozenset)):
+            return [_sendable(v, inside) for v in value]
+        return _sendable(str(value))
+    except Exception:
+        return "(could not be shown)"
 
 
 def _run_guarded(request):
@@ -5113,12 +5171,17 @@ def _run_guarded(request):
                 return
             _state["running"], _state["since"], _state["late"] = action, time.time(), None
             started.set()
+        _inside[0] = True
         try:
             job["reply"] = _safe_handle(request)
         finally:
-            reply = job["reply"] or {"ok": False, "error": "The command was interrupted."}
-            summary = {"action": action, "ok": reply["ok"],
-                       "detail": json.dumps(reply.get("data", reply.get("error")), default=str)[:2000]}
+            _inside[0] = False
+            try:  # whatever goes wrong with the answer, Maya must count as free again
+                reply = job["reply"] = _sendable(job["reply"]) or {"ok": False, "error": "The command was interrupted."}
+                summary = {"action": action, "ok": reply["ok"], "detail": json.dumps(reply.get("data", reply.get("error")))[:2000]}
+            except Exception as fault:
+                reply = job["reply"] = {"ok": False, "error": "The command ran, but its answer could not be sent (%s). Look at the scene before running it again." % type(fault).__name__}
+                summary = {"action": action, "ok": False, "detail": reply["error"]}
             with _guard:
                 _state["running"], _state["last"] = None, summary
                 if job.get("left"):  # nobody is waiting any more: keep the answer until it is fetched
@@ -5186,7 +5249,7 @@ def _client(conn, token):
         except Exception:
             reply = {"ok": False, "error": traceback.format_exc()}
         try:
-            conn.sendall((json.dumps(reply, default=str) + "\n").encode("utf-8"))
+            conn.sendall((json.dumps(_sendable(reply)) + "\n").encode("utf-8"))
         except OSError:
             pass
 
@@ -5404,6 +5467,9 @@ def _stop_now(tidy=True):
 
 def _start_now(again=False):
     _stop_now(tidy=not again)
+    if not _inside[0]:  # the person starts it and Maya is free: nothing old can still be running
+        with _guard:
+            _state["running"] = None
     server, port = None, None
     for port in sorted(PORTS, key=lambda p: p != _live["port"]):  # its own line first, then the next free one
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -5440,7 +5506,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.6.4"
+VERSION = "1.6.5"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
@@ -6705,8 +6771,8 @@ def _add_menu():
 
 
 def _auto_on():
-    """Start with Maya: off until the person switches it on."""
-    return bool(cmds.optionVar(exists=AUTO_VAR) and cmds.optionVar(query=AUTO_VAR))
+    """Start with Maya: on, until the person switches it off in the menu."""
+    return not cmds.optionVar(exists=AUTO_VAR) or bool(cmds.optionVar(query=AUTO_VAR))
 
 
 def _set_auto(on):
@@ -6801,7 +6867,7 @@ def initializePlugin(plugin):
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
-    _later(_start_with_maya, 3.0)  # only when the person switched it on
+    _later(_start_with_maya, 3.0)  # unless the person switched that off
     _known_retired()
     _latest[0] = _known_update()
     _later(_check_update, 8.0)  # after start-up, so it never slows Maya opening

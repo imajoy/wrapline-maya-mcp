@@ -17,8 +17,9 @@ say() { printf '%s\n' "$1"; }
 fail() { echo; echo "Something went wrong: $1"; [ ${#WASOPEN[@]} -gt 0 ] && reopen_apps; echo "Write to support@wrapline.in with this message and we will help."; echo; [ -t 0 ] && read -n 1 -s -r -p "Press any key to close."; exit 1; }
 prove() { cp "$1" "$2" && cmp -s "$1" "$2" || fail "This file could not be written completely: $2. Run this setup again."; }
 # The apps that hold the old version in memory. Names and folders can be set for testing.
-app_pids() { # $1 = Claude | ChatGPT | Maya
+app_pids() { # $1 = Claude | ChatGPT | Maya | Cascadeur
   case "$1" in
+    Cascadeur) pgrep -f "/Cascadeur[^/]*\.app/Contents/MacOS/" 2>/dev/null ;;
     Claude)  pgrep -f "$APPS/Claude\.app/Contents/MacOS/" 2>/dev/null ;;
     ChatGPT) pgrep -f "$APPS/(ChatGPT|Codex)\.app/Contents/MacOS/" 2>/dev/null ;;
     Maya)    pgrep -f "/maya20(2[2-9]|[3-9][0-9])/Maya\.app/Contents/(bin/maya|MacOS/)" 2>/dev/null ;;  # older ones never get the tool
@@ -56,18 +57,30 @@ quit_maya() { # asks like Cmd+Q, never forces: it may hold unsaved work. The Mac
     sleep 1
   done
   rm -f "$out"; }
+CASCS=()
+note_cascs() { # every open Cascadeur and, when its script server is on, the scene in front
+  local pid cmd app; CASCS=()
+  for pid in $(app_pids Cascadeur); do
+    cmd="$(ps -p "$pid" -o command= 2>/dev/null)"; app="${cmd%%/Contents/*}"; [ -d "$app" ] || continue
+    CASCS+=("$pid|$app|$([ -x "$NODE" ] && P="$pid" "$NODE" -e 'const http=require("http");let left=10;const end=()=>{if(!--left)process.exit(0)};for(let p=8765;p<8775;p++)http.get({host:"127.0.0.1",port:p,path:"/health",timeout:3000},r=>{let b="";r.on("data",x=>b+=x);r.on("end",()=>{try{const h=JSON.parse(b);if(String(h.pid)===process.env.P){const s=(h.scenes||[]).find(x=>x.current&&x.path);if(s)process.stdout.write(s.path)}}catch(e){}end()})}).on("error",end).on("timeout",function(){this.destroy()})' 2>/dev/null)")
+  done; }
+quit_cascadeur() { # asked once like Cmd+Q, never forced
+  local c job; say "  Cascadeur is closing. If it asks to save your scene, answer there. The setup then goes on by itself."
+  ( for c in "${CASCS[@]}"; do c="${c#*|}"; osascript -e "tell application \"${c%%|*}\" to quit"; done ) >/dev/null 2>&1 & job=$!
+  wait_closed Cascadeur "${WRAPLINE_MAYA_WAIT:-300}"; kill "$job" 2>/dev/null; return 0; }
 close_apps() { # really closes them and says so only after looking again
-  for a in Maya Claude ChatGPT; do is_open "$a" && WASOPEN+=("$a"); done
-  if [ ${#WASOPEN[@]} -eq 0 ]; then say "  Maya, Claude and ChatGPT are not running. Good."; return; fi
+  for a in Maya Cascadeur Claude ChatGPT; do is_open "$a" && WASOPEN+=("$a"); done
+  if [ ${#WASOPEN[@]} -eq 0 ]; then say "  Maya, Cascadeur, Claude and ChatGPT are not running. Good."; return; fi
   echo; say "  Open right now: $(join_names "${WASOPEN[@]}")"; say "  They keep the old version until they are closed."
   say "  Closing them now. No key is needed."
-  note_mayas
+  note_mayas; note_cascs
   for a in Claude ChatGPT; do # they hold no unsaved work: a normal end signal, no question from the Mac
     was_open "$a" || continue
     kill $(app_pids "$a") 2>/dev/null
     wait_closed "$a" 8 || { kill -9 $(app_pids "$a") 2>/dev/null; wait_closed "$a" 3; }
   done
   was_open Maya && quit_maya
+  was_open Cascadeur && quit_cascadeur
   for a in "${WASOPEN[@]}"; do if is_open "$a"; then STILLOPEN+=("$a"); else CLOSED+=("$a"); fi; done
   [ ${#CLOSED[@]} -gt 0 ] && say "  Closed: $(join_names "${CLOSED[@]}")"
   [ ${#STILLOPEN[@]} -gt 0 ] && say "  Still open: $(join_names "${STILLOPEN[@]}"). Close it yourself and open it again when the setup is finished."
@@ -88,6 +101,16 @@ reopen_apps() { # what the setup closed comes back by itself
       else open -n -a "$app" >/dev/null 2>&1 && n=$((n+1)); fi
     done
     if [ $n -gt 0 ]; then BACK+=("Maya"); elif [ $gone -gt 0 ]; then MINE+=("Maya"); fi
+  fi
+  if was_open Cascadeur; then
+    local k kapp kscene kn=0 kgone=0
+    for k in "${CASCS[@]}"; do
+      kill -0 "${k%%|*}" 2>/dev/null && continue
+      kgone=$((kgone+1)); k="${k#*|}"; kapp="${k%%|*}"; kscene="${k#*|}"; [ $kn -gt 0 ] && sleep 5
+      if [ -n "$kscene" ] && [ -f "$kscene" ]; then open -n -a "$kapp" "$kscene" >/dev/null 2>&1 && kn=$((kn+1))
+      else open -n -a "$kapp" >/dev/null 2>&1 && kn=$((kn+1)); fi
+    done
+    if [ $kn -gt 0 ]; then BACK+=("Cascadeur"); elif [ $kgone -gt 0 ]; then MINE+=("Cascadeur"); fi
   fi
   [ ${#BACK[@]} -gt 0 ] && say "  Opened again: $(join_names "${BACK[@]}")"
   [ ${#MINE[@]} -gt 0 ] && NOTES+=("Open $(join_names "${MINE[@]}") again.")
@@ -146,7 +169,9 @@ echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endo
 
 if [ "$1" = "--remove" ]; then
   while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done <<< "$(maya_versions)"
-  claude_json remove; claude_ext remove; strip_codex all; rm -rf "$INSTALL"
+  claude_json remove; claude_ext remove; strip_codex all
+  { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/cascadeur_setup.js" ] && "$NODE" "$HERE/cascadeur_setup.js" remove; } >/dev/null 2>&1
+  rm -rf "$INSTALL"
   rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json" "$HOME/.claude_maya_turn.json" "$HOME/.wrapline_pro.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
@@ -175,8 +200,8 @@ while IFS= read -r v; do
   { echo "$MARK_A"; echo "import maya.cmds as _c, maya.utils as _u"; echo "_u.executeDeferred(lambda: _c.loadPlugin('claude_bridge.py', quiet=True))"; echo "$MARK_B"; } >> "$v/scripts/userSetup.py"
   say "      Maya $(basename "$v"): ready"
 done <<< "$(maya_versions)"
-if [ $FOUND = 1 ]; then { still_open Maya && NOTES+=('Restart Maya. Then click  Wrapline MCP > Start bridge  each time you open Maya.') || NOTES+=('In Maya, click  Wrapline MCP > Start bridge  each time you open Maya.'); }
-else TODO+=('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app/install_in_maya.py into the Maya window.)'); say "      Maya (2022 or newer) was not found."; fi
+if [ $FOUND = 1 ]; then { still_open Maya && NOTES+=('Restart Maya. It connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).') || NOTES+=('Maya connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).'); }
+else MAYATODO=('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app/install_in_maya.py into the Maya window.)'); say "      Maya (2022 or newer) was not found."; fi
 
 say "[3/5] Getting the small helper program the tool runs on..."
 if ! "$NODE" --version >/dev/null 2>&1; then # missing, damaged or made for the other kind of Mac
@@ -193,6 +218,16 @@ if ! "$NODE" --version >/dev/null 2>&1; then # missing, damaged or made for the 
   rm -rf "$TMP"
 fi
 say "      Ready ($("$NODE" --version))"
+"$NODE" "$HERE/cascadeur_setup.js" add; CASC=$?
+if [ $CASC = 0 ]; then say "      Cascadeur: ready. It connects by itself each time it opens."; still_open Cascadeur && NOTES+=('Restart Cascadeur, so that it connects by itself.'); fi
+BLENDER=0; [ -d "$HOME/Library/Application Support/Blender" ] && BLENDER=1
+CHECK=Maya
+if [ $FOUND = 0 ]; then
+  if [ $CASC = 0 ] || [ $BLENDER = 1 ]; then
+    if [ $CASC = 0 ]; then CHECK=Cascadeur; else CHECK=Blender; fi
+    say "      Without Maya it works in Cascadeur and Blender. Nothing is missing."; NOTES+=('If you install Maya later: open it once, close it, then run this setup again.')
+  else TODO=("${MAYATODO[@]}" "${TODO[@]}"); fi
+fi
 
 say "[4/5] Connecting the Claude desktop app..."
 if [ -d "$CLAUDE_DIR" ]; then
@@ -219,7 +254,7 @@ else say "      The ChatGPT desktop app was not found."; TODO+=('To use ChatGPT 
 echo; say "  Setup finished."
 reopen_apps
 if [ ${#TODO[@]} -gt 0 ]; then echo; say "  STILL TO DO:"; i=1; for t in "${TODO[@]}"; do say "   $i. $t"; i=$((i+1)); done; fi
-echo; say "  NEXT:"; i=1; for t in "${NOTES[@]}"; do say "   $i. $t"; i=$((i+1)); done; say "   $i. In your chat, say:  check Maya"
+echo; say "  NEXT:"; i=1; for t in "${NOTES[@]}"; do say "   $i. $t"; i=$((i+1)); done; say "   $i. In your chat, say:  check $CHECK"
 echo; say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick $EXTFILE"
 tidy_download() { # only our own folder and zip, only straight on the Desktop or in Downloads, only when all went well
   [ ${#TODO[@]} -eq 0 ] && [ ${#STILLOPEN[@]} -eq 0 ] || return 0

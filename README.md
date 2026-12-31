@@ -16,7 +16,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## Why choose this Wrapline MCP
 
-- **Easy to set up:** install the extension in Claude, drag one file into Maya, choose Start bridge
+- **Easy to set up:** one double-click; Maya and Cascadeur then connect by themselves when they open
 - **Careful with your work:** crash recovery copies, scene backups, and Safety that keeps bones and skin from being changed until you unlock it
 - **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
@@ -35,7 +35,7 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 - **Long jobs:** split into small steps, checked and saved one by one
 - **Smart features, by invitation:** learns what each control of a rig does, hand poses that fit the rig, checks for body parts that go through each other, a full check from all sides, model, texture and effect checks, craft guides and knowledge pages. Sign in once in Maya: menu Wrapline MCP > About > Sign in. Questions: support@wrapline.in
 - **Runs locally:** without the optional sign-in Wrapline collects no data. It only reads a small public version file from GitHub
-- **Windows and macOS**, Maya 2022 or newer
+- **Windows and macOS**, Maya 2022 or newer; also without Maya, for Cascadeur or Blender only
 
 ## Maya versions
 
@@ -51,9 +51,11 @@ This is new and a first version: work on a copy of your scene, and write to supp
 2. In Cascadeur choose **Scripts > MCP > Start script server**, each time you open Cascadeur.
 3. Say: check my Cascadeur scene
 
-It reads the scene, rig controls and keys, finds pops, jumps and flips, sets keys on the controls you name (one undo step, two when the clip gets longer), takes a picture of the view, and runs short scripts that are checked first. Before you use AutoPhysics it shows which feet and hands hold the body, where it is in the air and where a sliding foot would turn into a jump, and it can set support and keep a pose. Opening, saving, importing, exporting, and the AutoPhysics and Snap buttons stay in your hands. The free version of Cascadeur saves only .casc files; FBX export needs a paid plan of Cascadeur. Save your scene before bigger work.
+It reads the scene, rig controls and keys, finds pops, jumps, flips, sliding and sunken feet, sets keys on the controls you name (one undo step, two when the clip gets longer), takes a picture of the view, and runs short scripts that are checked first. Before you use AutoPhysics it shows which feet and hands hold the body, where it is in the air and where a sliding foot would turn into a jump, and it can set support and keep a pose. It can save a new version beside your file, never over one, and take back its own last step. Opening, importing, exporting, and the AutoPhysics and Snap buttons stay in your hands. The free version of Cascadeur saves only .casc files; FBX export needs a paid plan of Cascadeur. Save your scene before bigger work.
 
-Everything goes only to the Cascadeur on your own computer (127.0.0.1, port 8765), and only the job itself: no account, key, mail ID or notes. Cascadeur's script server has no password, so choose **Stop script server** there when you are finished.
+Everything goes only to the Cascadeur on your own computer (127.0.0.1, port 8765), and only the job itself: no account, key, mail ID or notes. Cascadeur also has an MCP of its own. Both use the same script server, so they can be on together, but let only one AI change a file at a time. If another AI or you change the scene, this tool stops and looks again before it writes.
+
+Cascadeur's script server has no password, so choose **Stop script server** there when you are finished.
 
 ## Not an Autodesk product
 
@@ -134,8 +136,8 @@ The user interface design is protected by copyright. You may not copy it or make
    `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`.
 2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
-3. The setup closes Maya, Claude and ChatGPT and opens them again for you. If a scene is not saved, Maya asks first.
-4. In Maya choose **Wrapline MCP > Start bridge** (the dot blinks green), then say "check Maya".
+3. The setup closes Maya, Cascadeur, Claude and ChatGPT and opens them again for you. If a scene is not saved, they ask first.
+4. Maya and Cascadeur connect by themselves (in Maya the dot beside **Wrapline MCP** blinks green; **Start with Maya** in that menu switches it off), then say "check Maya".
 
 Later updates start inside Maya: click **Wrapline MCP > Update**. You stay in Maya and see the progress.
 
@@ -164,6 +166,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.6.5:** Fixed: Maya could stay "busy" for ever after a script gave an answer that could not be sent; Start bridge now also clears such a job. Cascadeur: AutoPhysics can be read on rigged characters, sliding and sunken feet are found, targets out of reach are refused, creating objects is blocked (it closed Cascadeur), new frames play, a new character with one key can be read, motion runs smoothly into a new key, undo works several times in a row, clearer messages. Maya and Cascadeur connect by themselves when they open (both can be switched off), up to 10 Cascadeurs at once, works without Maya, the optional sign-in too (the Sign_in file in the download, or in Cascadeur Scripts > Wrapline MCP). New for Cascadeur: save as a new version, take back a step, plan shown (Free, Indie, Pro), and nothing is written when somebody else changed the scene.
 - **1.6.4:** New: basic support for Cascadeur 2026.2 or newer (read the scene, check the animation, prepare AutoPhysics, set keys, take a picture, short scripts). Smart features and knowledge pages are by invitation: menu Wrapline MCP > About > Sign in, then type your mail ID. Everything else works for everyone without it. Fixed: an older copy could stay in Claude after an update, and Maya then said "Update not finished"; the setup now removes every older copy of this tool. Very old versions can now ask for an update before they go on.
 - **1.6.3:** Learns your rig before it poses or animates: what each control really bends, sliders, blend shapes, and how far the skin stays good. New hand poses for any rig (fist, point, pinch, grip round a prop and more) that stop where skin touches. Measures where hands, arms and legs go through the body, each other or a prop, and gives a way out that was already tried. Close pictures of hands and face. After every animation it watches the whole move twice from side, front, back and top with motion trails, and finds jitter, flipping elbows and knees and wrong fingers. Recognises whether a person or an animal is in the scene and reads the matching notes. Suggests one fitting camera at the end; builds it only when you say yes. Fixed: Auto Key no longer writes extra keys while a script runs. Update from inside Maya: one click, a progress bar, then Maya, Claude and ChatGPT close and open again by themselves. Several Mayas can be open at once and each chat stays with one. Motion trail in one call. Movement from Maya to Blender and back onto the rig. Only a person can start or stop the bridge. Deleting on shared drives offers a choice and says why something was left. Requests in Hindi find their notes. Nothing runs while an update is only half done.
 - **1.6.2:** Fixed: Claude could say that it cannot read the knowledge pages; now they open in every chat, however Maya was checked first. Says plainly what is wrong when the pages cannot open: Maya closed, update check off, or a network that blocks GitHub. Arms: a hand that touches nothing uses FK, IK only while it holds or leans on something. The quality check asks about a hand left in IK while it seems to touch nothing. Room for more knowledge pages.
