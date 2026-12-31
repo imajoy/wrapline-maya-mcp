@@ -385,7 +385,7 @@ function Set-MayaAutoload([System.IO.DirectoryInfo]$ver, [bool]$add) {
 }
 
 function Set-Cascadeur([string]$what) {
-    # 0 = done, 3 = Cascadeur is not here or was never opened, 4 = its settings were left alone
+    # 0 = done, 3 = Cascadeur is not here or was never opened, 4 or 5 = its settings were left alone
     $js = Join-Path $here 'cascadeur_setup.js'
     if (-not (Test-Path $js) -or -not (Test-Path $node)) { return 3 }
     & $node $js $what | ForEach-Object { Say $_ 'DarkGray' }
@@ -636,6 +636,8 @@ try {
     if ($casc -eq 0) {
         Say '      Cascadeur: ready. It connects by itself each time it opens.' 'Green'
         if ($script:stillOpen -contains 'Cascadeur') { [void]$notes.Add('Restart Cascadeur, so that it connects by itself.') }
+    } elseif ($casc -ne 3) {
+        [void]$todo.Add('Cascadeur is not connected yet: close Cascadeur, restart the computer, then run this setup again. Everything else is ready.')
     }
     $blender = [bool](Test-Path (Join-Path $env:APPDATA 'Blender Foundation\Blender'))
     if ($mayas.Count -eq 0) {

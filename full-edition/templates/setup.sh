@@ -219,7 +219,8 @@ if ! "$NODE" --version >/dev/null 2>&1; then # missing, damaged or made for the 
 fi
 say "      Ready ($("$NODE" --version))"
 "$NODE" "$HERE/cascadeur_setup.js" add; CASC=$?
-if [ $CASC = 0 ]; then say "      Cascadeur: ready. It connects by itself each time it opens."; still_open Cascadeur && NOTES+=('Restart Cascadeur, so that it connects by itself.'); fi
+if [ $CASC = 0 ]; then say "      Cascadeur: ready. It connects by itself each time it opens."; still_open Cascadeur && NOTES+=('Restart Cascadeur, so that it connects by itself.')
+elif [ $CASC != 3 ]; then TODO+=('Cascadeur is not connected yet: close Cascadeur, restart the Mac, then run this setup again. Everything else is ready.'); fi
 BLENDER=0; [ -d "$HOME/Library/Application Support/Blender" ] && BLENDER=1
 CHECK=Maya
 if [ $FOUND = 0 ]; then
