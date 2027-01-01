@@ -48,7 +48,7 @@ if not os.path.exists(os.path.join(ROOT, "docs", "RELEASE_NOTES.md")):
 # The full edition's server: also allowed when the setup program wrote the app's settings.
 full_server = once(server, "const INSTRUCTIONS = ",
                    'const CHATGPT = process.env.WRAPLINE_CLIENT === "chatgpt";\n'
-                   'const SET_UP_BY_WRAPLINE = CHATGPT || process.env.WRAPLINE_CLIENT === "claude";\n'
+                   'const SET_UP_BY_WRAPLINE = CHATGPT || process.env.WRAPLINE_CLIENT === "claude" || process.env.WRAPLINE_CLIENT === "antigravity";\n'
                    'const FROM_CHATGPT = () => CHATGPT || /^(codex|chatgpt|openai)/i.test(client.name || "");\n'
                    'const INSTRUCTIONS = ')
 full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE && !FROM_CHATGPT()) return text(")
@@ -76,7 +76,7 @@ shutil.rmtree(mcpb_tmp)
 
 install_py = read(T, "install_in_maya.py").replace('"@@PLUGIN@@"', repr(plugin))
 compile(install_py, "install_in_maya.py", "exec")
-for name in ("cascadeur_start.py", "cascadeur_menu.py", "cascadeur_sign_in.py"):
+for name in ("cascadeur_start.py", "cascadeur_menu.py", "cascadeur_sign_in.py", "cascadeur_uninstall.py"):
     compile(read(T, name), name, "exec")
 
 COMMON = {
@@ -84,17 +84,19 @@ COMMON = {
     "app/maya/claude_bridge.py": plugin,
     "app/install_in_maya.py": install_py,
     "app/cascadeur_setup.js": read(T, "cascadeur_setup.js"),
+    "app/antigravity_setup.js": read(T, "antigravity_setup.js"),
     "app/cascadeur/start.py": read(T, "cascadeur_start.py"),
     "app/cascadeur/menu.py": read(T, "cascadeur_menu.py"),
     "app/cascadeur/sign_in.py": read(T, "cascadeur_sign_in.py"),
+    "app/cascadeur/uninstall.py": read(T, "cascadeur_uninstall.py"),
     "app/sign_in.js": once(read(T, "sign_in.js"), "@@GATE@@", re.search(r'GATE = os\.environ\.get\("WRAPLINE_GATE"\) or "(https://[^"]+)"', plugin).group(1)),
     "LICENSE.txt": read(T, "LICENSE.txt"),
 }
 EDITIONS = {
-    "Windows": {"1_START_HERE_Windows.bat": "1_START_HERE_Windows.bat", "Remove_Windows.bat": "Remove_Windows.bat",
+    "Windows": {"1_START_HERE_Windows.bat": "1_START_HERE_Windows.bat", 
                 "Check_Connection_Windows.bat": "Check_Connection_Windows.bat", "app/Check_Connection_Windows.bat": "Check_Connection_Windows.bat",
                 "app/Setup.ps1": "Setup.ps1", "Sign_in_Windows.bat": "Sign_in_Windows.bat", "READ_ME.txt": "READ_ME_Windows.txt"},
-    "Mac": {"1_START_HERE_Mac.command": "1_START_HERE_Mac.command", "Remove_Mac.command": "Remove_Mac.command",
+    "Mac": {"1_START_HERE_Mac.command": "1_START_HERE_Mac.command", 
             "Check_Connection_Mac.command": "Check_Connection_Mac.command",
             "app/setup.sh": "setup.sh", "Sign_in_Mac.command": "Sign_in_Mac.command", "READ_ME.txt": "READ_ME_Mac.txt"},
 }

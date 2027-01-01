@@ -119,6 +119,16 @@ if ($maya) { Ok 'Maya is open.' } else { Bad 'Maya is not open.' 'Open Maya.' }
 if ($listening) { Ok 'The bridge is ON (it is listening).' }
 elseif ($maya) { Bad 'Maya is open but the bridge is OFF.' 'In Maya choose Wrapline MCP > Start bridge (the dot turns green).' }
 
+# Antigravity, only when it is here
+$ag = Join-Path $env:USERPROFILE '.gemini\config\mcp_config.json'
+$agOld = Join-Path $env:USERPROFILE '.gemini\antigravity'
+if ((Test-Path $ag) -or (Test-Path $agOld) -or (Test-Path (Join-Path $env:LOCALAPPDATA 'Programs\Antigravity'))) {
+    Head 'Antigravity'
+    $agText = ''; foreach ($f in @($ag, (Join-Path $agOld 'mcp_config.json'))) { if (Test-Path $f) { $agText += [IO.File]::ReadAllText($f) } }
+    if ($agText -match '"wrapline_maya"') { Ok 'Antigravity has the Wrapline entry.'; Info 'If it does not show: close Antigravity completely and open it again.' }
+    else { Bad 'Antigravity is installed but has no Wrapline entry.' 'Run 1_START_HERE_Windows.bat on THIS computer, then close Antigravity and open it again.' }
+}
+
 # 5. end-to-end test, the same way ChatGPT starts the tool
 Head '5. Test the whole chain (acts like ChatGPT)'
 if ((Test-Path $server) -and $nodeExe) {

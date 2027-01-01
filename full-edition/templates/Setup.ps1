@@ -1,5 +1,5 @@
 # Wrapline MCP for Maya - one-click setup (Windows)
-param([switch]$Remove, [switch]$Repair, [switch]$Update, [switch]$KeepDownload, [switch]$LeaveAppsOpen, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
+param([switch]$Remove, [switch]$Ask, [switch]$Repair, [switch]$Update, [switch]$KeepDownload, [switch]$LeaveAppsOpen, [string]$InstallDir = (Join-Path $env:LOCALAPPDATA 'Wrapline\MayaMCP'),
       [string]$DocsDir = [Environment]::GetFolderPath('MyDocuments'), [string]$CodexDir = $(if ($env:CODEX_HOME) { $env:CODEX_HOME } else { Join-Path $env:USERPROFILE '.codex' }))
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -364,7 +364,7 @@ function Set-CodexConfig([string]$node, [string]$server, [bool]$add) {
     $text = [regex]::Replace($text, '(?ms)^\[mcp_servers\.wrapline_maya' + $parts + '\].*?(?=^\[|\z)', '')
     $q = { param($t) '"' + ([string]$t).Replace('\', '\\') + '"' }   # also right for a user name with an apostrophe
     if ($add) {
-        $block = "[mcp_servers.wrapline_maya]`r`ncommand = $(& $q $node)`r`nargs = [$(& $q $server)]`r`nenv = { WRAPLINE_CLIENT = `"chatgpt`" }`r`ntool_timeout_sec = 120`r`n"
+        $block = "[mcp_servers.wrapline_maya]`r`ncommand = $(& $q $node)`r`nargs = [$(& $q $server)]`r`nenv = { WRAPLINE_CLIENT = `"chatgpt`" }`r`nstartup_timeout_sec = 30`r`ntool_timeout_sec = 120`r`n"
         $text = $text.Trim() + "`r`n`r`n" + $block
     }
     New-Item -ItemType Directory -Force -Path $CodexDir | Out-Null
@@ -391,6 +391,51 @@ function Set-Cascadeur([string]$what) {
     & $node $js $what | ForEach-Object { Say $_ 'DarkGray' }
     return $LASTEXITCODE
 }
+function Set-Antigravity([string]$what) {
+    # 0 = done, 3 = Antigravity is not on this computer, 4 or 5 = its list was left alone
+    $js = Join-Path $here 'antigravity_setup.js'
+    if (-not (Test-Path $js) -or -not (Test-Path $node)) { return 3 }
+    & $node $js $what $node $server | ForEach-Object { Say $_ 'DarkGray' }
+    return $LASTEXITCODE
+}
+function Set-UninstallPlaces([bool]$add, [string]$bat) {
+    # Where everybody looks: Windows Settings > Apps, and a folder in the Start menu. Only for this Windows user, so no administrator is needed.
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WraplineMCPforMaya'
+    $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Wrapline MCP for Maya'
+    if (-not $add) {
+        if (Test-Path $key) { Remove-Item $key -Recurse -Force }
+        if (Test-Path -LiteralPath $menu) { Remove-Item -LiteralPath $menu -Recurse -Force }
+        return
+    }
+    New-Item -Path $key -Force | Out-Null
+    $v = Get-ToolVersion (Join-Path $here 'maya\claude_bridge.py')
+    foreach ($p in @(@('DisplayName', 'Wrapline MCP for Maya'), @('DisplayVersion', $v), @('Publisher', 'Wrapline'), @('InstallLocation', $InstallDir), @('UninstallString', ('"' + $bat + '"')), @('URLInfoAbout', 'https://wrapline.in/maya-mcp'), @('HelpLink', 'https://wrapline.in/contact'))) {
+        New-ItemProperty -Path $key -Name $p[0] -Value ([string]$p[1]) -PropertyType String -Force | Out-Null
+    }
+    foreach ($n in 'NoModify', 'NoRepair') { New-ItemProperty -Path $key -Name $n -Value 1 -PropertyType DWord -Force | Out-Null }
+    New-Item -ItemType Directory -Force -Path $menu | Out-Null
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($l in @(@('Uninstall Wrapline MCP for Maya', $bat, '-Ask'), @('Update or repair Wrapline MCP for Maya', $keepBat, ''))) {
+        $s = $shell.CreateShortcut((Join-Path $menu ($l[0] + '.lnk')))
+        $s.TargetPath = $l[1]; $s.Arguments = $l[2]; $s.WorkingDirectory = $env:TEMP; $s.Save()
+    }
+}
+function Restart-Antigravity {
+    # It is asked to close like with its own X, never forced: it may hold unsaved files or a running job. 'none' = was not open, 'again' = closed and opened, 'open' = it stayed open
+    $ps = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^antigravity' })
+    if (-not $ps.Count) { return 'none' }
+    $main = @($ps | Where-Object { $_.MainWindowHandle -ne 0 })
+    $exe = ''; try { $exe = [string]$main[0].Path } catch {}
+    if ($LeaveAppsOpen -or -not $main.Count -or -not $exe) { return 'open' }
+    foreach ($p in $main) { try { & taskkill.exe /PID $p.Id 2>&1 | Out-Null } catch {} }
+    for ($i = 0; $i -lt 30; $i++) {
+        if (-not (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^antigravity' })) { break }
+        Pulse 'Closing Antigravity' 500
+    }
+    if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^antigravity' }) { return 'open' }
+    try { Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE } catch { return 'open' }
+    return 'again'
+}
 function Get-Existing {
     $f = New-Object System.Collections.ArrayList
     if (Test-Path (Join-Path $InstallDir 'server\index.js')) { [void]$f.Add('the tool folder') }
@@ -408,7 +453,7 @@ try { Start-Transcript -Path $logFile -Force | Out-Null } catch {}
 try {
     Say ''
     Say '  Wrapline MCP for Maya - setup' 'Cyan'
-    Say '  Unofficial. Not made or endorsed by Autodesk, Anthropic or OpenAI. Nothing is sent to Wrapline.'
+    Say '  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google. Nothing is sent to Wrapline.'
     Say ''
     $server = Join-Path $InstallDir 'server\index.js'
     $node = Join-Path $InstallDir 'node\node.exe'
@@ -448,11 +493,19 @@ try {
             }
         }
         Step 'Removing it from ChatGPT' { Set-CodexConfig $node $server $false }
+        if (-not $ForRepair) { Step 'Removing it from Windows Settings and the Start menu' { Set-UninstallPlaces $false '' } }
+        Step 'Removing it from Antigravity' { $c = Set-Antigravity 'remove'; if ($c -eq 4 -or $c -eq 5) { throw 'its list of servers was left as it is' } }
         foreach ($v in (Maya-Folders)) {
             Step "Removing it from Maya $($v.Name)" {
                 Set-MayaAutoload $v $false
                 $pl = Join-Path $v.FullName 'plug-ins\claude_bridge.py'
                 if (Test-Path $pl) { Remove-Item $pl -Force }
+                $pp = Join-Path $v.FullName 'prefs\pluginPrefs.mel'   # Maya's own list of what it loads
+                if (Test-Path $pp) {
+                    $was = [System.IO.File]::ReadAllText($pp)
+                    $now = [regex]::Replace($was, '(?m)^.*claude_bridge.*\r?\n?', '')
+                    if ($now -ne $was) { Write-Utf8 $pp $now }
+                }
             }
         }
         if (-not $ForRepair) { Step 'Removing it from Cascadeur' { [void](Set-Cascadeur 'remove') } }
@@ -497,16 +550,23 @@ try {
         $script:rm = @{ Problems = $problems.Count; Kept = $kept; Rec = $rec }
     }
 
+    if ($Remove -and $Ask) {
+        Add-Type -AssemblyName System.Windows.Forms
+        $top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
+        $yes = [System.Windows.Forms.MessageBox]::Show($top, "Uninstall Wrapline MCP for Maya?`n`nIt is taken out of Maya, Cascadeur, Claude, ChatGPT and Antigravity. Your scenes and backups stay.", 'Wrapline MCP for Maya', 'YesNo', 'Question')
+        $top.Dispose()
+        if ($yes -ne 'Yes') { Say '  Nothing was changed.'; return }
+    }
     if ($Remove) {
         Say '  Removing. Please keep this window open until it says finished.' 'Cyan'
         Invoke-Removal $false
         Say ''
         if ($script:rm.Problems -eq 0) {
-            Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude and ChatGPT, including its tool folder and small files.' 'Green'
+            Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude, ChatGPT and Antigravity, including its tool folder and small files.' 'Green'
         } else {
             Say '  Finished, but some parts could not be removed (see the yellow lines above). Close Maya, Claude and ChatGPT completely, then run this again.' 'Yellow'
         }
-        Say '  Next: quit Claude completely (right-click its icon near the clock > Quit) and restart Maya and ChatGPT. Your scenes and backups were not touched.'
+        Say '  Next: quit Claude completely (right-click its icon near the clock > Quit) and restart Maya, ChatGPT and Antigravity. Your scenes and backups were not touched.'
         if ($script:rm.Kept) { Say "  One folder was kept because it still holds recovery copies of your scenes: $($script:rm.Rec)  Delete it yourself once you do not need them." 'Yellow' }
         Set-Title 'Wrapline MCP for Maya - removed'
         return
@@ -555,15 +615,17 @@ try {
         New-Item -ItemType Directory -Force -Path $un | Out-Null
         Copy-Item (Join-Path $here 'Setup.ps1') (Join-Path $un 'Setup.ps1') -Force
         Copy-Item (Join-Path $here 'cascadeur_setup.js') (Join-Path $un 'cascadeur_setup.js') -Force -ErrorAction SilentlyContinue
-        $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove`r`necho.`r`npause`r`n"
+        Copy-Item (Join-Path $here 'antigravity_setup.js') (Join-Path $un 'antigravity_setup.js') -Force -ErrorAction SilentlyContinue
+        $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove %*`r`necho.`r`npause`r`n"
         [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
+        Set-UninstallPlaces $true (Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat')
     } catch {}
     # a small copy of the setup that stays on this computer: this download can then be deleted,
     # and the setup (update, repair, or finishing Maya / Claude / ChatGPT later) still runs from here
     $keptOk = $false
     try {
         if ($here.TrimEnd('\') -ne $keepApp.TrimEnd('\')) {
-            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js', 'cascadeur_setup.js', 'cascadeur\start.py', 'cascadeur\menu.py', 'cascadeur\sign_in.py', 'sign_in.js')) {
+            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js', 'cascadeur_setup.js', 'antigravity_setup.js', 'cascadeur\start.py', 'cascadeur\menu.py', 'cascadeur\sign_in.py', 'cascadeur\uninstall.py', 'sign_in.js')) {
                 $src = Join-Path $here $rel
                 if (Test-Path $src) {
                     $dst = Join-Path $keepApp $rel
@@ -693,7 +755,7 @@ try {
     }
 
     # Step 5 - ChatGPT desktop app
-    Stage 'Connecting the ChatGPT desktop app'
+    Stage 'Connecting the ChatGPT desktop app and Antigravity'
     Pulse 'Working'
     if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
         Set-CodexConfig $node $server $true
@@ -704,6 +766,15 @@ try {
         Say '      The ChatGPT desktop app was not found.' 'Yellow'
         [void]$todo.Add('To use ChatGPT too (handy when one app hits its limit): install the ChatGPT desktop app from https://openai.com/chatgpt/download, open it once and sign in, then run this setup again.')
     }
+    # Google Antigravity, for everybody who has it: a third app when the others have reached their limit
+    $anti = Set-Antigravity 'add'
+    if ($anti -eq 0) {
+        Say '      Added to Antigravity.' 'Green'
+        $was = Restart-Antigravity
+        if ($was -eq 'again') { Say '      Antigravity was closed and opened again.' 'Green' }
+        elseif ($was -eq 'open') { [void]$notes.Add('Antigravity: save your work there, close it and open it again.') }
+    } elseif ($anti -eq 3) { Say '      Antigravity was not found. It is not needed; if you install it later, run this setup again.' 'DarkGray' }
+    else { [void]$todo.Add('Antigravity: its list of MCP servers could not be changed. Close Antigravity, then run this setup again. Everything else is ready.') }
 
     Say ''
     Say ('      ' + (Bar 1 1)) 'Green'
@@ -727,7 +798,7 @@ try {
     Say ''
     Say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick  $mcpbHint" 'DarkGray'
     if ($keptOk) { Say "  To update or repair it later, double-click:  $keepBat" 'DarkGray' }
-    Say "  To remove it later, double-click:  $(Join-Path (Split-Path $InstallDir -Parent) 'Uninstall\Remove_Wrapline_MCP_for_Maya.bat')" 'DarkGray'
+    Say '  To uninstall later: Windows Settings > Apps > Wrapline MCP for Maya, or in Maya: Wrapline MCP > Uninstall.' 'DarkGray'
 
     # Delete the extracted download and the zip by default. Setup keeps its own small copy, so the download is not needed
     # any more, even when Maya, Claude or ChatGPT is still missing (the kept copy finishes that later).
@@ -813,5 +884,5 @@ try {
 }
 # 0 = all good, the window may close by itself. 2 = something is still to do, so it stays open to be read.
 if ($Remove) { exit 0 }
-if ($failed -or ($mayas.Count -eq 0 -and $casc -ne 0 -and -not $blender) -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir))) { exit 2 }
+if ($failed -or ($mayas.Count -eq 0 -and $casc -ne 0 -and -not $blender) -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir) -or ($anti -eq 0))) { exit 2 }
 exit 0

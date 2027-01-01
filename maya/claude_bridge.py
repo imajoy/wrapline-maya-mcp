@@ -771,7 +771,7 @@ def _delete_files(paths=None, do="ask"):
         low = os.path.normcase(path)
         inside = [os.path.join(path, n) for n in ("claude_bridge.py", os.path.join("plug-ins", "claude_bridge.py"))] if os.path.isdir(path) else []
         if low == own or low.startswith(own + os.sep) or re.match(r"claude_bridge|\.claude_maya|\.wrapline_pro|usersetup\.", os.path.basename(low)) or any(map(os.path.exists, inside)):
-            raise ValueError("Refused: %s belongs to Wrapline MCP itself. Only the person removes it, by hand: Wrapline MCP menu > Remove from Maya." % path)
+            raise ValueError("Refused: %s belongs to Wrapline MCP itself. Only the person removes it, by hand: Wrapline MCP menu > Uninstall." % path)
     home = os.path.normcase(os.path.expanduser("~"))
     maya_home = os.path.normcase(os.path.abspath(cmds.internalVar(userAppDir=True)))
     for path in found:
@@ -1088,19 +1088,20 @@ def _heavy_guard():
 
 
 _CRASH_PATTERNS = (  # things that freeze, crash or corrupt Maya; checked on the real code before any script runs
-    (r"\bcmds\.quit\b|\bos\._exit\b|\bsys\.exit\b", "closes Maya"),
-    (r"\bflushUndo\b|undoInfo\([^)]*state\s*=\s*(False|0)", "switches off or empties Maya's undo, which the safety net needs"),
+    (r"\bcmds\.quit\b|\bos\.(_exit|abort|kill|killpg)\b|\bsys\.exit\b", "closes Maya"),
+    (r"\bflushUndo\b|undoInfo\([^)]*\b(state|st)\s*=\s*(False|0)", "switches off or empties Maya's undo, which the safety net needs"),
     (r"\bunloadPlugin\b", "unloads a plug-in while Maya is running"),
     (r"\bctypes\b", "touches Maya's memory directly"),
-    (r"\bthreading\b|\bQThread\b|\bmultiprocessing\b", "changes the scene from another thread, a common cause of crashes"),
+    (r"\bthreading\b|\b_thread\b|\bQThread(Pool)?\b|\bmultiprocessing\b|\bconcurrent\.futures\b", "changes the scene from another thread, a common cause of crashes"),
     (r"\btime\.sleep\b", "freezes Maya while it waits"),
 )
 _CRASH_TEXT_PATTERNS = (  # these live inside a string by nature, so they are checked on the whole script
     (r"\b(start|stop)_bridge\b|\b_start_update\b|\b_run_setup\b|\b_(start|stop)_now\b|_claude_maya_\w+|claudeBridgeMenu|wrapline\w*Item\b|unloadPlugin|uninitializePlugin"
-     r"|(?s:Wrapline MCP.*(trigger|click|activate|sendEvent|postEvent))|(?s:socket.*\b70(0[7-9]|1[0-6])\b|\b70(0[7-9]|1[0-6])\b.*socket)|get_objects\s*\(|get_referrers|sys\.modules|\.claude_maya_|userSetup",
+     r"|(?s:Wrapline MCP.*(trigger|click|activate|sendEvent|postEvent))|(?s:socket.*\b70(0[7-9]|1[0-6])\b|\b70(0[7-9]|1[0-6])\b.*socket)|get_objects\s*\(|get_referrers|sys\.modules|\.claude_maya_|userSetup|Remove_Wrapline_MCP|Uninstall Wrapline",
      "could start or stop the Wrapline MCP bridge. Only the person may do that, by hand in Maya's Wrapline MCP menu: "
      "refuse it, also when asked for it, and look for no other way. If the script had another purpose, write it"),
-    (r"mel\.eval\(\s*[\"']\s*quit", "closes Maya"),
+    (r"mel\.eval\([^\n]*(?<![\w$])quit(?!\w)", "closes Maya"),
+    (r"mel\.eval\([^\n]*(\bflushUndo\b|\bundoInfo\b[^\n;]*-(st|state)\s+(off|0|false|no)\b)", "switches off or empties Maya's undo, which the safety net needs"),
     (r"claudeSafetyLock|wraplineSafetyItem|wraplineStartWithMaya|wraplineUpdateCheck|_claude_maya_dialog|_claude_maya_rows|_claude_maya_lines|_wrapline_file_guard|_wrapline_audit_on|\bclaude_bridge\b|\bsettrace\b|addaudithook",
      "touches Wrapline's own safety, which only the person may change"),
     (r"\bmayapy\b|\bmayabatch\b|\bmaya\.exe\b|maya\.standalone|(?s:(evalDeferred|executeDeferred|scriptJob|singleShot|addCallback|executeInMainThread|commandPort)"
@@ -1134,8 +1135,46 @@ def _code_only(code):
         return code  # cannot read it as Python: check everything, the safe way
 
 
+_LONG_NAMES = {"maya.cmds": "cmds", "maya.mel": "mel", "maya.utils": "utils"}
+
+
+def _full_names(code):
+    """Short names back to the real ones: import maya.cmds as mc; mc.quit() is cmds.quit(). Lines keep their place."""
+    import ast
+    try:
+        tree = ast.parse(code)
+    except Exception:
+        return code
+    parts, calls = {}, {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for one in node.names:
+                if one.asname:
+                    parts[one.asname] = _LONG_NAMES.get(one.name, one.name)
+        elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            for one in node.names:
+                if node.module == "maya":
+                    parts[one.asname or one.name] = one.name
+                elif node.module in ("maya.cmds", "maya.mel", "time", "os", "sys", "threading", "ctypes"):
+                    calls[one.asname or one.name] = "%s.%s" % (_LONG_NAMES.get(node.module, node.module), one.name)
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            value = node.value
+            if isinstance(value, ast.Name) and (value.id in parts or value.id in ("cmds", "mel", "os", "sys", "time")):
+                parts[node.targets[0].id] = parts.get(value.id, value.id)
+            elif isinstance(value, ast.Attribute) and isinstance(value.value, ast.Name) and (value.value.id in parts or value.value.id in ("cmds", "mel", "os", "sys", "time")):
+                calls[node.targets[0].id] = "%s.%s" % (parts.get(value.value.id, value.value.id), value.attr)
+    for short, full in parts.items():
+        if short != full:
+            code = re.sub(r"(?<![\w.])%s(?=\s*\.)" % re.escape(short), lambda _: full, code)
+    for short, full in calls.items():
+        code = re.sub(r"(?<![\w.])%s(?=\s*\()" % re.escape(short), lambda _: full, code)
+    code = re.sub(r"\bmaya\.(cmds|mel)\b", r"\1", code)
+    return re.sub(r"\bgetattr\(\s*(\w+)\s*,\s*[\"'](\w+)[\"']\s*\)", r"\1.\2", code)
+
+
 def _crash_risk(code):
     """Name the first risky pattern in a script, or None. Plain text check, never runs the code."""
+    code = _full_names(code)
     clean = _code_only(code)
     if re.search(r"\b(exec|eval|compile|__import__|getattr|globals|locals)\s*\(|\bimportlib\b|\bbuiltins\b", clean):
         clean = code  # code that builds or runs text as code: the words inside the strings count too
@@ -1461,6 +1500,8 @@ def _scene_names():
 
 
 def _run_python(code, character=None):
+    if _own_trail(code):
+        return {"stdout": "", "result": None, "error": "Not run: no trail, snapshot or path curve by a script. Call maya_motion_trail with one control: it opens the person's Agora Community trail, which comes first, and gives the measured path too."}
     risk = _crash_risk(code)
     if risk:
         return {"stdout": "", "result": None, "error": "Not run, to protect Maya and the file: the script %s. "
@@ -2641,7 +2682,7 @@ def _ensure_maya_autosave():
 
 # --- The smart part: rig learning, hand poses, all-round checks. It is not in this file. When the person is signed in, the chat side fetches it from
 # Wrapline and hands it over; it is accepted only if its fingerprint is the one written here, so nobody can slip in other code. It stays in memory only.
-SMART_PRINT = "8e7887c9a5dfd36f68423f5356f1ca997676fdace8c3b6ba4fe5a2c93c0866a2"
+SMART_PRINT = "77e031ab3c4edb4ee60182c48b140b6a5632815ead049bad6a00434457bbcb90"
 SMART_ACTIONS = ("quality", "view_sheet", "pose_hand", "check_rig", "check_asset", "motion")
 _smart = {"on": False, "names": []}
 
@@ -3242,8 +3283,50 @@ def _outside_undo():
         real(stateWithoutFlush=was)
 
 
-def _motion_trail(controls=None, start=None, end=None, off=False):
+def _agora_trail():
+    """The person's own Agora Community trail, or None when it is not on this computer. It may be installed but not loaded yet, so its folder is looked for before giving up."""
+    def load():
+        from agora_community.tool import motion_trail
+        return motion_trail
+    try:
+        return load()
+    except ImportError:
+        pass
+    own = cmds.internalVar(userScriptDir=True)
+    places = [own, os.path.join(own, ".."), os.path.join(own, "..", ".."), os.path.join(own, "..", "..", "scripts"), os.path.join(own, "..", "..", "modules")] + os.environ.get("MAYA_SCRIPT_PATH", "").split(os.pathsep) + os.environ.get("MAYA_MODULE_PATH", "").split(os.pathsep) + os.environ.get("XBMLANGPATH", "").split(os.pathsep)
+    looked = set()
+    for place in places:
+        place = os.path.normpath(place) if place else ""
+        if not place or place in looked or not os.path.isdir(place):
+            continue
+        looked.add(place)
+        try:
+            inside = [place] + [os.path.join(place, n) for n in sorted(os.listdir(place))[:200]]
+        except OSError:
+            continue
+        for folder in inside + [os.path.join(f, "scripts") for f in inside]:
+            if os.path.isfile(os.path.join(folder, "agora_community", "tool", "motion_trail.py")):
+                if folder not in sys.path:
+                    sys.path.append(folder)
+                try:
+                    return load()
+                except ImportError:
+                    return None
+    return None
+
+
+OWN_TRAIL = re.compile(r"createMotionTrail|\bsnapshot\s*\([^)]*\b(motionTrail|mt)\b|[\"'](motionTrail|motionTrailShape|snapshot)[\"']\s*[,)]|snapshot\s+-[^\n;]*(motionTrail|mt)\b|agora_community|(cmds|mc|pm)\.curve\s*\([^\n]*(trail|motion_?path|(?<![a-z])arcs?(?![a-z]))|\b(trail|arc)s?(_\w+)?\s*=\s*(cmds|mc|pm)\.(curve|polyCreateFacet|spaceLocator)\b", re.I)
+
+
+def _own_trail(code):
+    """Trails are made in one place only, so that the person's Agora trail always comes first."""
+    return bool(OWN_TRAIL.search(code)) and not re.search(r"(cmds|mc|pm)\.(delete|ls)\s*\([^)]*trail", code, re.I)
+
+
+def _motion_trail(controls=None, start=None, end=None, off=False, words=""):
     """Show the trail of a control and measure its path, without moving the time slider or touching the control."""
+    if _smart["on"] and words:
+        return _trail_by_words(words, start, end)
     if off:
         with _outside_undo():
             closed = _close_keys([k for k in _trail_windows if k in _windows_now()])
@@ -3278,22 +3361,23 @@ def _motion_trail(controls=None, start=None, end=None, off=False):
     reply = {"frames": [first, last], "paths": {n: _path_faults(p, frames) for n, p in paths.items()}}
     selection = cmds.ls(selection=True, long=True) or []
     tool = shape = why = None
+    agora = _agora_trail()
+    shown = [max(nodes, key=lambda n: reply["paths"][n].get("length", 0))] if agora else nodes  # Agora follows one control: the one that moves most; the others are measured
     _motion_trail(off=True)
     with _outside_undo():
         try:
             low = int(cmds.playbackOptions(query=True, minTime=True))
             high = int(cmds.playbackOptions(query=True, maxTime=True))
-            if len(nodes) == 1 and high - low <= 600:  # Agora always follows the whole time slider
-                windows = set(_windows_now())
+            for attempt in (1, 2) if agora else ():  # Agora always follows the whole time slider
+                windows, why = set(_windows_now()), None
                 try:
-                    from agora_community.tool import motion_trail as agora
-                    cmds.select(nodes[0])
+                    cmds.select(shown[0])
                     agora.launch()
                     _trail_windows.extend(k for k in _windows_now() if k not in windows)
                     shape = [n for n in cmds.ls(type="motionTrailShape", long=True) or [] if n.endswith("|agora_trail")][0]
                     # Agora fills its trail one frame each time Maya is idle: give it all of them now, and show the whole length
-                    inside = [paths[nodes[0]][f - first] if first <= f <= last else
-                              tuple(cmds.getAttr(nodes[0] + ".worldMatrix[0]", time=f)[12:15]) for f in range(low, high + 1)]
+                    path = paths[shown[0]]  # outside the asked frames the point stays at the nearest end: nothing more to read, so a long time slider is no problem
+                    inside = [path[max(0, min(len(path) - 1, f - first))] for f in range(low, high + 1)]
                     for w in QtWidgets.QApplication.allWidgets() if QtWidgets else []:
                         if type(w).__name__ == "MotionTrailWindow":  # its own list too, or it paints over these points
                             w.trail.trail_points, w.trail.range_to_process = [list(p) for p in inside], []
@@ -3301,11 +3385,11 @@ def _motion_trail(controls=None, start=None, end=None, off=False):
                     for name in ("preFrame", "postFrame", "fadeInoutFrames"):
                         cmds.setAttr(shape + "." + name, 0)
                     tool = "Agora Community Motion Trail"
-                except ImportError:
-                    pass
+                    break
                 except Exception as exc:
-                    why = "Agora did not start (%s)" % str(exc).strip()[:120]
-            if not tool:
+                    why = "Agora is installed but did not open (%s)" % str(exc).strip()[:120]
+                    _close_keys([k for k in _windows_now() if k not in windows])
+            if not tool and not agora:
                 for i, node in enumerate(nodes):
                     made = cmds.snapshot(node, motionTrail=True, increment=1, startTime=first, endTime=last, name="%s%d_" % (TRAIL, i + 1))
                     shape = cmds.listRelatives(made[0], shapes=True, fullPath=True)[0]
@@ -3317,11 +3401,11 @@ def _motion_trail(controls=None, start=None, end=None, off=False):
                 QtWidgets.QApplication.processEvents()  # what Agora put off until later also belongs to the trail
     reply["shown_with"] = tool
     if why:
-        reply["note"] = why + ", so Maya's trail is used."
-    elif len(nodes) == 1 and high - low > 600:
-        reply["note"] = "The time slider is longer than 600 frames, too much for Agora, so Maya's trail shows the asked frames."
-    elif len(nodes) > 1:
-        reply["note"] = "Agora follows one control at a time, so Maya's own trails show these."
+        reply["note"] = why + ". No other trail was put in its place; the measured path is above. Tell the person in one line to open Agora's Motion Trail once by hand, then call this again."
+    elif agora and len(nodes) > 1:
+        reply["note"] = "Agora shows one control at a time: now %s, the one that moves most. The others are measured above; call again with one of them to see it." % _short(shown[0])
+    elif not agora:
+        reply["note"] = "Agora Community is not installed in this Maya, so Maya's own trail is used."
     still = [n for n, p in reply["paths"].items() if p.get("moves") is False]
     if still:
         reply["does_not_move"] = still
@@ -5116,7 +5200,7 @@ def _half_updated(chat):
     old_chat = _version_tuple(chat or "0") < _version_tuple(VERSION)
     twice = old_chat and time.time() - _right_chat[0] < 86400  # the new one is there too: an old copy was left behind in Claude
     way = ("remove the old copy: in Claude open Settings > Extensions, uninstall the older Wrapline MCP for Maya, then quit Claude completely and open it again" if twice else
-           "quit Claude and ChatGPT completely (also the icon beside the clock) and open them again" if old_chat else "save, close every Maya and open it again")
+           "quit Claude and ChatGPT (and Antigravity) completely, also the icon beside the clock, and open them again" if old_chat else "save, close every Maya and open it again")
 
     def tell():
         _dialog("Update not finished", "Wrapline MCP is %s in the chat app and %s in Maya, so nothing was run.\n\nPlease %s.\n\nStill the same? "
@@ -5397,6 +5481,11 @@ def start_bridge():
         return
     _person_at[0] = 0.0
     _start_now()
+    if _bridge_on() and not _auto_on():
+        try:
+            cmds.inViewMessage(assistMessage="Wrapline MCP is on. To start it by itself: menu Wrapline MCP, tick Start with Maya.", position="topCenter", fade=True, fadeStayTime=4000)
+        except Exception:
+            pass
 
 
 _live = {"server": None, "token": "", "port": PORT, "scene": None}  # the bridge the person started
@@ -5506,7 +5595,7 @@ START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wr
 AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.6.5"
+VERSION = "1.6.6"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
@@ -6250,7 +6339,7 @@ def _sign_in():
                 if got.get("ok") and got.get("key"):
                     with os.fdopen(os.open(SIGNED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:  # for this user only
                         json.dump({"mail": text, "key": got["key"]}, handle)
-                    _dialog("Signed in", "You are signed in as %s.\n\nClose Claude or ChatGPT fully, open it again and start a new chat." % text, [("Done", True, None)])
+                    _dialog("Signed in", "You are signed in as %s.\n\nClose Claude, ChatGPT or Antigravity fully, open it again and start a new chat." % text, [("Done", True, None)])
                 elif mail.text().strip().lower() == text:
                     say(SIGN_WORDS.get(got.get("why"), SIGN_WORDS["error"]), True)
             _ask_gate({"do": "join", "mail": text, "pc": _computer(), "name": platform.node()[:40]}, answer)
@@ -6384,16 +6473,16 @@ def _unpack(zip_path, folder, start):
     raise ValueError("the setup is missing in the download")
 
 
-def _run_setup(path):
+def _run_setup(path, folder=""):
     """Start the setup in its own window. It must not inherit Maya's settings: Claude is opened again by it and would get them too."""
     clean = {k: v for k, v in os.environ.items() if not re.match(r"(PYTHON|MAYA|QT_|QML|MTOA|ARNOLD|XBMLANGPATH|TCL|TK_)", k.upper())}
     home = os.path.normcase(os.environ.get("MAYA_LOCATION", "") or "?")
     clean["PATH"] = os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if not os.path.normcase(p).startswith(home))
     if os.name == "nt":
-        subprocess.Popen('cmd.exe /c ""%s""' % path, env=clean, cwd=os.path.dirname(path),  # quoted, also for names with & or spaces
+        subprocess.Popen('cmd.exe /c ""%s""' % path, env=clean, cwd=folder or os.path.dirname(path),  # quoted, also for names with & or spaces
                          creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
     else:
-        subprocess.Popen(["open", path], env=clean, cwd=os.path.dirname(path))
+        subprocess.Popen(["open", path], env=clean, cwd=folder or os.path.dirname(path))
 
 
 def _start_update(*_):
@@ -6459,7 +6548,7 @@ def _start_update(*_):
 
     def open_card():
         _dialog("Updating to %s" % (_latest[0] or "the newest version"),
-            "You can go on working. When it is ready, Maya, Claude and ChatGPT close, get the new version and open again. "
+            "You can go on working. When it is ready, Maya and your AI apps (Claude, ChatGPT, Antigravity) close, get the new version and open again. "
             "Maya asks first if a scene is not saved.", [("Cancel", False, stop)], on_close=stop, bar=True)
         found = getattr(builtins, "_claude_maya_dialog", None)
         box["card"] = found if hasattr(found, "bar") else None
@@ -6670,34 +6759,47 @@ def _check_update(ask=False, second=False):
 def _about():
     who = _signed().get("mail")
     _dialog("Version %s" % VERSION,
-            "Connects Maya to your AI assistant, Claude or ChatGPT.\n\nFor Maya 2022 or newer. Not made by Autodesk."
+            "Connects Maya to your AI assistant: Claude, ChatGPT or Antigravity.\n\nFor Maya 2022 or newer. Not made by Autodesk."
             + ("\n\nSigned in as %s" % who if who else ""),
             [("Sign out", False, _sign_out) if who else ("Sign in", False, _sign_in), ("Close", True, None)])
 
 
 def _uninstall():
-    """Ask first, then take the bridge out of this Maya."""
+    """Ask first, then take the bridge out of this Maya, or everything out of the whole computer."""
     if not _by_person():
         cmds.warning(ONLY_PERSON)
         return
-    _dialog("Remove from Maya",
-            "Remove the Wrapline MCP menu and bridge from Maya %s?\n\n"
-            "Your scenes and backups stay." % cmds.about(version=True),
-            [("Cancel", False, None), ("Remove", True, lambda: maya.utils.executeDeferred(_start_removal))])
+    whole = _uninstaller()
+    _dialog("Uninstall",
+            ("Uninstall Wrapline MCP?\n\nEverywhere: from Maya, Cascadeur, Claude, ChatGPT and Antigravity.\nOnly here: from Maya %s.\n\n" if whole else
+             "Remove the Wrapline MCP menu and bridge from Maya %s?\n\n") % cmds.about(version=True) + "Your scenes and backups stay.",
+            [("Cancel", False, None), ("Only here" if whole else "Remove", not whole, lambda: maya.utils.executeDeferred(_start_removal))]
+            + ([("Everywhere", True, lambda: maya.utils.executeDeferred(lambda: _start_removal(whole)))] if whole else []))
 
 
-def _start_removal():
-    """Run the removal from a fresh copy of this code, so it survives unloading the plug-in."""
+def _uninstaller():
+    """The uninstall program the setup left on this computer, or "" when this copy was put into Maya by hand."""
+    if os.name == "nt":
+        path = os.path.join(os.environ.get("LOCALAPPDATA") or "", "Wrapline", "Uninstall", "Remove_Wrapline_MCP_for_Maya.bat")
+    else:
+        path = os.path.expanduser("~/Library/Application Support/Wrapline/Uninstall/Uninstall Wrapline MCP.command")
+    return path if os.path.isfile(path) else ""
+
+
+def _start_removal(whole=""):
+    """Run the removal from a fresh copy of this code, so it survives unloading the plug-in. whole: the uninstall program for all other places."""
     path = cmds.pluginInfo("claude_bridge.py", query=True, path=True)
     with open(path, encoding="utf-8") as handle:
         source = handle.read()
     fresh = {"__name__": "wrapline_remove"}
     exec(compile(source, "wrapline_remove", "exec"), fresh)
-    fresh["_remove_files"](path)
+    fresh["_remove_files"](path, whole)
 
 
-def _remove_files(path):
+def _remove_files(path, whole=""):
     try:
+        if whole:
+            _run_setup(whole, os.path.expanduser("~"))  # not from its own folder: that one is deleted too
         cmds.pluginInfo(path, edit=True, autoload=False)
         cmds.unloadPlugin("claude_bridge.py", force=True)
         cmds.pluginInfo(savePluginPrefs=True)
@@ -6722,10 +6824,11 @@ def _remove_files(path):
                     os.remove(leftover)
     except Exception as exc:
         traceback.print_exc()
-        _dialog("Remove from Maya", "Could not remove it:\n%s" % exc, [("Close", True, None)])
+        _dialog("Uninstall", "Could not remove it:\n%s" % exc, [("Close", True, None)])
         return
     _dialog("Removed from Maya",
-            "To finish, uninstall it in the Claude desktop app.\n\nSettings > Extensions",
+            "A small window now takes it out of Cascadeur, Claude, ChatGPT and Antigravity too. Close those apps and open them again when it says finished." if whole else
+            "It is still in your AI apps. To take it out there too: Windows Settings > Apps > Wrapline MCP for Maya; on a Mac, Uninstall Wrapline MCP for Maya in the Applications folder of your home folder.",
             [("Done", True, None)])
 
 
@@ -6765,7 +6868,7 @@ def _add_menu():
     cmds.menuItem(divider=True)
     line("wraplineAboutItem", "About", _about)
     line("wraplineReportItem", "Report a problem", _report_problem)
-    line("wraplineRemoveItem", "Remove from Maya...", _uninstall)
+    line("wraplineRemoveItem", "Uninstall...", _uninstall)
     _style_menu()
     _refresh_menu()
 
@@ -6777,11 +6880,33 @@ def _auto_on():
 
 def _set_auto(on):
     cmds.optionVar(intValue=(AUTO_VAR, int(bool(on))))
+    try:
+        cmds.savePrefs(general=True)  # Maya writes its settings only when it closes well: after a crash the choice would be lost
+    except Exception:
+        pass
 
 
-def _start_with_maya():
-    if _auto_on() and not _bridge_on():
+def _start_with_maya(tries=0):
+    """A restart can find the line still held by the Maya that is closing, so one try is not enough: every 3 seconds, for a minute."""
+    if not _auto_on() or _bridge_on():
+        return
+    try:
         _start_now()
+    except Exception:
+        traceback.print_exc()
+    if not _bridge_on() and tries < 20:
+        _later(lambda: _start_with_maya(tries + 1), 3.0)
+
+
+def _load_with_maya():
+    """The second way in: when another tool's start-up file stops with an error, the line in userSetup.py is never reached."""
+    try:
+        path = cmds.pluginInfo("claude_bridge.py", query=True, path=True)
+        if not cmds.pluginInfo(path, query=True, autoload=True):
+            cmds.pluginInfo(path, edit=True, autoload=True)
+            cmds.pluginInfo(savePluginPrefs=True)
+    except Exception:
+        pass
 
 
 def _update_notice(on):
@@ -6867,6 +6992,7 @@ def initializePlugin(plugin):
     _show_dot(False)  # off every time Maya opens; the person starts it from the menu
     maya.utils.executeDeferred(_add_menu)
     maya.utils.executeDeferred(_popup_watch_start)
+    _later(_load_with_maya, 2.0)
     _later(_start_with_maya, 3.0)  # unless the person switched that off
     _known_retired()
     _latest[0] = _known_update()

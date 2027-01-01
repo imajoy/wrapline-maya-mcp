@@ -1,16 +1,17 @@
 Wrapline MCP for Maya
-Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic or OpenAI.
+Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google.
 Without the optional sign-in Wrapline collects no data. If you sign in,
 Wrapline keeps your mail ID, computer name and last use. Your scenes are never sent to Wrapline.
 
 It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya.
-If one app reaches its usage limit, carry on in the other (use one at a time).
+Google Antigravity can use it too. If one app reaches its usage limit, carry on in another (use one at a time).
 
 WHAT YOU NEED
   - Autodesk Maya 2022 or newer (Mac), or Cascadeur 2026.2 or newer, or Blender with its own connector
   - The Claude desktop app and/or the ChatGPT desktop app, installed and opened once
     Claude:   https://claude.ai/download
     ChatGPT:  https://openai.com/chatgpt/download
+    Google Antigravity works too, if you have it: the setup finds it, connects it and opens it again by itself.
   You do NOT need to install Node.js. The setup fetches a small private copy if needed.
 
 SET UP (once, about 2 minutes)
@@ -33,7 +34,6 @@ EVERY TIME YOU USE IT
 FOLDERS (nothing is spread around)
   This download:
     1_START_HERE_Mac.command   the setup
-    Remove_Mac.command    removes everything the setup added
     app/                  the files the setup copies (you can delete this folder afterwards)
   After setup:
     ~/Library/Application Support/Wrapline/MayaMCP/   the tool and its private runtime
@@ -57,7 +57,8 @@ IF MAYA SHOWS NO "Wrapline MCP" MENU
   Open Maya's Script Editor, or simply drag  app/install_in_maya.py  into the Maya window.
 
 UPDATE: download the new version and run the setup again. It replaces the old files.
-REMOVE: double-click  Remove_Mac.command. It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
+UNINSTALL with one click, whichever you like: Uninstall Wrapline MCP for Maya in the Applications folder of your home folder,
+  or in Maya  Wrapline MCP > Uninstall > Everywhere, or in Cascadeur  Scripts > Wrapline MCP > Uninstall. It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
 Safety is on each time Maya opens: bones can be selected but not changed, and skin weights are protected. To rig, untick
 Safety in the Wrapline MCP menu. Files on your computer are only deleted after you press Delete in a pop-up in Maya.

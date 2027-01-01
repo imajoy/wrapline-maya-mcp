@@ -71,7 +71,7 @@ There is no tracking, and no account is needed. The bridge listens only on your 
 When you ask Claude to work in Maya or Cascadeur, the scene details, script output and screenshots it asks for
 go to Claude as part of your conversation, under Anthropic's privacy terms. Scene backups stay
 on your computer, in a claude_backups folder beside your scene.
-The update notice downloads a small public version file from GitHub. Nothing about you or your scene is sent. Only if you use the optional sign-in for invited people, Wrapline keeps your mail ID, computer name and last use. Nothing from your scenes is ever sent to Wrapline. Knowledge pages stay in memory and are not saved on your computer. On Windows, the button beside Check for updates in the Wrapline MCP menu switches the notice off; Maya then only checks whether this version is still supported. When you are signed in, the smart features and pages come from Wrapline when a job needs them; they stay in memory, and Maya accepts them only if they belong exactly to your version.
+The update notice downloads a small public version file from GitHub. Nothing about you or your scene is sent. Only if you use the optional sign-in for invited people, Wrapline keeps your mail ID, computer name and last use. Nothing from your scenes is ever sent to Wrapline. Knowledge pages stay in memory and are not saved on your computer. On Windows, the button beside Check for updates in the Wrapline MCP menu switches the notice off; Maya then only checks whether this version is still supported. When you are signed in, the smart features and pages come from Wrapline when a job needs them; they stay in memory, and Maya accepts them only if they belong exactly to your version. When you are signed in and a YouTube link is used as a reference, the tool asks YouTube whether that video exists; only the link is sent.
 Contact: support@wrapline.in
 
 ## What it can do
@@ -130,13 +130,13 @@ The user interface design is protected by copyright. You may not copy it or make
 
 ## Setup
 
-**Easiest way: the one-click setup.** It works in the Claude desktop app and the ChatGPT desktop app, and needs no Node.js install.
+**Easiest way: the one-click setup.** It works in the Claude desktop app, the ChatGPT desktop app and Google Antigravity, and needs no Node.js install.
 
 1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
    `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`.
-2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude and ChatGPT (including where each really keeps its settings), adds the tool to each, checks the result,
+2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude, ChatGPT and Antigravity (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
-3. The setup closes Maya, Cascadeur, Claude and ChatGPT and opens them again for you. If a scene is not saved, they ask first.
+3. The setup closes Maya, Cascadeur, Claude, ChatGPT and Antigravity and opens them again for you. If a scene is not saved, they ask first.
 4. Maya and Cascadeur connect by themselves (in Maya the dot beside **Wrapline MCP** blinks green; **Start with Maya** in that menu switches it off), then say "check Maya".
 
 Later updates start inside Maya: click **Wrapline MCP > Update**. You stay in Maya and see the progress.
@@ -145,9 +145,14 @@ Each person needs the setup on their own computer. ChatGPT must be the desktop a
 
 On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so the extracted folder and the zip are not needed afterwards (the setup deletes them for you when it finishes). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
 
-On Windows, running the setup again updates the tool by itself; the same version again repairs it (removes it from Maya, Claude and ChatGPT first, then installs it from scratch). On Mac you choose Update or Repair. To get a newer version, download the new zip and run it.
+On Windows, running the setup again updates the tool by itself; the same version again repairs it (removes it from Maya, Claude, ChatGPT and Antigravity first, then installs it from scratch). On Mac you choose Update or Repair. To get a newer version, download the new zip and run it.
 
-To remove, run `Remove_Windows.bat` (Mac: `Remove_Mac.command`); your scenes and backups stay.
+The uninstaller comes with the setup, there is no extra file to keep. Use whichever you like; your scenes and backups stay:
+
+- Windows: **Settings > Apps > Wrapline MCP for Maya > Uninstall**, or **Start menu > Wrapline MCP for Maya**
+- Mac: **Uninstall Wrapline MCP for Maya** in the Applications folder of your home folder
+- In Maya: **Wrapline MCP > Uninstall...** In Cascadeur: **Scripts > Wrapline MCP > Uninstall**
+
 The setup is built from [`full-edition/`](full-edition/) in this repo.
 
 ## Repository layout
@@ -166,6 +171,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.6.6:** New: works in Google Antigravity too, so you can go on there when Claude or ChatGPT has reached its limit. Uninstall with one click from Windows Settings, the Start menu, the Mac, Maya and Cascadeur. Start with Maya: works also after a quick restart, and your choice is kept even when Maya closes badly. Motion trail: Agora Community comes first always, also for several controls and long scenes. New poses in Cascadeur after AutoPhysics no longer keep the old movement between them. Stronger protection against scripts that could close Maya or switch off its undo.
 - **1.6.5:** Fixed: Maya could stay "busy" for ever after a script gave an answer that could not be sent; Start bridge now also clears such a job. Cascadeur: AutoPhysics can be read on rigged characters, sliding and sunken feet are found, targets out of reach are refused, creating objects is blocked (it closed Cascadeur), new frames play, a new character with one key can be read, motion runs smoothly into a new key, undo works several times in a row, clearer messages. Maya and Cascadeur connect by themselves when they open (both can be switched off), up to 10 Cascadeurs at once, works without Maya, the optional sign-in too (the Sign_in file in the download, or in Cascadeur Scripts > Wrapline MCP). New for Cascadeur: save as a new version, take back a step, plan shown (Free, Indie, Pro), and nothing is written when somebody else changed the scene.
 - **1.6.4:** New: basic support for Cascadeur 2026.2 or newer (read the scene, check the animation, prepare AutoPhysics, set keys, take a picture, short scripts). Smart features and knowledge pages are by invitation: menu Wrapline MCP > About > Sign in, then type your mail ID. Everything else works for everyone without it. Fixed: an older copy could stay in Claude after an update, and Maya then said "Update not finished"; the setup now removes every older copy of this tool. Very old versions can now ask for an update before they go on.
 - **1.6.3:** Learns your rig before it poses or animates: what each control really bends, sliders, blend shapes, and how far the skin stays good. New hand poses for any rig (fist, point, pinch, grip round a prop and more) that stop where skin touches. Measures where hands, arms and legs go through the body, each other or a prop, and gives a way out that was already tried. Close pictures of hands and face. After every animation it watches the whole move twice from side, front, back and top with motion trails, and finds jitter, flipping elbows and knees and wrong fingers. Recognises whether a person or an animal is in the scene and reads the matching notes. Suggests one fitting camera at the end; builds it only when you say yes. Fixed: Auto Key no longer writes extra keys while a script runs. Update from inside Maya: one click, a progress bar, then Maya, Claude and ChatGPT close and open again by themselves. Several Mayas can be open at once and each chat stays with one. Motion trail in one call. Movement from Maya to Blender and back onto the rig. Only a person can start or stop the bridge. Deleting on shared drives offers a choice and says why something was left. Requests in Hindi find their notes. Nothing runs while an update is only half done.
@@ -201,5 +207,5 @@ We receive only what you choose to send, and use it to answer you and fix the pr
 ## Turn off or remove
 
 - Maya: Wrapline MCP menu, then Stop bridge. Only you can start or stop it, by hand: the AI is refused.
-- To remove from Maya: **Wrapline MCP menu > Remove from Maya...**, then **Remove**. Your scenes and backups stay.
+- To uninstall: **Wrapline MCP menu > Uninstall...**, then **Everywhere** (or **Only here** for this Maya). Your scenes and backups stay.
 - To remove from Claude: uninstall the extension or plugin in the Claude desktop app.

@@ -32,6 +32,12 @@ if [ -d "$CLAUDE" ]; then
   if [ -f "$CLAUDE/Claude Extensions/maya-bridge/manifest.json" ] || grep -q wrapline "$CLAUDE/claude_desktop_config.json" 2>/dev/null; then ok "Claude has the Wrapline tool."
   else bad "Claude is installed but has no Wrapline tool." "Run 1_START_HERE_Mac.command, then quit Claude completely and open it again."; fi
 else info "Claude desktop app not found. Ignore this if this person only uses ChatGPT."; fi
+AG="$HOME/.gemini/config/mcp_config.json"; AGOLD="$HOME/.gemini/antigravity"
+if [ -f "$AG" ] || [ -d "$AGOLD" ] || [ -d /Applications/Antigravity.app ]; then
+  line ""; line "Antigravity"
+  if grep -q '"wrapline_maya"' "$AG" "$AGOLD/mcp_config.json" 2>/dev/null; then ok "Antigravity has the Wrapline entry."
+  else bad "Antigravity is installed but has no Wrapline entry." "Run 1_START_HERE_Mac.command, then quit Antigravity and open it again."; fi
+fi
 line ""; line "4. Maya and the bridge"
 MV=""
 for f in "$PREFS"/20[0-9][0-9]/plug-ins/claude_bridge.py; do

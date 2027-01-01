@@ -115,6 +115,15 @@ reopen_apps() { # what the setup closed comes back by itself
   [ ${#BACK[@]} -gt 0 ] && say "  Opened again: $(join_names "${BACK[@]}")"
   [ ${#MINE[@]} -gt 0 ] && NOTES+=("Open $(join_names "${MINE[@]}") again.")
   return 0; }
+restart_antigravity() { # asked once like Cmd+Q, never forced: it may hold unsaved files or a running job
+  local pid app job n=0; pid="$(pgrep -f "/Antigravity[^/]*\.app/Contents/MacOS/" 2>/dev/null | head -1)"; [ -n "$pid" ] || return 0
+  app="$(ps -p "$pid" -o command= 2>/dev/null)"; app="${app%%.app/*}.app"
+  if [ -d "$app" ]; then
+    osascript -e "tell application \"$app\" to quit" >/dev/null 2>&1 & job=$!
+    while [ $n -lt 15 ] && pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1; do sleep 1; n=$((n+1)); done; kill "$job" 2>/dev/null
+    if ! pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1 && open "$app" >/dev/null 2>&1; then say "      Antigravity was closed and opened again."; return 0; fi
+  fi
+  NOTES+=('Antigravity: save your work there, close it (Cmd+Q) and open it again.'); return 0; }
 maya_versions() { [ -d "$MAYA_PREFS" ] && for d in "$MAYA_PREFS"/20[0-9][0-9]; do [ -d "$d" ] && [ "$(basename "$d")" -ge 2022 ] && echo "$d"; done; }
 strip_autoload() { f="$1"; [ -f "$f" ] || return 0; awk -v a="$MARK_A" -v b="$MARK_B" '$0==a{s=1;next} $0==b{s=0;next} !s{print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; }
 strip_codex() { # $1 = all: also the parts ChatGPT added itself
@@ -165,17 +174,23 @@ claude_ext() { # $1 = add|remove ; installs the extension the way Claude's own "
     fs.writeFileSync(reg,JSON.stringify(o,null,2)+"\n");'
 }
 
-echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic or OpenAI. Nothing is sent to Wrapline."; echo
+echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google. Nothing is sent to Wrapline."; echo
 
+UNDO="$(dirname "$INSTALL")/Uninstall"; UNAPP="${WRAPLINE_USER_APPS:-$HOME/Applications}/Uninstall Wrapline MCP for Maya.command"
 if [ "$1" = "--remove" ]; then
-  while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; done <<< "$(maya_versions)"
+  if [ "$2" = "--ask" ]; then
+    osascript -e 'display dialog "Uninstall Wrapline MCP for Maya? It is taken out of Maya, Cascadeur, Claude, ChatGPT and Antigravity. Your scenes and backups stay." buttons {"Cancel", "Uninstall"} default button "Cancel" with title "Wrapline MCP for Maya"' >/dev/null 2>&1 || { say "Nothing was changed."; exit 0; }
+  fi
+  while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; p="$v/prefs/pluginPrefs.mel"; if [ -f "$p" ] && grep -q claude_bridge "$p"; then grep -v claude_bridge "$p" > "$p.tmp"; mv "$p.tmp" "$p"; fi; done <<< "$(maya_versions)"
   claude_json remove; claude_ext remove; strip_codex all
   { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/cascadeur_setup.js" ] && "$NODE" "$HERE/cascadeur_setup.js" remove; } >/dev/null 2>&1
+  { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/antigravity_setup.js" ] && "$NODE" "$HERE/antigravity_setup.js" remove; } 2>/dev/null
   rm -rf "$INSTALL"
   rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json" "$HOME/.claude_maya_turn.json" "$HOME/.wrapline_pro.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
-  say "Removed from Maya, Claude and ChatGPT, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
+  rm -f "$UNAPP"; rmdir "$(dirname "$UNAPP")" 2>/dev/null; rm -rf "$UNDO"
+  say "Removed from Maya, Claude, ChatGPT and Antigravity, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
   [ $KEPT = 1 ] && say "One folder was kept because it still holds recovery copies of your scenes: $REC  Delete it yourself once you do not need them."
   exit 0
 fi
@@ -190,6 +205,14 @@ prove "$HERE/server/index.js" "$SERVER"; prove "$HERE/maya/claude_bridge.py" "$I
 [ -f "$HERE/maya-bridge.mcpb" ] && cp "$HERE/maya-bridge.mcpb" "$INSTALL/maya-bridge.mcpb"
 EXTFILE="$INSTALL/maya-bridge.mcpb"
 say "      $INSTALL"
+
+# The uninstaller stays on this Mac, so nobody has to look for the download again
+mkdir -p "$UNDO" "$(dirname "$UNAPP")" 2>/dev/null
+if cp "$HERE/setup.sh" "$HERE/cascadeur_setup.js" "$HERE/antigravity_setup.js" "$UNDO/" 2>/dev/null; then
+  printf '#!/bin/bash\nexec bash "%s/setup.sh" --remove\n' "$UNDO" > "$UNDO/Uninstall Wrapline MCP.command"
+  printf '#!/bin/bash\nexec bash "%s/setup.sh" --remove --ask\n' "$UNDO" > "$UNDO/Uninstall Wrapline MCP (asks first).command"
+  chmod +x "$UNDO"/*.command; cp "$UNDO/Uninstall Wrapline MCP (asks first).command" "$UNAPP" 2>/dev/null && chmod +x "$UNAPP"
+fi
 
 say "[2/5] Adding the tool to Maya..."
 FOUND=0
@@ -245,18 +268,23 @@ if [ -d "$CLAUDE_DIR" ]; then
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')
 else say "      The Claude desktop app was not found."; TODO+=('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.'); fi
 
-say "[5/5] Connecting the ChatGPT desktop app..."
+say "[5/5] Connecting the ChatGPT desktop app and Antigravity..."
 if [ -d "$APPS/ChatGPT.app" ] || [ -d "$CODEX_DIR" ]; then
   mkdir -p "$CODEX_DIR"; touch "$CODEX_DIR/config.toml"; strip_codex
-  { [ -s "$CODEX_DIR/config.toml" ] && echo; echo "[mcp_servers.wrapline_maya]"; echo "command = \"$NODE\""; echo "args = [\"$SERVER\"]"; echo 'env = { WRAPLINE_CLIENT = "chatgpt" }'; echo "tool_timeout_sec = 120"; } >> "$CODEX_DIR/config.toml"
+  { [ -s "$CODEX_DIR/config.toml" ] && echo; echo "[mcp_servers.wrapline_maya]"; echo "command = \"$NODE\""; echo "args = [\"$SERVER\"]"; echo 'env = { WRAPLINE_CLIENT = "chatgpt" }'; echo "startup_timeout_sec = 30"; echo "tool_timeout_sec = 120"; } >> "$CODEX_DIR/config.toml"
   say "      Added to ChatGPT."; still_open ChatGPT && NOTES+=('ChatGPT: quit it completely and open it again.')
 else say "      The ChatGPT desktop app was not found."; TODO+=('To use ChatGPT too (handy when one app hits its limit): install the ChatGPT desktop app from https://openai.com/chatgpt/download, open it once and sign in, then run this setup again.'); fi
+"$NODE" "$HERE/antigravity_setup.js" add "$NODE" "$SERVER"; ANTI=$?
+if [ $ANTI = 0 ]; then say "      Added to Antigravity."; restart_antigravity
+elif [ $ANTI = 3 ]; then say "      Antigravity was not found. It is not needed; if you install it later, run this setup again."
+else TODO+=('Antigravity: its list of MCP servers could not be changed. Close Antigravity, then run this setup again. Everything else is ready.'); fi
 
 echo; say "  Setup finished."
 reopen_apps
 if [ ${#TODO[@]} -gt 0 ]; then echo; say "  STILL TO DO:"; i=1; for t in "${TODO[@]}"; do say "   $i. $t"; i=$((i+1)); done; fi
 echo; say "  NEXT:"; i=1; for t in "${NOTES[@]}"; do say "   $i. $t"; i=$((i+1)); done; say "   $i. In your chat, say:  check $CHECK"
 echo; say "  If Claude does not show the tool, install it by hand: Claude > Settings > Extensions > Advanced settings > Install Extension... > pick $EXTFILE"
+[ -x "$UNAPP" ] && say "  To uninstall later: Uninstall Wrapline MCP for Maya in the Applications folder of your home folder, or in Maya: Wrapline MCP > Uninstall."
 tidy_download() { # only our own folder and zip, only straight on the Desktop or in Downloads, only when all went well
   [ ${#TODO[@]} -eq 0 ] && [ ${#STILLOPEN[@]} -eq 0 ] || return 0
   local root outer what place bin="$HOME/.Trash"

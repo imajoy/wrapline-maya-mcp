@@ -40,6 +40,7 @@ if (add) {
   const put = (from, ...to) => write(path.join(HOME, ...to), fs.readFileSync(path.join(__dirname, "cascadeur", from), "utf8"));
   put("start.py", "cascadeur_startup", "wrapline_start.py");
   put("menu.py", MENU, "with_cascadeur.py");
+  if (fs.existsSync(path.join(__dirname, "cascadeur", "uninstall.py"))) put("uninstall.py", MENU, "uninstall.py");
   if (fs.existsSync(path.join(__dirname, "sign_in.js"))) {
     put("sign_in.py", MENU, "sign_in.py");
     write(path.join(HOME, "sign_in.js"), fs.readFileSync(path.join(__dirname, "sign_in.js"), "utf8"));

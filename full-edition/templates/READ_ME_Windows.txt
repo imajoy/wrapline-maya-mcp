@@ -1,10 +1,10 @@
 Wrapline MCP for Maya
-Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic or OpenAI.
+Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google.
 Without the optional sign-in Wrapline collects no data. If you sign in,
 Wrapline keeps your mail ID, computer name and last use. Your scenes are never sent to Wrapline.
 
 It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya.
-If one app reaches its usage limit, carry on in the other (use one at a time).
+Google Antigravity can use it too. If one app reaches its usage limit, carry on in another (use one at a time).
 
 WHAT YOU NEED
   - Autodesk Maya 2022 or newer (Windows), or Cascadeur 2026.2 or newer, or Blender with its own connector
@@ -13,6 +13,7 @@ WHAT YOU NEED
     ChatGPT:  https://openai.com/chatgpt/download
     (Microsoft Store: choose the app named "ChatGPT", the one with ChatGPT Work and Codex.
      Not "ChatGPT Classic" and not the Beta.)
+    Google Antigravity works too, if you have it: the setup finds it, connects it and opens it again by itself.
   Maya can be installed later: the setup tells you. After you install Maya and open it once, double-click
   %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat  (the download is not needed for this).
   You do NOT need to install Node.js. The setup fetches a small private copy if needed.
@@ -43,7 +44,6 @@ EVERY TIME YOU USE IT
 FOLDERS (nothing is spread around)
   This download:
     1_START_HERE_Windows.bat   the setup
-    Remove_Windows.bat    removes everything the setup added
     app\                  the files the setup copies (you can delete this folder afterwards)
   After setup:
     %LOCALAPPDATA%\Wrapline\MayaMCP\        the tool and its private runtime
@@ -70,10 +70,11 @@ RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, af
   %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat).
   When the tool is already installed it asks:
     1 Update - installs this version over the old one (quick, nothing removed first)
-    2 Repair - removes it from Maya, Claude and ChatGPT first, then installs it again from scratch
+    2 Repair - removes it from Maya, Claude, ChatGPT and Antigravity first, then installs it again from scratch
     3 Cancel
   To update to a newer version, download the new zip and run its 1_START_HERE_Windows.bat.
-REMOVE: double-click  Remove_Windows.bat (or, if you deleted the download, %LOCALAPPDATA%\Wrapline\Uninstall\Remove_Wrapline_MCP_for_Maya.bat). It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
+UNINSTALL with one click, whichever you like: Windows Settings > Apps > Wrapline MCP for Maya, or Start menu > Wrapline MCP for Maya,
+  or in Maya  Wrapline MCP > Uninstall > Everywhere, or in Cascadeur  Scripts > Wrapline MCP > Uninstall. It also deletes the tool's private Node.js and its small key and plan files. Your scenes and backups stay.
 
 Safety is on each time Maya opens: bones can be selected but not changed, and skin weights are protected. To rig, untick
 Safety in the Wrapline MCP menu. Files on your computer are only deleted after you press Delete in a pop-up.
