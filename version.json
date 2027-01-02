@@ -1,17 +1,17 @@
 {
   "name": "Wrapline MCP for Maya",
-  "version": "1.6.6",
-  "updated": "2027-01-01",
+  "version": "1.6.7",
+  "updated": "2027-01-02",
   "windows": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Windows.zip",
   "mac": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest/download/Wrapline_MCP_for_Maya_Mac.zip",
   "release": "https://github.com/imajoy/wrapline-maya-mcp/releases/latest",
   "whatsNew": [
-    "New: works in Google Antigravity too, so you can go on there when Claude or ChatGPT has reached its limit. The setup finds and connects it by itself",
-    "Uninstall with one click: Windows Settings > Apps, the Start menu, the Applications folder on Mac, and the menus in Maya and Cascadeur",
-    "Start with Maya: works also after a quick restart, and your choice is kept even when Maya closes badly",
-    "Motion trail: Agora Community comes first always, also for several controls and long scenes",
-    "New poses in Cascadeur after AutoPhysics no longer keep the old movement between them",
-    "Stronger protection against scripts that could close Maya or switch off its undo"
+    "New, early support: works in DeepSeek Harness too, DeepSeek's own desktop app. The setup finds it and connects it by itself, also while it is open",
+    "New: works in OpenCode too, the free desktop app and terminal. The setup finds it and connects it by itself",
+    "New: Wrapline MCP > Connect a new AI app, in Maya. Installed another AI app later? One click adds the tool to it. Maya stays open, and apps that have the tool are left alone",
+    "Long answers now arrive complete in Google Antigravity and ChatGPT, in parts, so every AI works with all notes",
+    "Maya always connects by itself now, so the Start with Maya switch is gone. Stop bridge turns it off until Maya is opened again",
+    "Windows setup: its window closes by itself again when Google Antigravity is installed, without \"The batch file cannot be found\" at the end. The update notice no longer flickers while Maya opens"
   ],
   "minimum": "1.6.4"
 }

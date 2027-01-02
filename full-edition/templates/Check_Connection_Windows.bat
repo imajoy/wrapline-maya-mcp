@@ -129,6 +129,24 @@ if ((Test-Path $ag) -or (Test-Path $agOld) -or (Test-Path (Join-Path $env:LOCALA
     else { Bad 'Antigravity is installed but has no Wrapline entry.' 'Run 1_START_HERE_Windows.bat on THIS computer, then close Antigravity and open it again.' }
 }
 
+# DeepSeek, only when it is here
+$dsHome = $(if ($env:DSH_HOME) { $env:DSH_HOME } else { Join-Path $env:USERPROFILE '.dsh' })
+if ((Test-Path $dsHome) -or (Test-Path (Join-Path $env:APPDATA '@deepseek-ai'))) {
+    Head 'DeepSeek'
+    $ds = Join-Path $dsHome 'cordis.patch.yml'
+    if ((Test-Path $ds) -and ([IO.File]::ReadAllText($ds) -match 'wrapline-maya')) { Ok 'DeepSeek has the Wrapline entry.'; Info 'If it does not show: close DeepSeek fully (its icon near the clock > Quit) and open it again.' }
+    else { Bad 'DeepSeek is installed but has no Wrapline entry.' 'Run 1_START_HERE_Windows.bat on THIS computer, then start a new chat in DeepSeek.' }
+}
+
+# OpenCode, only when it is here
+$oc = Join-Path $env:USERPROFILE '.config\opencode'
+if ((Test-Path $oc) -or (Test-Path (Join-Path $env:USERPROFILE '.local\share\opencode'))) {
+    Head 'OpenCode'
+    $ocText = ''; foreach ($f in 'opencode.json', 'opencode.jsonc') { $f = Join-Path $oc $f; if (Test-Path $f) { $ocText += [IO.File]::ReadAllText($f) } }
+    if ($ocText -match '"wrapline_maya"') { Ok 'OpenCode has the Wrapline entry.'; Info 'If it does not show: close OpenCode fully and open it again.' }
+    else { Bad 'OpenCode is installed but has no Wrapline entry.' 'Run 1_START_HERE_Windows.bat on THIS computer, then start a new chat in OpenCode.' }
+}
+
 # 5. end-to-end test, the same way ChatGPT starts the tool
 Head '5. Test the whole chain (acts like ChatGPT)'
 if ((Test-Path $server) -and $nodeExe) {

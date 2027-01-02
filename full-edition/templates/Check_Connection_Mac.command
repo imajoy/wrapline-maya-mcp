@@ -38,6 +38,16 @@ if [ -f "$AG" ] || [ -d "$AGOLD" ] || [ -d /Applications/Antigravity.app ]; then
   if grep -q '"wrapline_maya"' "$AG" "$AGOLD/mcp_config.json" 2>/dev/null; then ok "Antigravity has the Wrapline entry."
   else bad "Antigravity is installed but has no Wrapline entry." "Run 1_START_HERE_Mac.command, then quit Antigravity and open it again."; fi
 fi
+if [ -d "${DSH_HOME:-$HOME/.dsh}" ] || [ -d "/Applications/DeepSeek Harness.app" ]; then
+  line ""; line "DeepSeek"
+  if grep -q 'wrapline-maya' "${DSH_HOME:-$HOME/.dsh}/cordis.patch.yml" 2>/dev/null; then ok "DeepSeek has the Wrapline entry."
+  else bad "DeepSeek is installed but has no Wrapline entry." "Run 1_START_HERE_Mac.command, then start a new chat in DeepSeek."; fi
+fi
+if [ -d "$HOME/.config/opencode" ] || [ -d /Applications/OpenCode.app ]; then
+  line ""; line "OpenCode"
+  if grep -q '"wrapline_maya"' "$HOME/.config/opencode/opencode.json" "$HOME/.config/opencode/opencode.jsonc" 2>/dev/null; then ok "OpenCode has the Wrapline entry."
+  else bad "OpenCode is installed but has no Wrapline entry." "Run 1_START_HERE_Mac.command, then start a new chat in OpenCode."; fi
+fi
 line ""; line "4. Maya and the bridge"
 MV=""
 for f in "$PREFS"/20[0-9][0-9]/plug-ins/claude_bridge.py; do

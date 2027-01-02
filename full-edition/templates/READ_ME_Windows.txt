@@ -1,10 +1,10 @@
 Wrapline MCP for Maya
-Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google.
+Unofficial tool by Wrapline. Not made or endorsed by Autodesk, Anthropic, OpenAI, Google, DeepSeek or OpenCode.
 Without the optional sign-in Wrapline collects no data. If you sign in,
 Wrapline keeps your mail ID, computer name and last use. Your scenes are never sent to Wrapline.
 
 It lets the Claude desktop app and the ChatGPT desktop app work inside your Maya.
-Google Antigravity can use it too. If one app reaches its usage limit, carry on in another (use one at a time).
+Google Antigravity, DeepSeek Harness and OpenCode can use it too. If one app reaches its usage limit, carry on in another (use one at a time).
 
 WHAT YOU NEED
   - Autodesk Maya 2022 or newer (Windows), or Cascadeur 2026.2 or newer, or Blender with its own connector
@@ -14,6 +14,9 @@ WHAT YOU NEED
     (Microsoft Store: choose the app named "ChatGPT", the one with ChatGPT Work and Codex.
      Not "ChatGPT Classic" and not the Beta.)
     Google Antigravity works too, if you have it: the setup finds it, connects it and opens it again by itself.
+    DeepSeek Harness (the DeepSeek desktop app) and OpenCode too: start a new chat there after the setup.
+    The AI inside DeepSeek needs a balance in your DeepSeek account; OpenCode has free models.
+    Installed another AI app later? Open it once, then in Maya: Wrapline MCP > Connect a new AI app.
   Maya can be installed later: the setup tells you. After you install Maya and open it once, double-click
   %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat  (the download is not needed for this).
   You do NOT need to install Node.js. The setup fetches a small private copy if needed.
@@ -35,7 +38,7 @@ SET UP (once, about 2 minutes)
 
 EVERY TIME YOU USE IT
   1. Open Maya or Cascadeur. They connect by themselves (in Maya the dot beside  Wrapline MCP  blinks green).
-     Off and on: in Maya  Wrapline MCP > Start with Maya,  in Cascadeur  Scripts > Wrapline MCP.
+     Off for now: in Maya  Wrapline MCP > Stop bridge.  Cascadeur: Scripts > Wrapline MCP.
      Invited people sign in once: in Maya  Wrapline MCP > About > Sign in.  Without Maya: double-click  Sign_in_Windows.bat
      or in Cascadeur  Scripts > Wrapline MCP.  Everything else works without it.
   2. In Claude or ChatGPT, say:  check Maya  (or: check Cascadeur)
@@ -70,7 +73,7 @@ RUN IT AGAIN (UPDATE OR REPAIR): double-click  1_START_HERE_Windows.bat  (or, af
   %LOCALAPPDATA%\Wrapline\Setup\Update_or_Repair_Wrapline_MCP_for_Maya.bat).
   When the tool is already installed it asks:
     1 Update - installs this version over the old one (quick, nothing removed first)
-    2 Repair - removes it from Maya, Claude, ChatGPT and Antigravity first, then installs it again from scratch
+    2 Repair - removes it from Maya, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode first, then installs it again from scratch
     3 Cancel
   To update to a newer version, download the new zip and run its 1_START_HERE_Windows.bat.
 UNINSTALL with one click, whichever you like: Windows Settings > Apps > Wrapline MCP for Maya, or Start menu > Wrapline MCP for Maya,

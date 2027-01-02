@@ -10,7 +10,7 @@ def name():
 
 
 def description():
-    return "Asks once, then takes Wrapline MCP out of Cascadeur, Maya, Claude, ChatGPT and Antigravity. Scenes stay"
+    return "Asks once, then takes Wrapline MCP out of Cascadeur, Maya, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode. Scenes stay"
 
 
 def run(scene):

@@ -12,13 +12,13 @@ Made by Wrapline (wrapline.in), founded by Ajoy Pal. Lets Claude read and contro
 
 ## The Wrapline MCP menu in Maya
 
-![Wrapline MCP menu in Maya with the version, bridge, Safety and update switches](docs/menu.png)
+<img src="docs/menu.png" width="266" alt="Wrapline MCP menu in Maya: bridge, Safety, updates, Connect a new AI app, About, Report a problem, Uninstall">
 
 ## Why choose this Wrapline MCP
 
 - **Easy to set up:** one double-click; Maya and Cascadeur then connect by themselves when they open
 - **Careful with your work:** crash recovery copies, scene backups, and Safety that keeps bones and skin from being changed until you unlock it
-- **You stay in control:** the bridge is off each time Maya opens, and a dot shows whether it is running
+- **You stay in control:** only you can start or stop the bridge, and a dot in Maya shows whether it is running
 - **Made to save Claude usage:** screenshots only when needed, and long results are shortened
 - **Private:** no account needed and no data collected; only the optional sign-in for invited people keeps a mail ID
 - **Free to use**, with support at [wrapline.in/contact](https://wrapline.in/contact)
@@ -48,7 +48,7 @@ See the [Maya MCP versions table and setup guide](https://wrapline.in/maya-mcp).
 This is new and a first version: work on a copy of your scene, and write to support@wrapline.in if something does not work. It needs Cascadeur 2026.2 or newer. Maya can stay closed.
 
 1. Open your scene in Cascadeur.
-2. In Cascadeur choose **Scripts > MCP > Start script server**, each time you open Cascadeur.
+2. It connects by itself when Cascadeur opens. If it does not, choose **Scripts > MCP > Start script server** in Cascadeur.
 3. Say: check my Cascadeur scene
 
 It reads the scene, rig controls and keys, finds pops, jumps, flips, sliding and sunken feet, sets keys on the controls you name (one undo step, two when the clip gets longer), takes a picture of the view, and runs short scripts that are checked first. Before you use AutoPhysics it shows which feet and hands hold the body, where it is in the air and where a sliding foot would turn into a jump, and it can set support and keep a pose. It can save a new version beside your file, never over one, and take back its own last step. Opening, importing, exporting, and the AutoPhysics and Snap buttons stay in your hands. The free version of Cascadeur saves only .casc files; FBX export needs a paid plan of Cascadeur. Save your scene before bigger work.
@@ -105,7 +105,7 @@ Claude is told it is still working and stops to tell you. The bridge does nothin
 
 ## Running light
 
-A small green dot blinks beside the **Claude** menu while the bridge is on, and a steady red dot
+A small green dot blinks beside the **Wrapline MCP** menu while the bridge is on, and a steady red dot
 shows when it is off. The green dot stops blinking while Maya is busy. It runs inside Maya and uses no Claude usage.
 
 ## Long work
@@ -130,14 +130,14 @@ The user interface design is protected by copyright. You may not copy it or make
 
 ## Setup
 
-**Easiest way: the one-click setup.** It works in the Claude desktop app, the ChatGPT desktop app and Google Antigravity, and needs no Node.js install.
+**Easiest way: the one-click setup.** It works in the Claude desktop app, the ChatGPT desktop app, Google Antigravity, DeepSeek Harness (the DeepSeek desktop app) and OpenCode, and needs no Node.js install.
 
 1. Download the zip for your computer from the [latest release](https://github.com/imajoy/wrapline-maya-mcp/releases/latest) and unzip it:
    `Wrapline_MCP_for_Maya_Windows.zip` or `Wrapline_MCP_for_Maya_Mac.zip`.
-2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude, ChatGPT and Antigravity (including where each really keeps its settings), adds the tool to each, checks the result,
+2. Double-click `1_START_HERE_Windows.bat` (Mac: `1_START_HERE_Mac.command`). It finds Maya 2022 or newer, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode (including where each really keeps its settings), adds the tool to each, checks the result,
    and ends with a list of anything still to do (for example "install the Claude desktop app, then run this setup again").
 3. The setup closes Maya, Cascadeur, Claude, ChatGPT and Antigravity and opens them again for you. If a scene is not saved, they ask first.
-4. Maya and Cascadeur connect by themselves (in Maya the dot beside **Wrapline MCP** blinks green; **Start with Maya** in that menu switches it off), then say "check Maya".
+4. Maya and Cascadeur connect by themselves (in Maya the dot beside **Wrapline MCP** blinks green; **Stop bridge** in that menu turns it off until Maya opens again), then say "check Maya".
 
 Later updates start inside Maya: click **Wrapline MCP > Update**. You stay in Maya and see the progress.
 
@@ -145,7 +145,7 @@ Each person needs the setup on their own computer. ChatGPT must be the desktop a
 
 On Windows the setup keeps a small copy of itself in `%LOCALAPPDATA%\Wrapline\Setup`, so the extracted folder and the zip are not needed afterwards (the setup deletes them for you when it finishes). If Maya, Claude or ChatGPT is not installed yet, install it later and double-click `Update_or_Repair_Wrapline_MCP_for_Maya.bat` in that folder.
 
-On Windows, running the setup again updates the tool by itself; the same version again repairs it (removes it from Maya, Claude, ChatGPT and Antigravity first, then installs it from scratch). On Mac you choose Update or Repair. To get a newer version, download the new zip and run it.
+On Windows, running the setup again updates the tool by itself; the same version again repairs it (removes it from Maya, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode first, then installs it from scratch). On Mac you choose Update or Repair. To get a newer version, download the new zip and run it.
 
 The uninstaller comes with the setup, there is no extra file to keep. Use whichever you like; your scenes and backups stay:
 
@@ -171,6 +171,7 @@ The zip files are not stored in the repo; they are built and attached to each [r
 
 ## Changes
 
+- **1.6.7:** New, early support: works in DeepSeek Harness too, DeepSeek's own desktop app. The setup finds it and connects it by itself, also while it is open. New: works in OpenCode too, the free desktop app and terminal. The setup finds it and connects it by itself. New: Wrapline MCP > Connect a new AI app, in Maya. Installed another AI app later? One click adds the tool to it. Maya stays open, and apps that have the tool are left alone. Long answers now arrive complete in Google Antigravity and ChatGPT, in parts, so every AI works with all notes. Windows setup: its window closes by itself again when Google Antigravity is installed, and Antigravity no longer writes into it. Windows setup: no more "The batch file cannot be found" at the end. The update notice waits until Maya has finished opening, so it no longer flickers. Maya always connects by itself now, so the Start with Maya switch is gone. Stop bridge turns it off until Maya is opened again.
 - **1.6.6:** New: works in Google Antigravity too, so you can go on there when Claude or ChatGPT has reached its limit. Uninstall with one click from Windows Settings, the Start menu, the Mac, Maya and Cascadeur. Start with Maya: works also after a quick restart, and your choice is kept even when Maya closes badly. Motion trail: Agora Community comes first always, also for several controls and long scenes. New poses in Cascadeur after AutoPhysics no longer keep the old movement between them. Stronger protection against scripts that could close Maya or switch off its undo.
 - **1.6.5:** Fixed: Maya could stay "busy" for ever after a script gave an answer that could not be sent; Start bridge now also clears such a job. Cascadeur: AutoPhysics can be read on rigged characters, sliding and sunken feet are found, targets out of reach are refused, creating objects is blocked (it closed Cascadeur), new frames play, a new character with one key can be read, motion runs smoothly into a new key, undo works several times in a row, clearer messages. Maya and Cascadeur connect by themselves when they open (both can be switched off), up to 10 Cascadeurs at once, works without Maya, the optional sign-in too (the Sign_in file in the download, or in Cascadeur Scripts > Wrapline MCP). New for Cascadeur: save as a new version, take back a step, plan shown (Free, Indie, Pro), and nothing is written when somebody else changed the scene.
 - **1.6.4:** New: basic support for Cascadeur 2026.2 or newer (read the scene, check the animation, prepare AutoPhysics, set keys, take a picture, short scripts). Smart features and knowledge pages are by invitation: menu Wrapline MCP > About > Sign in, then type your mail ID. Everything else works for everyone without it. Fixed: an older copy could stay in Claude after an update, and Maya then said "Update not finished"; the setup now removes every older copy of this tool. Very old versions can now ask for an update before they go on.

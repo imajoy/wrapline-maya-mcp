@@ -174,23 +174,25 @@ claude_ext() { # $1 = add|remove ; installs the extension the way Claude's own "
     fs.writeFileSync(reg,JSON.stringify(o,null,2)+"\n");'
 }
 
-echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google. Nothing is sent to Wrapline."; echo
+echo; say "  Wrapline MCP for Maya - setup"; say "  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI, Google, DeepSeek or OpenCode. Nothing is sent to Wrapline."; echo
 
 UNDO="$(dirname "$INSTALL")/Uninstall"; UNAPP="${WRAPLINE_USER_APPS:-$HOME/Applications}/Uninstall Wrapline MCP for Maya.command"
 if [ "$1" = "--remove" ]; then
   if [ "$2" = "--ask" ]; then
-    osascript -e 'display dialog "Uninstall Wrapline MCP for Maya? It is taken out of Maya, Cascadeur, Claude, ChatGPT and Antigravity. Your scenes and backups stay." buttons {"Cancel", "Uninstall"} default button "Cancel" with title "Wrapline MCP for Maya"' >/dev/null 2>&1 || { say "Nothing was changed."; exit 0; }
+    osascript -e 'display dialog "Uninstall Wrapline MCP for Maya? It is taken out of Maya, Cascadeur, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode. Your scenes and backups stay." buttons {"Cancel", "Uninstall"} default button "Cancel" with title "Wrapline MCP for Maya"' >/dev/null 2>&1 || { say "Nothing was changed."; exit 0; }
   fi
   while IFS= read -r v; do [ -n "$v" ] || continue; strip_autoload "$v/scripts/userSetup.py"; rm -f "$v/plug-ins/claude_bridge.py"; p="$v/prefs/pluginPrefs.mel"; if [ -f "$p" ] && grep -q claude_bridge "$p"; then grep -v claude_bridge "$p" > "$p.tmp"; mv "$p.tmp" "$p"; fi; done <<< "$(maya_versions)"
   claude_json remove; claude_ext remove; strip_codex all
   { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/cascadeur_setup.js" ] && "$NODE" "$HERE/cascadeur_setup.js" remove; } >/dev/null 2>&1
   { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/antigravity_setup.js" ] && "$NODE" "$HERE/antigravity_setup.js" remove; } 2>/dev/null
+  { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/deepseek_setup.js" ] && "$NODE" "$HERE/deepseek_setup.js" remove; } 2>/dev/null
+  { [ -x "$NODE" ] || NODE="$(command -v node)"; [ -n "$NODE" ] && [ -f "$HERE/opencode_setup.js" ] && "$NODE" "$HERE/opencode_setup.js" remove; } 2>/dev/null
   rm -rf "$INSTALL"
-  rm -f "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json" "$HOME/.claude_maya_turn.json" "$HOME/.wrapline_pro.json"
+  rm -f "$HOME"/.wrapline_wish_* "$HOME/.claude_maya_token" "$HOME/.claude_maya_plans.json" "$HOME"/.claude_maya_working*.json "$HOME"/.claude_maya_70??.json "$HOME/.claude_maya_back_on.json" "$HOME/.claude_maya_seen.json" "$HOME/.claude_maya_updating.json" "$HOME/.claude_maya_turn.json" "$HOME/.wrapline_pro.json"
   KEPT=0; REC="$HOME/claude_maya_recovery"
   if [ -d "$REC" ]; then if [ -n "$(find "$REC" -type f 2>/dev/null | head -1)" ]; then KEPT=1; else rm -rf "$REC"; fi; fi
   rm -f "$UNAPP"; rmdir "$(dirname "$UNAPP")" 2>/dev/null; rm -rf "$UNDO"
-  say "Removed from Maya, Claude, ChatGPT and Antigravity, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
+  say "Removed from Maya, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode, including the tool folder, its private Node.js and its small files. Restart those apps. Your scenes and backups were not touched."
   [ $KEPT = 1 ] && say "One folder was kept because it still holds recovery copies of your scenes: $REC  Delete it yourself once you do not need them."
   exit 0
 fi
@@ -208,7 +210,7 @@ say "      $INSTALL"
 
 # The uninstaller stays on this Mac, so nobody has to look for the download again
 mkdir -p "$UNDO" "$(dirname "$UNAPP")" 2>/dev/null
-if cp "$HERE/setup.sh" "$HERE/cascadeur_setup.js" "$HERE/antigravity_setup.js" "$UNDO/" 2>/dev/null; then
+if cp "$HERE/setup.sh" "$HERE/cascadeur_setup.js" "$HERE/antigravity_setup.js" "$HERE/deepseek_setup.js" "$HERE/opencode_setup.js" "$HERE/connect_apps.js" "$UNDO/" 2>/dev/null; then
   printf '#!/bin/bash\nexec bash "%s/setup.sh" --remove\n' "$UNDO" > "$UNDO/Uninstall Wrapline MCP.command"
   printf '#!/bin/bash\nexec bash "%s/setup.sh" --remove --ask\n' "$UNDO" > "$UNDO/Uninstall Wrapline MCP (asks first).command"
   chmod +x "$UNDO"/*.command; cp "$UNDO/Uninstall Wrapline MCP (asks first).command" "$UNAPP" 2>/dev/null && chmod +x "$UNAPP"
@@ -223,7 +225,7 @@ while IFS= read -r v; do
   { echo "$MARK_A"; echo "import maya.cmds as _c, maya.utils as _u"; echo "_u.executeDeferred(lambda: _c.loadPlugin('claude_bridge.py', quiet=True))"; echo "$MARK_B"; } >> "$v/scripts/userSetup.py"
   say "      Maya $(basename "$v"): ready"
 done <<< "$(maya_versions)"
-if [ $FOUND = 1 ]; then { still_open Maya && NOTES+=('Restart Maya. It connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).') || NOTES+=('Maya connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).'); }
+if [ $FOUND = 1 ]; then { still_open Maya && NOTES+=('Restart Maya. It connects by itself when it opens.') || NOTES+=('Maya connects by itself when it opens.'); }
 else MAYATODO=('Maya was not found. Open Maya once, close it, then run this setup again. (Or drag app/install_in_maya.py into the Maya window.)'); say "      Maya (2022 or newer) was not found."; fi
 
 say "[3/5] Getting the small helper program the tool runs on..."
@@ -268,7 +270,7 @@ if [ -d "$CLAUDE_DIR" ]; then
 elif [ -d "$APPS/Claude.app" ]; then say "      Claude is installed but has never been opened."; TODO+=('Open the Claude desktop app once, sign in, quit it, then run this setup again.')
 else say "      The Claude desktop app was not found."; TODO+=('To use Claude: install the Claude desktop app from https://claude.ai/download, open it once and sign in, then run this setup again.'); fi
 
-say "[5/5] Connecting the ChatGPT desktop app and Antigravity..."
+say "[5/5] Connecting ChatGPT, Antigravity, DeepSeek and OpenCode..."
 if [ -d "$APPS/ChatGPT.app" ] || [ -d "$CODEX_DIR" ]; then
   mkdir -p "$CODEX_DIR"; touch "$CODEX_DIR/config.toml"; strip_codex
   { [ -s "$CODEX_DIR/config.toml" ] && echo; echo "[mcp_servers.wrapline_maya]"; echo "command = \"$NODE\""; echo "args = [\"$SERVER\"]"; echo 'env = { WRAPLINE_CLIENT = "chatgpt" }'; echo "startup_timeout_sec = 30"; echo "tool_timeout_sec = 120"; } >> "$CODEX_DIR/config.toml"
@@ -278,6 +280,14 @@ else say "      The ChatGPT desktop app was not found."; TODO+=('To use ChatGPT 
 if [ $ANTI = 0 ]; then say "      Added to Antigravity."; restart_antigravity
 elif [ $ANTI = 3 ]; then say "      Antigravity was not found. It is not needed; if you install it later, run this setup again."
 else TODO+=('Antigravity: its list of MCP servers could not be changed. Close Antigravity, then run this setup again. Everything else is ready.'); fi
+"$NODE" "$HERE/deepseek_setup.js" add "$NODE" "$SERVER"; DEEP=$?
+if [ $DEEP = 0 ]; then say "      Added to DeepSeek."; NOTES+=('DeepSeek: start a new chat there. Its AI needs a balance in your DeepSeek account. If the tool is not listed, quit DeepSeek (Cmd+Q) and open it again.')
+elif [ $DEEP = 3 ]; then say "      DeepSeek was not found. It is not needed; if you install it later, run this setup again."
+else TODO+=('DeepSeek: its settings could not be changed. Close DeepSeek, then run this setup again. Everything else is ready.'); fi
+"$NODE" "$HERE/opencode_setup.js" add "$NODE" "$SERVER"; OPENC=$?
+if [ $OPENC = 0 ]; then say "      Added to OpenCode."; NOTES+=('OpenCode: start a new chat there. If the tool is not listed, quit OpenCode (Cmd+Q) and open it again.')
+elif [ $OPENC = 3 ]; then say "      OpenCode was not found. It is not needed; if you install it later, run this setup again."
+else TODO+=('OpenCode: its settings could not be changed. Close OpenCode, then run this setup again. Everything else is ready.'); fi
 
 echo; say "  Setup finished."
 reopen_apps

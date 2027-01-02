@@ -265,7 +265,7 @@ function Reopen-Apps {
         try {
             $id = ''
             try { $id = [string](Get-StartApps | Where-Object { $_.Name -eq $app -or ($app -eq 'ChatGPT' -and $_.AppID -match '^OpenAI\.Codex_') } | Select-Object -First 1).AppID } catch {}
-            if ($script:exe[$app] -and (Test-Path $script:exe[$app])) { Start-Process -FilePath $script:exe[$app] -WorkingDirectory $env:USERPROFILE }
+            if ($script:exe[$app] -and (Test-Path $script:exe[$app])) { Start-Apart $script:exe[$app] }
             elseif ($id) { Start-Process "shell:AppsFolder\$id" }
             else { continue }
             for ($i = 0; $i -lt 12 -and (Open-Names) -notcontains $app; $i++) { Pulse "Opening $app" 700 }
@@ -398,6 +398,20 @@ function Set-Antigravity([string]$what) {
     & $node $js $what $node $server | ForEach-Object { Say $_ 'DarkGray' }
     return $LASTEXITCODE
 }
+function Set-DeepSeek([string]$what) {
+    # DeepSeek Harness, DeepSeek's own desktop app. Same answers as above. It sees the change by itself, so it is never closed.
+    $js = Join-Path $here 'deepseek_setup.js'
+    if (-not (Test-Path $js) -or -not (Test-Path $node)) { return 3 }
+    & $node $js $what $node $server | ForEach-Object { Say $_ 'DarkGray' }
+    return $LASTEXITCODE
+}
+function Set-OpenCode([string]$what) {
+    # OpenCode, desktop app and terminal. Same answers as above. It sees the change by itself, so it is never closed.
+    $js = Join-Path $here 'opencode_setup.js'
+    if (-not (Test-Path $js) -or -not (Test-Path $node)) { return 3 }
+    & $node $js $what $node $server | ForEach-Object { Say $_ 'DarkGray' }
+    return $LASTEXITCODE
+}
 function Set-UninstallPlaces([bool]$add, [string]$bat) {
     # Where everybody looks: Windows Settings > Apps, and a folder in the Start menu. Only for this Windows user, so no administrator is needed.
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\WraplineMCPforMaya'
@@ -420,6 +434,14 @@ function Set-UninstallPlaces([bool]$add, [string]$bat) {
         $s.TargetPath = $l[1]; $s.Arguments = $l[2]; $s.WorkingDirectory = $env:TEMP; $s.Save()
     }
 }
+function Start-Apart([string]$exe) {
+    # Opened through Windows Explorer, like a double-click. Opened straight from here, some apps write their log into this window,
+    # keep it open, and close again together with it.
+    $name = [IO.Path]::GetFileNameWithoutExtension($exe)
+    try { Start-Process -FilePath (Join-Path $env:WINDIR 'explorer.exe') -ArgumentList ('"' + $exe + '"') } catch {}
+    for ($i = 0; $i -lt 30; $i++) { if (Get-Process -Name $name -ErrorAction SilentlyContinue) { return }; Start-Sleep -Milliseconds 500 }
+    Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE
+}
 function Restart-Antigravity {
     # It is asked to close like with its own X, never forced: it may hold unsaved files or a running job. 'none' = was not open, 'again' = closed and opened, 'open' = it stayed open
     $ps = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^antigravity' })
@@ -433,7 +455,7 @@ function Restart-Antigravity {
         Pulse 'Closing Antigravity' 500
     }
     if (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match '^antigravity' }) { return 'open' }
-    try { Start-Process -FilePath $exe -WorkingDirectory $env:USERPROFILE } catch { return 'open' }
+    try { Start-Apart $exe } catch { return 'open' }
     return 'again'
 }
 function Get-Existing {
@@ -453,7 +475,7 @@ try { Start-Transcript -Path $logFile -Force | Out-Null } catch {}
 try {
     Say ''
     Say '  Wrapline MCP for Maya - setup' 'Cyan'
-    Say '  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI or Google. Nothing is sent to Wrapline.'
+    Say '  Unofficial. Not made or endorsed by Autodesk, Anthropic, OpenAI, Google, DeepSeek or OpenCode. Nothing is sent to Wrapline.'
     Say ''
     $server = Join-Path $InstallDir 'server\index.js'
     $node = Join-Path $InstallDir 'node\node.exe'
@@ -471,6 +493,8 @@ try {
             try { & $do; Say "      Done: $what" 'Green' }
             catch { Say "      Could not finish: $what ($($_.Exception.Message))" 'Yellow'; [void]$problems.Add($what) }
         }
+        if (-not $ForRepair) { Step 'Removing it from DeepSeek' { $c = Set-DeepSeek 'remove'; if ($c -eq 4 -or $c -eq 5) { throw 'its settings were left as they are' } }
+            Step 'Removing it from OpenCode' { $c = Set-OpenCode 'remove'; if ($c -eq 4 -or $c -eq 5) { throw 'its settings were left as they are' }; Start-Sleep -Milliseconds 1500 } }
         # stop the helper programs that Claude / ChatGPT started from this tool's own folder, so the folder can be deleted
         Step 'Stopping this tool''s own helper program' {
             Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase) } | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -528,9 +552,9 @@ try {
         # small files the tool keeps in your user folder
         Step 'Deleting its small files' {
             $own = @('.claude_maya_token', '.claude_maya_plans.json', '.claude_maya_turn.json')
-            if (-not $ForRepair) { $own += '.wrapline_pro.json' }   # a repair keeps the sign-in
+            if (-not $ForRepair) { $own += @('.wrapline_pro.json') + @(Get-ChildItem $env:USERPROFILE -Force -File -Filter '.wrapline_wish_*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) }   # a repair keeps the sign-in
             foreach ($n in ($own + @(Get-ChildItem $env:USERPROFILE -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\.claude_maya_(working(_\d+)?|70\d\d|back_on|seen|updating)\.json$' } | ForEach-Object { $_.Name }))) {
-                if ($n -notmatch '^\.(claude_maya_|wrapline_pro)') { continue }
+                if ($n -notmatch '^\.(claude_maya_|wrapline_pro|wrapline_wish_)') { continue }
                 $f = Join-Path $env:USERPROFILE $n
                 if (Test-Path -LiteralPath $f -PathType Leaf) { Remove-Item -LiteralPath $f -Force }
             }
@@ -553,7 +577,7 @@ try {
     if ($Remove -and $Ask) {
         Add-Type -AssemblyName System.Windows.Forms
         $top = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true }
-        $yes = [System.Windows.Forms.MessageBox]::Show($top, "Uninstall Wrapline MCP for Maya?`n`nIt is taken out of Maya, Cascadeur, Claude, ChatGPT and Antigravity. Your scenes and backups stay.", 'Wrapline MCP for Maya', 'YesNo', 'Question')
+        $yes = [System.Windows.Forms.MessageBox]::Show($top, "Uninstall Wrapline MCP for Maya?`n`nIt is taken out of Maya, Cascadeur, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode. Your scenes and backups stay.", 'Wrapline MCP for Maya', 'YesNo', 'Question')
         $top.Dispose()
         if ($yes -ne 'Yes') { Say '  Nothing was changed.'; return }
     }
@@ -562,7 +586,7 @@ try {
         Invoke-Removal $false
         Say ''
         if ($script:rm.Problems -eq 0) {
-            Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude, ChatGPT and Antigravity, including its tool folder and small files.' 'Green'
+            Say '  Finished. Wrapline MCP for Maya is removed from Maya, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode, including its tool folder and small files.' 'Green'
         } else {
             Say '  Finished, but some parts could not be removed (see the yellow lines above). Close Maya, Claude and ChatGPT completely, then run this again.' 'Yellow'
         }
@@ -594,6 +618,8 @@ try {
     elseif ($mode -eq 'update') { Say '  Updating. This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
     else { Say '  This takes about a minute. Please keep this window open until it says finished.' 'Cyan' }
     Say '  A moving line and a progress bar show that it is still working.' 'DarkGray'
+    $p1 = Set-DeepSeek 'pause'; $p2 = Set-OpenCode 'pause'
+    if ($p1 -eq 0 -or $p2 -eq 0) { Start-Sleep -Milliseconds 2000 }   # an open DeepSeek or OpenCode lets go of the tool's folder
     Close-Apps
 
     if ($mode -eq 'repair') {
@@ -616,6 +642,9 @@ try {
         Copy-Item (Join-Path $here 'Setup.ps1') (Join-Path $un 'Setup.ps1') -Force
         Copy-Item (Join-Path $here 'cascadeur_setup.js') (Join-Path $un 'cascadeur_setup.js') -Force -ErrorAction SilentlyContinue
         Copy-Item (Join-Path $here 'antigravity_setup.js') (Join-Path $un 'antigravity_setup.js') -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $here 'deepseek_setup.js') (Join-Path $un 'deepseek_setup.js') -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $here 'opencode_setup.js') (Join-Path $un 'opencode_setup.js') -Force -ErrorAction SilentlyContinue
+        Copy-Item (Join-Path $here 'connect_apps.js') (Join-Path $un 'connect_apps.js') -Force -ErrorAction SilentlyContinue   # Maya: Wrapline MCP > Connect a new AI app
         $unBat = "@echo off`r`ntitle Wrapline MCP for Maya - remove`r`n`"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe`" -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Setup.ps1`" -Remove %*`r`necho.`r`npause`r`n"
         [System.IO.File]::WriteAllText((Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat'), $unBat)
         Set-UninstallPlaces $true (Join-Path $un 'Remove_Wrapline_MCP_for_Maya.bat')
@@ -625,7 +654,7 @@ try {
     $keptOk = $false
     try {
         if ($here.TrimEnd('\') -ne $keepApp.TrimEnd('\')) {
-            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js', 'cascadeur_setup.js', 'antigravity_setup.js', 'cascadeur\start.py', 'cascadeur\menu.py', 'cascadeur\sign_in.py', 'cascadeur\uninstall.py', 'sign_in.js')) {
+            foreach ($rel in @('Setup.ps1', 'maya-bridge.mcpb', 'install_in_maya.py', 'maya\claude_bridge.py', 'server\index.js', 'cascadeur_setup.js', 'antigravity_setup.js', 'deepseek_setup.js', 'opencode_setup.js', 'connect_apps.js', 'cascadeur\start.py', 'cascadeur\menu.py', 'cascadeur\sign_in.py', 'cascadeur\uninstall.py', 'sign_in.js')) {
                 $src = Join-Path $here $rel
                 if (Test-Path $src) {
                     $dst = Join-Path $keepApp $rel
@@ -661,7 +690,7 @@ try {
             Set-MayaAutoload $v $true
             Say "      Maya $($v.Name): ready" 'Green'
         }
-        [void]$notes.Add($(if ($script:stillOpen -contains 'Maya') { 'Restart Maya. ' } else { '' }) + 'Maya connects by itself when it opens (menu  Wrapline MCP > Start with Maya  switches that on or off).')
+        [void]$notes.Add($(if ($script:stillOpen -contains 'Maya') { 'Restart Maya. ' } else { '' }) + 'Maya connects by itself when it opens.')
     }
 
     # Step 3 - private Node.js (only needed for the settings-file route)
@@ -755,7 +784,7 @@ try {
     }
 
     # Step 5 - ChatGPT desktop app
-    Stage 'Connecting the ChatGPT desktop app and Antigravity'
+    Stage 'Connecting ChatGPT, Antigravity, DeepSeek and OpenCode'
     Pulse 'Working'
     if ((ChatGPT-Installed) -or (Test-Path $CodexDir)) {
         Set-CodexConfig $node $server $true
@@ -775,6 +804,14 @@ try {
         elseif ($was -eq 'open') { [void]$notes.Add('Antigravity: save your work there, close it and open it again.') }
     } elseif ($anti -eq 3) { Say '      Antigravity was not found. It is not needed; if you install it later, run this setup again.' 'DarkGray' }
     else { [void]$todo.Add('Antigravity: its list of MCP servers could not be changed. Close Antigravity, then run this setup again. Everything else is ready.') }
+    $deep = Set-DeepSeek 'add'
+    if ($deep -eq 0) { Say '      Added to DeepSeek.' 'Green'; [void]$notes.Add('DeepSeek: start a new chat there. Its AI needs a balance in your DeepSeek account. If the tool is not listed, close DeepSeek fully (its icon near the clock > Quit) and open it again.') }
+    elseif ($deep -eq 3) { Say '      DeepSeek was not found. It is not needed; if you install it later, run this setup again.' 'DarkGray' }
+    else { [void]$todo.Add('DeepSeek: its settings could not be changed. Close DeepSeek, then run this setup again. Everything else is ready.') }
+    $code = Set-OpenCode 'add'
+    if ($code -eq 0) { Say '      Added to OpenCode.' 'Green'; [void]$notes.Add('OpenCode: start a new chat there. If the tool is not listed, close OpenCode fully and open it again.') }
+    elseif ($code -eq 3) { Say '      OpenCode was not found. It is not needed; if you install it later, run this setup again.' 'DarkGray' }
+    else { [void]$todo.Add('OpenCode: its settings could not be changed. Close OpenCode, then run this setup again. Everything else is ready.') }
 
     Say ''
     Say ('      ' + (Bar 1 1)) 'Green'
@@ -869,6 +906,7 @@ try {
     Say ''
     Say "Something went wrong: $($_.Exception.Message)" 'Red'
     Say "Where it happened: $($_.InvocationInfo.PositionMessage)" 'DarkGray'
+    try { if (-not $Remove -and (Test-Path $server)) { [void](Set-DeepSeek 'add'); [void](Set-OpenCode 'add') } } catch {}
     if (-not $script:reopened -and $script:wasOpen.Count) {   # nobody is left without the programs that were open before
         $script:reopened = $true
         try { $back = @(Reopen-Apps); if (Reopen-Mayas) { $back = @('Maya') + $back }; if (Reopen-Cascs) { $back = @('Cascadeur') + $back }; if ($back.Count) { Say "  Opened again: $(Join-Names $back)" 'Green' } } catch {}
@@ -884,5 +922,5 @@ try {
 }
 # 0 = all good, the window may close by itself. 2 = something is still to do, so it stays open to be read.
 if ($Remove) { exit 0 }
-if ($failed -or ($mayas.Count -eq 0 -and $casc -ne 0 -and -not $blender) -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir) -or ($anti -eq 0))) { exit 2 }
+if ($failed -or ($mayas.Count -eq 0 -and $casc -ne 0 -and -not $blender) -or $script:stillOpen.Count -or -not ((Claude-ConfigDirs) -or (ChatGPT-Installed) -or (Test-Path $CodexDir) -or ($anti -eq 0) -or ($deep -eq 0) -or ($code -eq 0))) { exit 2 }
 exit 0

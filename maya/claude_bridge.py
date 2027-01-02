@@ -1527,7 +1527,7 @@ def _run_python(code, character=None):
     people = _characters()
     outsiders = _other_controls(people, character) if character else {}
     keys_before = _key_marks(outsiders)
-    lock_before, auto_before = _lock_on(), _auto_on()
+    lock_before = _lock_on()
     _run_started[0] = time.time()
     _script_text[0] = code
     marker, unsaved = None, cmds.file(query=True, modified=True)
@@ -1557,8 +1557,6 @@ def _run_python(code, character=None):
         _run_started[0] = 0.0
         _last_script[0] = time.time()
         _script_text[0] = ""
-        if _auto_on() != auto_before:
-            _set_auto(auto_before)
         try:
             _heal_bridge()
         except Exception:
@@ -5200,7 +5198,7 @@ def _half_updated(chat):
     old_chat = _version_tuple(chat or "0") < _version_tuple(VERSION)
     twice = old_chat and time.time() - _right_chat[0] < 86400  # the new one is there too: an old copy was left behind in Claude
     way = ("remove the old copy: in Claude open Settings > Extensions, uninstall the older Wrapline MCP for Maya, then quit Claude completely and open it again" if twice else
-           "quit Claude and ChatGPT (and Antigravity) completely, also the icon beside the clock, and open them again" if old_chat else "save, close every Maya and open it again")
+           "quit Claude and ChatGPT (and Antigravity, DeepSeek, OpenCode) completely, also the icon beside the clock, and open them again" if old_chat else "save, close every Maya and open it again")
 
     def tell():
         _dialog("Update not finished", "Wrapline MCP is %s in the chat app and %s in Maya, so nothing was run.\n\nPlease %s.\n\nStill the same? "
@@ -5481,11 +5479,6 @@ def start_bridge():
         return
     _person_at[0] = 0.0
     _start_now()
-    if _bridge_on() and not _auto_on():
-        try:
-            cmds.inViewMessage(assistMessage="Wrapline MCP is on. To start it by itself: menu Wrapline MCP, tick Start with Maya.", position="topCenter", fade=True, fadeStayTime=4000)
-        except Exception:
-            pass
 
 
 _live = {"server": None, "token": "", "port": PORT, "scene": None}  # the bridge the person started
@@ -5592,10 +5585,9 @@ def _start_now(again=False):
 MENU = "claudeBridgeMenu"
 MENU_TITLE = "Wrapline MCP    "  # the spaces leave room for the status dot, clear of the next menu
 START_ITEM, STOP_ITEM, CHECK_ITEM = "wraplineStartItem", "wraplineStopItem", "wraplineCheckItem"
-AUTO_ITEM, AUTO_VAR = "wraplineAutoItem", "wraplineStartWithMaya"
 _line_jobs = {}  # menu item name: what it runs
 _ORIGIN = "WL-AEF79264803E-wrapline-maya-mcp"  # proof of origin, not used by the code
-VERSION = "1.6.6"
+VERSION = "1.6.7"
 TEST_COPY = False  # the build switches this on in copies made for testing only
 CONTACT_URL = "https://wrapline.in/contact"
 ISSUES_URL = "https://github.com/imajoy/wrapline-maya-mcp/issues"
@@ -5919,7 +5911,7 @@ def _style_menu():
                     builtins._claude_maya_head = head
                     rows, lines = [], {}
                     menu.installEventFilter(_key_watch(QtCore, menu))
-                    switches = {AUTO_ITEM: (_auto_on, _set_auto), LOCK_ITEM: (_lock_on, _set_lock), CHECK_ITEM: (_update_check_on, _update_notice)}
+                    switches = {LOCK_ITEM: (_lock_on, _set_lock), CHECK_ITEM: (_update_check_on, _update_notice)}
                     for item, job in _line_jobs.items():
                         text = cmds.menuItem(item, query=True, label=True)
                         old = [a for a in menu.actions() if a.text() == text]
@@ -6339,7 +6331,7 @@ def _sign_in():
                 if got.get("ok") and got.get("key"):
                     with os.fdopen(os.open(SIGNED_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as handle:  # for this user only
                         json.dump({"mail": text, "key": got["key"]}, handle)
-                    _dialog("Signed in", "You are signed in as %s.\n\nClose Claude, ChatGPT or Antigravity fully, open it again and start a new chat." % text, [("Done", True, None)])
+                    _dialog("Signed in", "You are signed in as %s.\n\nClose Claude, ChatGPT, Antigravity, DeepSeek or OpenCode fully, open it again and start a new chat." % text, [("Done", True, None)])
                 elif mail.text().strip().lower() == text:
                     say(SIGN_WORDS.get(got.get("why"), SIGN_WORDS["error"]), True)
             _ask_gate({"do": "join", "mail": text, "pc": _computer(), "name": platform.node()[:40]}, answer)
@@ -6679,6 +6671,39 @@ def _start_update(*_):
     step(ask, 350)
 
 
+def _when_calm(job, steady=10, tries=1200):
+    """Run job when Maya has really finished opening: its window stands still, nothing else is open and it answers quickly, for 5 seconds
+    in a row. A pop-up shown while Maya still builds its windows flickers. Never calm for 10 minutes: not shown, the mark in the menu stays."""
+    seen = {"place": None, "calm": 0, "left": tries, "at": time.time()}
+
+    def look():
+        now = time.time()
+        late, seen["at"] = now - seen["at"], now
+        seen["left"] -= 1
+        try:
+            app = QtWidgets.QApplication.instance()
+            window = seen["window"] = seen.get("window") or _qt()[3]  # kept: a dropped wrapper can take widgets with it
+            place = (window.x(), window.y(), window.width(), window.height())
+            other = getattr(builtins, "_claude_maya_dialog", None)
+            try:
+                other = other is not None and other.isVisible()
+            except RuntimeError:  # its window is gone already
+                other = False
+            calm = (late < 1.0 and place == seen["place"] and window.isVisible() and window.isEnabled() and not window.isMinimized()
+                    and app.activeModalWidget() is None and app.activePopupWidget() is None and not other
+                    and not cmds.play(query=True, state=True))
+            seen["place"] = place
+        except Exception:
+            calm = False
+        seen["calm"] = seen["calm"] + 1 if calm else 0
+        if seen["calm"] >= steady:
+            job()
+        elif seen["left"] > 0:
+            _later(look, 0.5)
+
+    _later(look, 0.5)
+
+
 def _show_update(found, ask=False):
     """On Maya's main thread: the red mark in the menu, and a pop-up once each time Maya is opened."""
     try:
@@ -6688,8 +6713,11 @@ def _show_update(found, ask=False):
             cmds.menuItem(UPDATE_ITEM, edit=True, label="Update to %s" % found, visible=sys.platform == "darwin")
         if ask or not _update_told[0]:
             _update_told[0] = True
-            _dialog("Update available", "Version %s is out. You have %s%s." % (found, VERSION, " (test copy)" if TEST_COPY else ""),
-                    [("Later", False, None), ("Update", "danger", lambda: _later(_start_update, 0.25))], alert=True)
+
+            def tell():
+                _dialog("Update available", "Version %s is out. You have %s%s." % (found, VERSION, " (test copy)" if TEST_COPY else ""),
+                        [("Later", False, None), ("Update", "danger", lambda: _later(_start_update, 0.25))], alert=True)
+            tell() if ask else _when_calm(tell)
     except Exception:
         traceback.print_exc()
 
@@ -6735,8 +6763,10 @@ def _check_update(ask=False, second=False):
                     return
                 if found and _set_retired(told.get("minimum"), found):
                     _latest[0] = found
-                    _dialog("Update needed", "Version %s is no longer supported. Update to continue.\n\nYour scenes are not touched." % VERSION,
-                            [("Later", False, None), ("Update", "danger", lambda: _later(_start_update, 0.25))], alert=True)
+                    def tell():
+                        _dialog("Update needed", "Version %s is no longer supported. Update to continue.\n\nYour scenes are not touched." % VERSION,
+                                [("Later", False, None), ("Update", "danger", lambda: _later(_start_update, 0.25))], alert=True)
+                    tell() if ask else _when_calm(tell)
                 elif quiet:
                     return
                 elif found and _is_newer(found):
@@ -6759,9 +6789,87 @@ def _check_update(ask=False, second=False):
 def _about():
     who = _signed().get("mail")
     _dialog("Version %s" % VERSION,
-            "Connects Maya to your AI assistant: Claude, ChatGPT or Antigravity.\n\nFor Maya 2022 or newer. Not made by Autodesk."
+            "Connects Maya to your AI assistant: Claude, ChatGPT, Antigravity, DeepSeek or OpenCode.\n\nFor Maya 2022 or newer. Not made by Autodesk."
             + ("\n\nSigned in as %s" % who if who else ""),
             [("Sign out", False, _sign_out) if who else ("Sign in", False, _sign_in), ("Close", True, None)])
+
+
+def _connector():
+    """(helper program, script) the setup left here for adding the tool to one more AI app, or ("", "") when this copy was put in by hand."""
+    nt = os.name == "nt"
+    base = os.path.join(os.environ.get("LOCALAPPDATA") or "", "Wrapline") if nt else os.path.expanduser("~/Library/Application Support/Wrapline")
+    node = os.path.join(base, "MayaMCP", "node", *(["node.exe"] if nt else ["bin", "node"]))
+    script = os.path.join(base, "Uninstall", "connect_apps.js")
+    return (node, script) if os.path.isfile(node) and os.path.isfile(script) else ("", "")
+
+
+_connecting = [False]
+
+
+def _connect_apps():
+    """An AI app was installed after the setup: find it and add the tool there. Maya stays open, apps that have the tool are not touched."""
+    if not _by_person():
+        cmds.warning(ONLY_PERSON)
+        return
+    if _connecting[0]:
+        return
+    node, script = _connector()
+    by_hand = "Run the setup from wrapline.in/maya-mcp once. It connects every AI app it finds."
+    if not node:
+        _dialog("Connect a new AI app", by_hand, [("OK", True, None)])
+        return
+    QtCore = _qt()[0]
+    clean = {k: v for k, v in os.environ.items() if not re.match(r"(PYTHON|MAYA|QT_|QML|NODE_)", k.upper())}
+    try:
+        proc = subprocess.Popen([node, script], env=clean, cwd=os.path.dirname(script), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except OSError:
+        _dialog("Connect a new AI app", by_hand, [("OK", True, None)])
+        return
+    _connecting[0], began = True, time.time()
+
+    def poll():
+        if proc.poll() is None and time.time() - began < 60:
+            QtCore.QTimer.singleShot(250, poll)
+            return
+        _connecting[0] = False
+        if proc.poll() is None:
+            proc.kill()
+        try:
+            found = json.loads(proc.stdout.read().decode("utf-8"))
+        except Exception:
+            found = {"error": "setup"}
+        _dialog("Connect a new AI app", *_connected_words(found, by_hand))
+    QtCore.QTimer.singleShot(250, poll)
+
+
+def _open_file(path):
+    try:
+        os.startfile(path) if os.name == "nt" else subprocess.Popen(["open", path])
+    except Exception:
+        traceback.print_exc()
+
+
+def _connected_words(found, by_hand):
+    """(text, buttons) for what the search brought"""
+    close = [("OK", True, None)]
+    if found.get("error"):
+        return by_hand, close
+    names = lambda key: ", ".join(found.get(key) or [])
+    parts = []
+    if found.get("added"):
+        parts.append("Connected now: %s.\nClose that app fully, open it again, and type  check Maya  in a new chat." % names("added"))
+    if found.get("claude") == "add":
+        parts.append("Claude is here but has no Wrapline tool yet. Press Add to Claude, then Install in Claude.")
+    if found.get("failed"):
+        parts.append("Could not connect: %s. Close it and try again." % names("failed"))
+    if not parts:
+        parts.append("No new AI app was found. Open the new app once, then try again.")
+    if found.get("already"):
+        parts.append("Already connected: %s." % names("already"))
+    if found.get("claude") == "add":
+        close = [("Later", False, None), ("Add to Claude", True, lambda: _open_file(found["file"]))]
+    return "\n\n".join(parts), close
 
 
 def _uninstall():
@@ -6771,7 +6879,7 @@ def _uninstall():
         return
     whole = _uninstaller()
     _dialog("Uninstall",
-            ("Uninstall Wrapline MCP?\n\nEverywhere: from Maya, Cascadeur, Claude, ChatGPT and Antigravity.\nOnly here: from Maya %s.\n\n" if whole else
+            ("Uninstall Wrapline MCP?\n\nEverywhere: from Maya, Cascadeur, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode.\nOnly here: from Maya %s.\n\n" if whole else
              "Remove the Wrapline MCP menu and bridge from Maya %s?\n\n") % cmds.about(version=True) + "Your scenes and backups stay.",
             [("Cancel", False, None), ("Only here" if whole else "Remove", not whole, lambda: maya.utils.executeDeferred(_start_removal))]
             + ([("Everywhere", True, lambda: maya.utils.executeDeferred(lambda: _start_removal(whole)))] if whole else []))
@@ -6827,7 +6935,7 @@ def _remove_files(path, whole=""):
         _dialog("Uninstall", "Could not remove it:\n%s" % exc, [("Close", True, None)])
         return
     _dialog("Removed from Maya",
-            "A small window now takes it out of Cascadeur, Claude, ChatGPT and Antigravity too. Close those apps and open them again when it says finished." if whole else
+            "A small window now takes it out of Cascadeur, Claude, ChatGPT, Antigravity, DeepSeek and OpenCode too. Close those apps and open them again when it says finished." if whole else
             "It is still in your AI apps. To take it out there too: Windows Settings > Apps > Wrapline MCP for Maya; on a Mac, Uninstall Wrapline MCP for Maya in the Applications folder of your home folder.",
             [("Done", True, None)])
 
@@ -6857,14 +6965,13 @@ def _add_menu():
         _line_jobs[item] = job
     line(START_ITEM, "Start bridge", start_bridge)
     line(STOP_ITEM, "Stop bridge", stop_bridge)
-    cmds.menuItem(AUTO_ITEM, label="Start with Maya", checkBox=_auto_on(), command=lambda on, *_: _set_auto(on))
-    _line_jobs[AUTO_ITEM] = None
     cmds.menuItem(divider=True)
     cmds.menuItem(LOCK_ITEM, label="Safety for bones and skin", checkBox=_lock_on(),
                   command=lambda on, *_: _set_lock(on))
     _line_jobs[LOCK_ITEM] = None  # only a switch
     cmds.menuItem(divider=True)
     line(CHECK_ITEM, "Check for updates", lambda: _check_update(True))
+    line("wraplineConnectItem", "Connect a new AI app", _connect_apps)
     cmds.menuItem(divider=True)
     line("wraplineAboutItem", "About", _about)
     line("wraplineReportItem", "Report a problem", _report_problem)
@@ -6873,22 +6980,9 @@ def _add_menu():
     _refresh_menu()
 
 
-def _auto_on():
-    """Start with Maya: on, until the person switches it off in the menu."""
-    return not cmds.optionVar(exists=AUTO_VAR) or bool(cmds.optionVar(query=AUTO_VAR))
-
-
-def _set_auto(on):
-    cmds.optionVar(intValue=(AUTO_VAR, int(bool(on))))
-    try:
-        cmds.savePrefs(general=True)  # Maya writes its settings only when it closes well: after a crash the choice would be lost
-    except Exception:
-        pass
-
-
 def _start_with_maya(tries=0):
     """A restart can find the line still held by the Maya that is closing, so one try is not enough: every 3 seconds, for a minute."""
-    if not _auto_on() or _bridge_on():
+    if _bridge_on():
         return
     try:
         _start_now()

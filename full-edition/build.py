@@ -48,7 +48,7 @@ if not os.path.exists(os.path.join(ROOT, "docs", "RELEASE_NOTES.md")):
 # The full edition's server: also allowed when the setup program wrote the app's settings.
 full_server = once(server, "const INSTRUCTIONS = ",
                    'const CHATGPT = process.env.WRAPLINE_CLIENT === "chatgpt";\n'
-                   'const SET_UP_BY_WRAPLINE = CHATGPT || process.env.WRAPLINE_CLIENT === "claude" || process.env.WRAPLINE_CLIENT === "antigravity";\n'
+                   'const SET_UP_BY_WRAPLINE = CHATGPT || process.env.WRAPLINE_CLIENT === "claude" || process.env.WRAPLINE_CLIENT === "antigravity" || process.env.WRAPLINE_CLIENT === "deepseek" || process.env.WRAPLINE_CLIENT === "opencode";\n'
                    'const FROM_CHATGPT = () => CHATGPT || /^(codex|chatgpt|openai)/i.test(client.name || "");\n'
                    'const INSTRUCTIONS = ')
 full_server = once(full_server, "!fromClaudeDesktop()) return text(", "!fromClaudeDesktop() && !SET_UP_BY_WRAPLINE && !FROM_CHATGPT()) return text(")
@@ -85,6 +85,9 @@ COMMON = {
     "app/install_in_maya.py": install_py,
     "app/cascadeur_setup.js": read(T, "cascadeur_setup.js"),
     "app/antigravity_setup.js": read(T, "antigravity_setup.js"),
+    "app/deepseek_setup.js": read(T, "deepseek_setup.js"),
+    "app/opencode_setup.js": read(T, "opencode_setup.js"),
+    "app/connect_apps.js": read(T, "connect_apps.js"),
     "app/cascadeur/start.py": read(T, "cascadeur_start.py"),
     "app/cascadeur/menu.py": read(T, "cascadeur_menu.py"),
     "app/cascadeur/sign_in.py": read(T, "cascadeur_sign_in.py"),
